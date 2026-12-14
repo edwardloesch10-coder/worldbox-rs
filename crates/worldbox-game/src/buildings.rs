@@ -1453,11 +1453,8 @@ fn build_tall_tree_image(images: &mut Assets<Image>, variant: usize) -> Handle<I
 }
 
 pub fn setup_tree_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let variants = [
-        build_tall_tree_image(&mut images, 0),
-        build_tall_tree_image(&mut images, 1),
-        build_tall_tree_image(&mut images, 2),
-    ];
+    let oak = build_tall_tree_image(&mut images, 0);
+    let variants = [oak.clone(), oak.clone(), oak];
     commands.insert_resource(TreeSpriteBank { variants });
 }
 

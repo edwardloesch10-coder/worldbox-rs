@@ -692,12 +692,8 @@ pub fn render_world_selfie_png(
         }
     }
 
-    // 4. Towering 3x-human trees (Y-sorted) + Characters
-    let trees = [
-        build_tall_tree_rgba(0),
-        build_tall_tree_rgba(1),
-        build_tall_tree_rgba(2),
-    ];
+    // 4. Towering 3x-human trees (Y-sorted, single unified lush oak kind) + Characters
+    let (tree_w, tree_h, tree_pixels) = build_tall_tree_rgba(0);
     let mut draw_trees: Vec<(usize, usize)> = Vec::new();
     for gy in gy0..gy1 {
         for gx in gx0..gx1 {
@@ -722,15 +718,13 @@ pub fn render_world_selfie_png(
 
     // Draw trees behind units, then units, then trees in front of units
     let draw_tree = |canvas: &mut Canvas, gx: usize, gy: usize| {
-        let hash = (gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263));
-        let (tw, th, ref pixels) = trees[hash % 3];
         let w_px = (2.8 * px_per_tile).round() as i32;
         let h_px = (3.8 * px_per_tile).round() as i32;
         let (sx, sy) = to_screen(gx as f32 + 0.5, gy as f32 + 0.5);
         canvas.blit_nearest(
-            pixels,
-            tw,
-            th,
+            &tree_pixels,
+            tree_w,
+            tree_h,
             sx - w_px / 2,
             sy - (h_px * 88) / 100,
             w_px,
