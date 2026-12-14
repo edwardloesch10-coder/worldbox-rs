@@ -444,12 +444,8 @@ fn build_unit_24x32(u: &Unit) -> Vec<[u8; 4]> {
             set_px(&mut px, 13, 12, mouth);
         }
         _ => {
-            // happy
-            set_px(&mut px, 9, 11, blush);
-            set_px(&mut px, 15, 11, blush);
-            set_px(&mut px, 10, 11, mouth);
+            // Mildly happy (normal default): gentle 3px smile
             rect(&mut px, 11, 12, 3, 1, mouth);
-            set_px(&mut px, 14, 11, mouth);
         }
     }
 
@@ -537,11 +533,12 @@ fn build_emote_badge_rgba(emotion: &str) -> Vec<[u8; 4]> {
             rect(&mut px, 2, 6, 3, 2, mint);
             rect(&mut px, 5, 5, 3, 2, mint);
         }
-        _ => {
-            rect(&mut px, 4, 2, 2, 6, gold);
-            rect(&mut px, 2, 4, 6, 2, gold);
-            rect(&mut px, 4, 4, 2, 2, white);
+        "focused" => {
+            rect(&mut px, 4, 2, 2, 6, cyan);
+            rect(&mut px, 2, 4, 6, 2, cyan);
         }
+        // Normal "happy" (mildly happy): clean silhouette without floating badge
+        _ => {}
     }
     let orig = px.clone();
     for y in 0..H {
@@ -845,10 +842,10 @@ pub fn render_world_selfie_png(
     canvas.fill_rect(0, VIEW_H as i32, IMG_W as i32, 2, [255, 198, 72, 255]);
 
     let (line1, line2) = if let Some(u) = target_unit {
-        let emo = if u.emotion.is_empty() {
-            "HAPPY"
+        let emo_label = if u.emotion.is_empty() || u.emotion == "happy" {
+            "MILDLY HAPPY".to_string()
         } else {
-            u.emotion.as_str()
+            u.emotion.to_uppercase()
         };
         let loc = if let Some((hx, hy)) = u.inside_home {
             if let Some(cs) = world.custom_house_at(hx, hy) {
@@ -860,7 +857,7 @@ pub fn render_world_selfie_png(
             format!("OUTDOORS ({:.0},{:.0})", u.x, u.y)
         };
         (
-            format!("{}  -  FEELING {}", u.name.to_uppercase(), emo.to_uppercase()),
+            format!("{}  -  FEELING {}", u.name.to_uppercase(), emo_label),
             format!("{}  -  {}", loc, clock_hhmm),
         )
     } else {

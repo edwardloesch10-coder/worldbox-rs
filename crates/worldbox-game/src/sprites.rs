@@ -552,14 +552,10 @@ fn build_face_overlay_24x32(images: &mut Assets<Image>, emotion: &str) -> Handle
 
     match emotion {
         "happy" => {
-            // Rosy cheeks + warm curved smile
-            spx(&mut px, W, H, 9, 11, blush);
-            spx(&mut px, W, H, 15, 11, blush);
+            // Mildly happy: gentle, subtle 3px smile (clean normal default)
             spx(&mut px, W, H, 11, 12, mouth_dark);
             spx(&mut px, W, H, 12, 12, mouth_dark);
             spx(&mut px, W, H, 13, 12, mouth_dark);
-            spx(&mut px, W, H, 10, 11, mouth_dark);
-            spx(&mut px, W, H, 14, 11, mouth_dark);
         }
         "excited" => {
             // Sparkly golden star-glint eyes + big open grin + bright blush
@@ -717,12 +713,8 @@ fn build_emote_badge_10x10(images: &mut Assets<Image>, emotion: &str) -> Handle<
             srect(&mut px, W, H, 4, 2, 2, 6, cyan);
             srect(&mut px, W, H, 2, 4, 6, 2, cyan);
         }
-        // "happy": soft warm sparkle
-        _ => {
-            srect(&mut px, W, H, 4, 2, 2, 6, gold);
-            srect(&mut px, W, H, 2, 4, 6, 2, gold);
-            spx(&mut px, W, H, 4, 4, white);
-        }
+        // Normal "happy" (mildly happy): clean silhouette without a floating badge
+        _ => {}
     }
     outline_opaque(&mut px, W, H);
     make_rgba_image(images, W, H, px)
