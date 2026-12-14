@@ -760,6 +760,14 @@ pub fn sync_unit_sprites(
                     (dy, rot, Vec3::new(sx, sy, 1.0), false)
                 }
             }
+        } else if u.attack_flash > 0 {
+            // Crisp chopping / axe-swing animation (lean forward into tree, chop down, subtle squash)
+            let swing = ((u.attack_flash as f32 / 6.0).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
+            let dir = if u.target_x < u.x { 1.0 } else { -1.0 };
+            let dy = swing * 1.4;
+            let rot = Quat::from_rotation_z(dir * swing * 0.28);
+            let scale = Vec3::new(1.0 + swing * 0.08, 1.0 - swing * 0.06, 1.0);
+            (dy, rot, scale, false)
         } else {
             (0.0, Quat::IDENTITY, Vec3::ONE, false)
         };

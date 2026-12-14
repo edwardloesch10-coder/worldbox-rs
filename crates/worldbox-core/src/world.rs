@@ -5250,12 +5250,10 @@ impl World {
                     }
                 }
             } else {
-                // Universal woodcutting: chop down trees for wood (4 wood -> Wooden Boat, 10 wood -> buildings)
-                if (!self.units[i].has_boat || self.units[i].detour_ticks > 0)
-                    && (!self.units[i].agent_controlled || self.units[i].detour_ticks > 0)
-                    && ((self.tick_count + u_id as u64) % 4 == 0
-                        || self.units[i].action_cooldown == 0)
-                {
+                // Intentional woodcutting ONLY when explicitly tasked (ChopWood or boat-wood detour):
+                // Never auto-chop trees just by walking through a forest!
+                // Duration to fell one tree is 2x slower (% 8 == 0) with visible swing + wood-chip animation.
+                if self.units[i].detour_ticks > 0 && (self.tick_count + u_id as u64) % 8 == 0 {
                     let mut forest_tile: Option<usize> = None;
                     if self.tiles[tidx] == TileKind::Forest {
                         forest_tile = Some(tidx);
@@ -5283,18 +5281,29 @@ impl World {
                         let has_axe = self.units[i].inventory.tool == Some(ItemKind::IronAxe);
                         let chop_dmg = if has_axe { 3u8 } else { 2u8 };
                         if self.resource_hp[fidx] == 0 {
-                            self.resource_hp[fidx] = 2;
+                            self.resource_hp[fidx] = TileKind::Forest.initial_resource_charges();
                         }
                         self.resource_hp[fidx] = self.resource_hp[fidx].saturating_sub(chop_dmg);
+                        // Drive 60 FPS chopping swing animation on character + held tool
+                        self.units[i].attack_flash = 6;
                         self.push_attack_anim(AttackAnim {
                             from_x: self.units[i].x,
                             from_y: self.units[i].y,
                             to_x: fx as f32 + 0.5,
                             to_y: fy as f32 + 0.5,
                             age: 0.0,
+                            duration: 0.24,
+                            color: [224, 178, 108],
+                            kind: AttackAnimKind::SwordSlash,
+                        });
+                        // Wood-chip spark burst on every chop hit
+                        self.blasts.push(BlastEffect {
+                            x: fx as f32 + 0.5,
+                            y: fy as f32 + 0.5,
+                            max_radius: 0.75,
+                            age: 0.0,
                             duration: 0.18,
                             color: [196, 152, 92],
-                            kind: AttackAnimKind::SwordSlash,
                         });
                         if self.resource_hp[fidx] == 0 {
                             self.tiles[fidx] = TileKind::Plains;
@@ -5307,12 +5316,21 @@ impl World {
                                     k_mut.wood += wood_gain as f32;
                                 }
                             }
+                            // Tree-fall leafy canopy + timber burst
                             self.blasts.push(BlastEffect {
                                 x: fx as f32 + 0.5,
                                 y: fy as f32 + 0.5,
-                                max_radius: 1.2,
+                                max_radius: 1.55,
                                 age: 0.0,
-                                duration: 0.22,
+                                duration: 0.30,
+                                color: [122, 176, 78],
+                            });
+                            self.blasts.push(BlastEffect {
+                                x: fx as f32 + 0.5,
+                                y: fy as f32 + 0.5,
+                                max_radius: 1.15,
+                                age: 0.0,
+                                duration: 0.24,
                                 color: [164, 118, 66],
                             });
                             if !self.units[i].has_boat && self.units[i].wood >= BOAT_WOOD_COST {
@@ -5507,7 +5525,7 @@ impl World {
                                 _ => {}
                             }
 
-                            // Deplete mineable ores, hills, deposits, clay & forests after harvesting!
+                            // Deplete mineable ores, hills, deposits & clay after harvesting (never auto-chop Forest just by walking through!)
                             let is_harvestable = matches!(
                                 self.tiles[tidx],
                                 TileKind::CoalOre
@@ -5517,7 +5535,6 @@ impl World {
                                     | TileKind::Obsidian
                                     | TileKind::Clay
                                     | TileKind::Glowstone
-                                    | TileKind::Forest
                                     | TileKind::Hills
                             ) || self.buildings[tidx] == BuildingKind::OreDeposit;
                             if is_harvestable {
@@ -9271,5 +9288,94 @@ mod tests {
         let (restored, _) = World::from_snapshot_b64_with_speed(&b64).unwrap();
         let ru = restored.units.iter().find(|u| u.id == uid).unwrap();
         assert!(ru.has_boat, "snapshot v3 must preserve has_boat");
+    }
+
+    #[test]
+    fn walking_through_forest_does_not_auto_chop_and_explicit_chop_takes_2x_time() {
+        let mut world = World::generate_empty_with_config(55, &WorldGenConfig::classic());
+        world.tiles.fill(TileKind::Plains);
+        world.resource_hp.fill(0);
+        // Place a forest patch across (40..=55, 45..=55)
+        for y in 45..=55 {
+            for x in 40..=55 {
+                let idx = world.idx(x, y);
+                world.tiles[idx] = TileKind::Forest;
+                world.resource_hp[idx] = TileKind::Forest.initial_resource_charges();
+            }
+        }
+        let initial_trees = world.tiles.iter().filter(|&&t| t == TileKind::Forest).count();
+
+        let uid = world
+            .spawn_unit(Race::Human, 42.5, 50.5, Traits::default())
+            .expect("spawned unit");
+        {
+            let u = world.units.iter_mut().find(|u| u.id == uid).unwrap();
+            u.agent_controlled = true;
+            u.has_boat = false;
+            u.detour_ticks = 0;
+            u.target_x = 54.5;
+            u.target_y = 50.5;
+        }
+
+        // Walk right through the forest for 80 ticks — ZERO trees should be chopped!
+        for _ in 0..80 {
+            world.tick();
+        }
+        let trees_after_walk = world.tiles.iter().filter(|&&t| t == TileKind::Forest).count();
+        assert!(
+            trees_after_walk >= initial_trees,
+            "walking through a forest without ChopWood must NEVER auto-chop trees"
+        );
+        for x in 42..=54 {
+            assert_eq!(
+                world.tile(x, 50),
+                TileKind::Forest,
+                "tree at ({}, 50) along walk path must remain intact",
+                x
+            );
+        }
+        assert_eq!(
+            world.units.iter().find(|u| u.id == uid).unwrap().wood,
+            0,
+            "walking through forest must not passively harvest wood"
+        );
+
+        // Now explicitly task ChopWood (detour_ticks > 0) standing on a single tree
+        let tree_x = 50;
+        let tree_y = 50;
+        let tree_idx = world.idx(tree_x, tree_y);
+        {
+            let u = world.units.iter_mut().find(|u| u.id == uid).unwrap();
+            u.x = tree_x as f32 + 0.5;
+            u.y = tree_y as f32 + 0.5;
+            u.target_x = u.x;
+            u.target_y = u.y;
+            u.detour_ticks = 120;
+        }
+
+        // After 10 ticks (old duration was ~12), the tree must still be standing and chop animation triggered
+        let mut saw_chop_flash = false;
+        for _ in 0..10 {
+            world.tick();
+            if world.units.iter().find(|u| u.id == uid).unwrap().attack_flash > 0 {
+                saw_chop_flash = true;
+            }
+        }
+        assert!(saw_chop_flash, "chopping a tree must trigger attack_flash swing animation");
+        assert_eq!(
+            world.tiles[tree_idx],
+            TileKind::Forest,
+            "tree should not fall in <=10 ticks at 2x chopping duration"
+        );
+
+        // After 25 more ticks (~35 total), the tree should be felled
+        for _ in 0..25 {
+            world.tick();
+        }
+        assert_eq!(
+            world.tiles[tree_idx],
+            TileKind::Plains,
+            "tree should be felled after ~24 ticks of explicit chopping"
+        );
     }
 }

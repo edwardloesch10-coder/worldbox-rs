@@ -974,7 +974,7 @@ impl World {
                             let u = &mut self.units[ui];
                             u.target_x = fx as f32 + 0.5;
                             u.target_y = fy as f32 + 0.5;
-                            u.detour_ticks = 140;
+                            u.detour_ticks = 250;
                             custom_log = Some(format!(
                                 "{} headed to the forest ({},{}) to chop wood.",
                                 ev.character_name, fx, fy
