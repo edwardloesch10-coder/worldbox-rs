@@ -5143,6 +5143,7 @@ impl World {
                         kid = Some(local_owner);
                     }
                 } else if !self.units[i].agent_controlled
+                    && !self.units[i].traits.has(Traits::IMMORTAL)
                     && self.tiles[tidx].is_buildable()
                     && self.can_place_building(gx, gy, BuildingKind::TownHall)
                     && self.kingdoms.iter().filter(|k| k.alive).count() < 10
@@ -5689,7 +5690,10 @@ impl World {
                                 }
 
                                 // Civilians actively fortify their kingdom's entire 8-connected perimeter with a continuous Stone Wall
+                                // (Disabled for AI agent characters — they only build what the AI explicitly creates)
                                 if !built_here
+                                    && !self.units[i].agent_controlled
+                                    && !self.units[i].traits.has(Traits::IMMORTAL)
                                     && on_border
                                     && self.tiles[tidx].is_walkable()
                                     && Self::can_place_building_at(
@@ -5795,6 +5799,8 @@ impl World {
                                 }
 
                                 if !built_here
+                                    && !self.units[i].agent_controlled
+                                    && !self.units[i].traits.has(Traits::IMMORTAL)
                                     && !on_border
                                     && flat_land
                                     && k_mut.planned_building.is_none()
@@ -6272,7 +6278,10 @@ impl World {
                     }
 
                     // (A3) Seal any adjacent open 8-connected border tile with a Stone Wall so borders fully enclose
-                    if !did_wall_action {
+                    if !did_wall_action
+                        && !self.units[i].agent_controlled
+                        && !self.units[i].traits.has(Traits::IMMORTAL)
+                    {
                         let planned_non_wall = self
                             .kingdoms
                             .iter()
@@ -6526,8 +6535,12 @@ impl World {
                         self.units[i].stuck_ticks = self.units[i].stuck_ticks.saturating_add(1);
                     }
 
-                    // If blocked by water without a boat, either craft a boat or seek nearby trees to chop wood!
-                    if blocked_by_water && (self.units[i].stuck_ticks >= 2 || self.units[i].detour_ticks == 0) {
+                    // If blocked by water without a boat, non-agent units detour to chop wood;
+                    // AI agents never randomly chop trees unless explicitly tasked with CHOP_WOOD!
+                    if blocked_by_water
+                        && !self.units[i].traits.has(Traits::IMMORTAL)
+                        && (self.units[i].stuck_ticks >= 2 || self.units[i].detour_ticks == 0)
+                    {
                         if self.units[i].wood >= BOAT_WOOD_COST {
                             self.units[i].wood -= BOAT_WOOD_COST;
                             self.units[i].has_boat = true;
@@ -7743,13 +7756,13 @@ mod tests {
     #[test]
     fn kingdoms_found_and_genius_advances_tech_faster() {
         let mut world = World::generate(77);
-        // Run 250 ticks (~4 years) so starter units found kingdoms and gather resources
+        // Run 250 ticks — characters must NOT randomly found kingdoms or claim borders on their own
         for _ in 0..250 {
             world.tick();
         }
         assert!(
-            !world.kingdoms.is_empty(),
-            "units must autonomously found kingdoms"
+            world.kingdoms.is_empty(),
+            "characters must not randomly found kingdoms or borders on their own"
         );
         let genius_rate = {
             let mut u = world.units[0].clone();
@@ -8487,15 +8500,14 @@ mod tests {
                 u.action_cooldown = 0;
             }
             world.tick();
-            if world.buildings[bidx] == BuildingKind::Wall {
-                break;
-            }
         }
         assert_eq!(
             world.buildings[bidx],
-            BuildingKind::Wall,
-            "civilian on border must autonomously build a Border Wall"
+            BuildingKind::None,
+            "agents must NOT randomly build border walls on their own"
         );
+        // Explicitly place a border wall to verify wartime destruction mechanics still work
+        world.place_building(bidx, BuildingKind::Wall);
 
         // 2. Enemy civilian at war adjacent to the border wall attacks & destroys it
         // Move builder away so enemy sieges the wall rather than dueling the immortal builder
@@ -9093,34 +9105,22 @@ mod tests {
             }
         }
 
-        // Spawn civilians and stock stone so they autonomously wall off the entire 8-connected perimeter
-        for (ux, uy) in [(76.5, 50.5), (84.5, 50.5), (80.5, 46.5), (80.5, 54.5)] {
-            if let Some(uid) = world.spawn_unit(Race::Human, ux, uy, Traits(Traits::IMMORTAL)) {
-                if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
-                    u.kingdom_id = Some(ka);
-                    u.action_cooldown = 0;
+        // Explicitly place walls along every border tile of kingdom A to test enclosure & breach detection
+        for gy in 0..WORLD_H {
+            for gx in 0..WORLD_W {
+                let idx = gy * WORLD_W + gx;
+                if world.owner[idx] == ka
+                    && World::is_kingdom_border_tile(&world.owner, gx, gy, ka)
+                    && world.buildings[idx] == BuildingKind::None
+                {
+                    world.place_building(idx, BuildingKind::Wall);
                 }
             }
         }
 
-        let mut enclosed_tick = None;
-        for t in 0..900 {
-            if let Some(k) = world.kingdoms.iter_mut().find(|k| k.id == ka) {
-                k.stone = 120.0;
-                k.wood = 120.0;
-                k.expansion_budget = 0.0;
-                k.planned_building = None;
-            }
-            world.tick();
-            if world.is_kingdom_border_enclosed(ka) {
-                enclosed_tick = Some(t);
-                break;
-            }
-        }
-
         assert!(
-            enclosed_tick.is_some(),
-            "civilians must autonomously enclose the entire 8-connected border (including corners & shallow water)"
+            world.is_kingdom_border_enclosed(ka),
+            "fully walled border must report enclosed"
         );
         assert!(
             world.enclosed_kingdoms()[ka as usize],
@@ -9284,7 +9284,7 @@ mod tests {
             .spawn_unit(Race::Human, 78.5, 50.5, Traits(Traits::IMMORTAL))
             .expect("should spawn on dry land");
 
-        // Initially steer toward water so the character gets blocked, seeks forest, chops trees, builds a boat, then sails
+        // Explicitly task the character to chop wood in the forest until they build a boat, then sail water
         let mut built_boat = false;
         let mut sailed_on_water = false;
         for _ in 0..320 {
@@ -9294,8 +9294,9 @@ mod tests {
                     u.target_x = 92.5;
                     u.target_y = 50.5;
                 } else if u.detour_ticks == 0 {
-                    u.target_x = 92.5;
+                    u.target_x = 76.5;
                     u.target_y = 50.5;
+                    u.detour_ticks = 220;
                 }
             }
             world.tick();
