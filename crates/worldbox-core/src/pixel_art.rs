@@ -616,15 +616,23 @@ mod tests {
         assert!(world.units[ui].held_item_id.is_none());
         assert_eq!(world.world_items.len(), 2);
 
-        // Snapshot v10 roundtrip preserves both outdoor and indoor WorldItems
+        let placed_in_home = world
+            .world_items
+            .iter()
+            .find(|w| w.id == in_id)
+            .and_then(|w| w.inside_home)
+            .expect("indoor item has inside_home");
+        assert_eq!((placed_in_home.0, placed_in_home.1), (hx, hy));
+
+        // Snapshot roundtrip preserves both outdoor and indoor WorldItems
         let b64 = world.to_snapshot_b64();
-        let restored = crate::world::World::from_snapshot_b64(&b64).expect("decode v10 snapshot");
+        let restored = crate::world::World::from_snapshot_b64(&b64).expect("decode snapshot");
         assert_eq!(restored.world_items.len(), 2);
         assert!(restored.world_items.iter().any(|w| w.id == out_id && w.inside_home.is_none()));
         assert!(restored
             .world_items
             .iter()
-            .any(|w| w.id == in_id && w.inside_home == Some((hx, hy, 0.72, 0.35))));
+            .any(|w| w.id == in_id && w.inside_home == Some(placed_in_home)));
 
         // Pick up returns item to inventory
         world.pickup_world_item(ui, "House Key").expect("pickup item");

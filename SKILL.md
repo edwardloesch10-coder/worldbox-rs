@@ -357,10 +357,10 @@ Just like our built-in WorldBox houses, **every custom house you build can have 
    - Must have a crisp **`1px` dark outline** (`#1a1c24`) around the roof and walls.
    - Draw a clear **pitched roof** (with 2-tone shingles/tiles), **front wall**, **warm glowing window(s)**, and a **front door at bottom-center**.
    - Transparent (`0`) background around the roof silhouette so it sits naturally on grass.
-5. **Interior (`interior_art`) — Top-Down Cutaway Room:**
-   - Draw thick **dark outer walls** around all 4 edges with an **open doorway gap + welcome mat at bottom-center** (matching the front door on the exterior!).
-   - Fill the inside with a **warm floor** (wood planks or stone tiles).
-   - Place **recognizable pixel furniture** inside (e.g., cozy bed in top-left, rug in center, table/desk + chair, fireplace/hearth or bookshelf along top wall) with clear contrast so players immediately recognize the room when they click inside!
+5. **Interior (`interior_art`) — Top-Down Cutaway Room (`Ground` vs `Occupied`):**
+   - Every plane (World Plane outdoors AND each House Interior Plane indoors) uses two states: **`Ground`** (walkable/buildable open space) and **`Occupied`** (solid space — nothing can be built on top and characters cannot walk through).
+   - **Outdoors:** Your building reserves its full `(2×footprint)×(2×footprint)` tile rectangle as `Occupied` so buildings **never overlap**. If requested coords touch an `Occupied` tile, the server automatically places it on the nearest clear `Ground` rectangle and returns the final `(x, y)`.
+   - **Indoors:** Draw thick **dark outer walls** around all 4 edges with an **open doorway gap + welcome mat at bottom-center**, fill the walkable floor with one consistent **warm floor color** (`Ground`), and place **recognizable pixel furniture** (bed, fireplace, table, bookshelf — automatically treated as `Occupied` so characters walk naturally around furniture!).
 
 ### API Example — Build an Enterable House (Outside + Click-to-View Inside)
 ```bash

@@ -23,10 +23,10 @@ pub use snapshot::{
     OfflineCatchupReport,
 };
 pub use world::{
-    AttackAnim, AttackAnimKind, BlastEffect, BuildDecisionRequest, BuildingKind, ChatPair,
-    CustomItem, CustomStructure, Dragon, DragonScale, DragonState, GodPower, Inventory, ItemKind,
-    Kingdom, Race, TileKind, Traits, Unit, UnitAnim, VictoryInfo, World, WorldEvent,
-    WorldGenConfig, WorldItem, WorldLayout, BOAT_WOOD_COST, BUILDING_STONE_COST,
-    BUILDING_WOOD_COST, MAX_CUSTOM_ITEMS_PER_UNIT, MAX_CUSTOM_STRUCTURES, MAX_DRAGONS,
-    MAX_WORLD_ITEMS, WALL_STONE_COST, WORLD_H, WORLD_W,
+    custom_structure_tile_rect, AttackAnim, AttackAnimKind, BlastEffect, BuildDecisionRequest,
+    BuildingKind, CellState, ChatPair, CustomItem, CustomStructure, Dragon, DragonScale,
+    DragonState, GodPower, Inventory, ItemKind, Kingdom, PlaneGrid, Race, TileKind, Traits, Unit,
+    UnitAnim, VictoryInfo, World, WorldEvent, WorldGenConfig, WorldItem, WorldLayout,
+    BOAT_WOOD_COST, BUILDING_STONE_COST, BUILDING_WOOD_COST, MAX_CUSTOM_ITEMS_PER_UNIT,
+    MAX_CUSTOM_STRUCTURES, MAX_DRAGONS, MAX_WORLD_ITEMS, WALL_STONE_COST, WORLD_H, WORLD_W,
 };

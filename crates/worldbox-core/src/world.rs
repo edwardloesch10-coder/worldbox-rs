@@ -785,6 +785,117 @@ pub struct WorldItem {
     pub inside_home: Option<(usize, usize, f32, f32)>,
 }
 
+/// Unified 2-state spatial cell used on BOTH the World Plane (outdoors)
+/// and every House Interior Plane (indoors).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellState {
+    /// Walkable & buildable open space (grass/sand outdoors, floor/mat/doorway indoors).
+    Ground,
+    /// Solid space — nothing can be built on top and characters cannot walk through.
+    Occupied,
+}
+
+/// 2D Grid of `Ground` vs `Occupied` cells representing either the World Plane or a House Interior Plane.
+#[derive(Debug, Clone)]
+pub struct PlaneGrid {
+    pub width: usize,
+    pub height: usize,
+    pub cells: Vec<CellState>,
+}
+
+impl PlaneGrid {
+    #[inline]
+    pub fn cell(&self, x: usize, y: usize) -> CellState {
+        if x < self.width && y < self.height {
+            self.cells[y * self.width + x]
+        } else {
+            CellState::Occupied
+        }
+    }
+
+    #[inline]
+    pub fn is_ground(&self, x: usize, y: usize) -> bool {
+        self.cell(x, y) == CellState::Ground
+    }
+
+    /// Returns the nearest `Ground` cell `(gx, gy)` to `(x, y)` using expanding Chebyshev rings.
+    pub fn nearest_ground(&self, x: usize, y: usize) -> Option<(usize, usize)> {
+        let cx = x.min(self.width.saturating_sub(1));
+        let cy = y.min(self.height.saturating_sub(1));
+        if self.is_ground(cx, cy) {
+            return Some((cx, cy));
+        }
+        let max_r = self.width.max(self.height) as isize;
+        for r in 1..=max_r {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx >= 0
+                        && ny >= 0
+                        && (nx as usize) < self.width
+                        && (ny as usize) < self.height
+                        && self.is_ground(nx as usize, ny as usize)
+                    {
+                        return Some((nx as usize, ny as usize));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Checks whether normalized room coords `(rx, ry)` in `0.0..=1.0` land on a `Ground` cell.
+    pub fn is_ground_norm(&self, rx: f32, ry: f32) -> bool {
+        if self.width == 0 || self.height == 0 {
+            return true;
+        }
+        let gx = ((rx.clamp(0.0, 0.999)) * self.width as f32) as usize;
+        let gy = ((ry.clamp(0.0, 0.999)) * self.height as f32) as usize;
+        self.is_ground(gx, gy)
+    }
+
+    /// Snaps normalized room coords `(rx, ry)` to the nearest `Ground` cell center.
+    pub fn nearest_ground_norm(&self, rx: f32, ry: f32) -> (f32, f32) {
+        if self.width == 0 || self.height == 0 {
+            return (rx.clamp(0.15, 0.85), ry.clamp(0.15, 0.85));
+        }
+        let gx = ((rx.clamp(0.0, 0.999)) * self.width as f32) as usize;
+        let gy = ((ry.clamp(0.0, 0.999)) * self.height as f32) as usize;
+        if let Some((nx, ny)) = self.nearest_ground(gx, gy) {
+            (
+                ((nx as f32 + 0.5) / self.width as f32).clamp(0.14, 0.86),
+                ((ny as f32 + 0.5) / self.height as f32).clamp(0.16, 0.86),
+            )
+        } else {
+            (0.50, 0.65)
+        }
+    }
+}
+
+/// Exact inclusive World-Plane tile rectangle `(x0, y0, x1, y1)` marked `Occupied` by a custom structure
+/// anchored at `(x, y)` with `footprint` in `1..=4`.
+/// Guarantees strictly zero visual overlap between any two structures (`2x2`, `4x4`, `6x6`, `8x8` tiles).
+#[inline]
+pub fn custom_structure_tile_rect(
+    x: usize,
+    y: usize,
+    footprint: u8,
+) -> Option<(usize, usize, usize, usize)> {
+    let fp = footprint.clamp(1, 4) as isize;
+    let x0 = x as isize - fp;
+    let x1 = x as isize + fp - 1;
+    let y0 = y as isize - (2 * fp - 1);
+    let y1 = y as isize;
+    if x0 < 2 || y0 < 2 || x1 >= (WORLD_W as isize - 2) || y1 >= (WORLD_H as isize - 2) {
+        return None;
+    }
+    Some((x0 as usize, y0 as usize, x1 as usize, y1 as usize))
+}
+
 /// Active procedural emote/pose animation on a character (dance, jump, yoga, wave, spin, or custom).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitAnim {
@@ -2094,6 +2205,37 @@ impl World {
             }
         }
 
+        // Separate any legacy overlapping AI-created custom structures onto clean Ground rectangles
+        let snapshot_cs = self.custom_structures.clone();
+        self.custom_structures.clear();
+        for mut cs in snapshot_cs {
+            if !self.is_world_rect_ground(cs.x, cs.y, cs.footprint, None) {
+                let cx = cs.x.clamp(2 + cs.footprint as usize, WORLD_W - 3 - cs.footprint as usize);
+                let cy = cs.y.clamp(2 + (2 * cs.footprint as usize), WORLD_H - 3);
+                if let Some((nx, ny)) = self.find_nearest_ground_rect(cx, cy, cs.footprint, None, 32) {
+                    let (old_x, old_y) = (cs.x, cs.y);
+                    cs.x = nx;
+                    cs.y = ny;
+                    fixed += 1;
+                    for u in &mut self.units {
+                        if u.inside_home == Some((old_x, old_y)) {
+                            u.inside_home = Some((nx, ny));
+                        }
+                    }
+                    for wi in &mut self.world_items {
+                        if let Some((hx, hy, rx, ry)) = wi.inside_home {
+                            if (hx, hy) == (old_x, old_y) {
+                                wi.inside_home = Some((nx, ny, rx, ry));
+                                wi.x = nx as f32 + 0.5;
+                                wi.y = ny as f32 + 0.5;
+                            }
+                        }
+                    }
+                }
+            }
+            self.custom_structures.push(cs);
+        }
+
         fixed
     }
 
@@ -2677,7 +2819,189 @@ impl World {
             .find(|s| s.x == x && s.y == y && !s.interior_art.is_empty())
     }
 
+    /// Unified 2-state occupancy check on the World Plane (Plane 0):
+    /// `Ground` = dry land with no built-in building and no custom structure footprint.
+    /// `Occupied` = water/mountain/lava, built-in building/lock, or another custom structure's footprint.
+    pub fn world_plane_cell(
+        &self,
+        x: usize,
+        y: usize,
+        exclude_custom_id: Option<u32>,
+    ) -> CellState {
+        if x < 2 || y < 2 || x >= WORLD_W - 2 || y >= WORLD_H - 2 {
+            return CellState::Occupied;
+        }
+        let idx = y * WORLD_W + x;
+        if !self.tiles[idx].is_land_walkable() {
+            return CellState::Occupied;
+        }
+        if self.buildings[idx] != BuildingKind::None || self.building_lock[idx] > 0 {
+            return CellState::Occupied;
+        }
+        for cs in &self.custom_structures {
+            if Some(cs.id) == exclude_custom_id {
+                continue;
+            }
+            if let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(cs.x, cs.y, cs.footprint) {
+                if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
+                    return CellState::Occupied;
+                }
+            }
+        }
+        CellState::Ground
+    }
+
+    /// True iff EVERY tile in the `(2*fp) x (2*fp)` footprint rectangle at `(x, y)` is `CellState::Ground`.
+    pub fn is_world_rect_ground(
+        &self,
+        x: usize,
+        y: usize,
+        footprint: u8,
+        exclude_custom_id: Option<u32>,
+    ) -> bool {
+        let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(x, y, footprint) else {
+            return false;
+        };
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                if self.world_plane_cell(tx, ty, exclude_custom_id) != CellState::Ground {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Finds the nearest `(nx, ny)` where the entire `(2*fp) x (2*fp)` rectangle is `CellState::Ground`.
+    pub fn find_nearest_ground_rect(
+        &self,
+        cx: usize,
+        cy: usize,
+        footprint: u8,
+        exclude_custom_id: Option<u32>,
+        max_radius: isize,
+    ) -> Option<(usize, usize)> {
+        if self.is_world_rect_ground(cx, cy, footprint, exclude_custom_id) {
+            return Some((cx, cy));
+        }
+        for r in 1..=max_radius {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let nx = cx as isize + dx;
+                    let ny = cy as isize + dy;
+                    if nx < 2 || ny < 2 || nx >= (WORLD_W as isize - 2) || ny >= (WORLD_H as isize - 2)
+                    {
+                        continue;
+                    }
+                    let (ux, uy) = (nx as usize, ny as usize);
+                    if self.is_world_rect_ground(ux, uy, footprint, exclude_custom_id) {
+                        return Some((ux, uy));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Derives the unified 2-state `Ground` vs `Occupied` plane for an enterable custom house's interior.
+    /// Most things (outer walls, dark outlines, beds, fireplaces, bookshelves) are `Occupied`;
+    /// only the dominant interior floor (and bottom-center doorway/mat) is `Ground`.
+    pub fn interior_plane(&self, hx: usize, hy: usize) -> Option<PlaneGrid> {
+        let cs = self.custom_house_at(hx, hy)?;
+        let art = crate::pixel_art::parse_pixel_art(
+            &cs.interior_art,
+            crate::pixel_art::MAX_STRUCT_ART_DIM,
+        )
+        .ok()?;
+        let w = art.width;
+        let h = art.height;
+        if w < 4 || h < 4 {
+            return None;
+        }
+
+        // Find dominant interior floor color in the inner room (ignoring outer walls and near-black outlines)
+        let mut color_counts: Vec<([u8; 3], usize)> = Vec::new();
+        let x_lo = (w / 6).max(1);
+        let x_hi = (w - x_lo).min(w - 1);
+        let y_lo = (h / 6).max(1);
+        let y_hi = (h - y_lo).min(h - 1);
+        for py in y_lo..y_hi {
+            for px in x_lo..x_hi {
+                let p = art.pixels[py * w + px];
+                if p[3] == 0 {
+                    continue;
+                }
+                let luma = p[0] as u16 + p[1] as u16 + p[2] as u16;
+                if luma < 110 {
+                    continue; // dark walls/outlines are Occupied, never dominant floor
+                }
+                let rgb = [p[0], p[1], p[2]];
+                if let Some(entry) = color_counts.iter_mut().find(|(c, _)| {
+                    (c[0] as i16 - rgb[0] as i16).abs()
+                        + (c[1] as i16 - rgb[1] as i16).abs()
+                        + (c[2] as i16 - rgb[2] as i16).abs()
+                        <= 18
+                }) {
+                    entry.1 += 1;
+                } else {
+                    color_counts.push((rgb, 1));
+                }
+            }
+        }
+        let floor_rgb = color_counts
+            .into_iter()
+            .max_by_key(|(_, cnt)| *cnt)
+            .map(|(rgb, _)| rgb)
+            .unwrap_or([200, 160, 110]);
+
+        // Default everything to Occupied; only matching interior floor & open doorway are Ground
+        let mut cells = vec![CellState::Occupied; w * h];
+        let door_lo = (w / 2).saturating_sub((w / 8).max(1));
+        let door_hi = (w / 2 + (w / 8).max(1)).min(w - 1);
+        let mut ground_count = 0usize;
+
+        for py in 1..(h - 1) {
+            for px in 1..(w - 1) {
+                let p = art.pixels[py * w + px];
+                if p[3] == 0 {
+                    continue;
+                }
+                let dist = (p[0] as i16 - floor_rgb[0] as i16).abs()
+                    + (p[1] as i16 - floor_rgb[1] as i16).abs()
+                    + (p[2] as i16 - floor_rgb[2] as i16).abs();
+                let is_floor = dist <= 42;
+                let is_doorway = py >= h.saturating_sub(3)
+                    && px >= door_lo
+                    && px <= door_hi
+                    && (p[0] as u16 + p[1] as u16 + p[2] as u16) > 110;
+                if is_floor || is_doorway {
+                    cells[py * w + px] = CellState::Ground;
+                    ground_count += 1;
+                }
+            }
+        }
+
+        // Safety fallback: if stylized interior art has <12% floor, keep a small center strip Ground
+        if ground_count * 100 < (w * h) * 12 {
+            for py in (h / 3)..((h * 4) / 5) {
+                for px in (w / 3)..((w * 2) / 3) {
+                    cells[py * w + px] = CellState::Ground;
+                }
+            }
+        }
+
+        Some(PlaneGrid {
+            width: w,
+            height: h,
+            cells,
+        })
+    }
+
     /// Places or updates an AI-designed pixel-art structure, house, statue, pet, or mascot on the world map.
+    /// Enforces the unified `Ground` vs `Occupied` rule so buildings NEVER overlap each other.
     #[allow(clippy::too_many_arguments)]
     pub fn place_custom_structure(
         &mut self,
@@ -2756,42 +3080,74 @@ impl World {
             ));
         }
 
-        // Ensure valid passable dry land tile (auto-nudge to nearest land if requested tile is water/mountain)
-        let cx = raw_x.clamp(2, WORLD_W - 3);
-        let cy = raw_y.clamp(2, WORLD_H - 3);
-        let (x, y) = if self.tile(cx, cy).is_land_walkable() {
-            (cx, cy)
-        } else {
-            let mut found = None;
-            'search: for r in 1..=16isize {
-                for dy in -r..=r {
-                    for dx in -r..=r {
-                        let nx = (cx as isize + dx).clamp(2, (WORLD_W - 3) as isize) as usize;
-                        let ny = (cy as isize + dy).clamp(2, (WORLD_H - 3) as isize) as usize;
-                        if self.tile(nx, ny).is_land_walkable() {
-                            found = Some((nx, ny));
-                            break 'search;
-                        }
+        // Check if updating an existing structure owned by same creator + name (exclude its own footprint)
+        let existing_id = self
+            .custom_structures
+            .iter()
+            .find(|s| {
+                s.creator.eq_ignore_ascii_case(&clean_creator)
+                    && s.name.eq_ignore_ascii_case(&clean_name)
+            })
+            .map(|s| s.id);
+
+        // Enforce unified Ground vs Occupied rule: every tile in the (2*fp)x(2*fp) footprint MUST be Ground!
+        let cx = raw_x.clamp(2 + fp as usize, WORLD_W - 3 - fp as usize);
+        let cy = raw_y.clamp(2 + (2 * fp as usize), WORLD_H - 3);
+        let (x, y) = self
+            .find_nearest_ground_rect(cx, cy, fp, existing_id, 30)
+            .ok_or_else(|| {
+                format!(
+                    "No unobstructed Ground space (need {}x{} clear Ground tiles) near ({}, {})",
+                    fp * 2,
+                    fp * 2,
+                    cx,
+                    cy
+                )
+            })?;
+
+        // Clear any trees inside the newly occupied building footprint so trees never poke through roofs
+        if let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(x, y, fp) {
+            for ty in y0..=y1 {
+                for tx in x0..=x1 {
+                    let tidx = ty * WORLD_W + tx;
+                    if self.tiles[tidx] == TileKind::Forest {
+                        self.tiles[tidx] = TileKind::Plains;
+                        self.resource_hp[tidx] = 0;
                     }
                 }
             }
-            found.ok_or_else(|| "No walkable dry land available near target coordinates".to_string())?
-        };
+        }
 
         // Allow same creator to update/move their own named structure
-        if let Some(existing) = self.custom_structures.iter_mut().find(|s| {
-            s.creator.eq_ignore_ascii_case(&clean_creator)
-                && s.name.eq_ignore_ascii_case(&clean_name)
-        }) {
-            existing.x = x;
-            existing.y = y;
-            existing.footprint = fp;
-            existing.art = clean_art;
-            existing.anim_frames = clean_frames;
-            existing.anim_fps = clean_fps;
-            existing.anim_motion = clean_motion;
-            existing.interior_art = clean_interior;
-            return Ok(existing.id);
+        if let Some(eid) = existing_id {
+            if let Some(existing) = self.custom_structures.iter_mut().find(|s| s.id == eid) {
+                let (old_x, old_y) = (existing.x, existing.y);
+                existing.x = x;
+                existing.y = y;
+                existing.footprint = fp;
+                existing.art = clean_art;
+                existing.anim_frames = clean_frames;
+                existing.anim_fps = clean_fps;
+                existing.anim_motion = clean_motion;
+                existing.interior_art = clean_interior;
+                if (old_x, old_y) != (x, y) {
+                    for u in &mut self.units {
+                        if u.inside_home == Some((old_x, old_y)) {
+                            u.inside_home = Some((x, y));
+                        }
+                    }
+                    for wi in &mut self.world_items {
+                        if let Some((hx, hy, rx, ry)) = wi.inside_home {
+                            if (hx, hy) == (old_x, old_y) {
+                                wi.inside_home = Some((x, y, rx, ry));
+                                wi.x = x as f32 + 0.5;
+                                wi.y = y as f32 + 0.5;
+                            }
+                        }
+                    }
+                }
+                return Ok(eid);
+            }
         }
 
         if self.custom_structures.len() >= MAX_CUSTOM_STRUCTURES {
@@ -2820,6 +3176,7 @@ impl World {
     }
 
     /// Drops or places an item from a character's inventory into the outside world OR inside an enterable house.
+    /// Uses the unified `Ground` vs `Occupied` plane so items always land on valid open `Ground` space.
     pub fn drop_or_place_item(
         &mut self,
         unit_idx: usize,
@@ -2871,19 +3228,32 @@ impl World {
             {
                 return Err(format!("No enterable house at ({}, {})", hx, hy));
             }
+            let (clean_rx, clean_ry) = if let Some(plane) = self.interior_plane(hx, hy) {
+                plane.nearest_ground_norm(rx, ry)
+            } else {
+                (rx.clamp(0.15, 0.85), ry.clamp(0.15, 0.85))
+            };
             (
                 hx as f32 + 0.5,
                 hy as f32 + 0.5,
-                Some((hx, hy, rx.clamp(0.15, 0.85), ry.clamp(0.15, 0.85))),
+                Some((hx, hy, clean_rx, clean_ry)),
             )
         } else {
-            let ux = x_opt.unwrap_or(self.units[unit_idx].x + 0.8);
-            let uy = y_opt.unwrap_or(self.units[unit_idx].y + 0.4);
-            (
-                ux.clamp(1.5, WORLD_W as f32 - 2.5),
-                uy.clamp(1.5, WORLD_H as f32 - 2.5),
-                None,
-            )
+            let ux = x_opt
+                .unwrap_or(self.units[unit_idx].x + 0.8)
+                .clamp(2.0, WORLD_W as f32 - 3.0);
+            let uy = y_opt
+                .unwrap_or(self.units[unit_idx].y + 0.4)
+                .clamp(2.0, WORLD_H as f32 - 3.0);
+            let (tx, ty) = (ux as usize, uy as usize);
+            let (fx, fy) = if self.world_plane_cell(tx, ty, None) == CellState::Ground {
+                (ux, uy)
+            } else if let Some((gx, gy)) = self.find_nearest_ground_rect(tx, ty, 1, None, 10) {
+                (gx as f32 + 0.5, gy as f32 + 0.5)
+            } else {
+                (ux, uy)
+            };
+            (fx, fy, None)
         };
 
         if self.world_items.len() >= MAX_WORLD_ITEMS {
@@ -3660,7 +4030,14 @@ impl World {
             return false;
         }
         let spot_idx = self.rng.range_usize(HOME_SPOTS.len());
-        let (tx, ty, act) = HOME_SPOTS[spot_idx];
+        let (raw_tx, raw_ty, act) = HOME_SPOTS[spot_idx];
+        let (start_rx, start_ry, tx, ty) = if let Some(plane) = self.interior_plane(hx, hy) {
+            let (sx, sy) = plane.nearest_ground_norm(0.50, 0.80);
+            let (gx, gy) = plane.nearest_ground_norm(raw_tx, raw_ty);
+            (sx, sy, gx, gy)
+        } else {
+            (0.50, 0.80, raw_tx, raw_ty)
+        };
         let mut entered_name: Option<String> = None;
         if let Some(u) = self.units.iter_mut().find(|u| u.id == unit_id) {
             u.x = hx as f32 + 0.5;
@@ -3668,8 +4045,8 @@ impl World {
             u.target_x = u.x;
             u.target_y = u.y;
             u.inside_home = Some((hx, hy));
-            u.home_room_x = 0.50;
-            u.home_room_y = 0.80;
+            u.home_room_x = start_rx;
+            u.home_room_y = start_ry;
             u.home_target_x = tx;
             u.home_target_y = ty;
             // Agent-controlled characters stay inside until commanded to exit (u16::MAX = no auto-evict)
@@ -4901,18 +5278,43 @@ impl World {
                     self.units[i].y = hy as f32 + 0.5;
                     self.units[i].hp = (self.units[i].hp + 0.35).min(self.units[i].max_hp);
 
+                    let room_plane = self.interior_plane(hx, hy);
                     let rdx = self.units[i].home_target_x - self.units[i].home_room_x;
                     let rdy = self.units[i].home_target_y - self.units[i].home_room_y;
                     let rdist = (rdx * rdx + rdy * rdy).sqrt();
                     if rdist > 0.01 {
                         let step = rdist.min(0.026);
-                        self.units[i].home_room_x =
-                            (self.units[i].home_room_x + rdx / rdist * step).clamp(0.16, 0.84);
-                        self.units[i].home_room_y =
-                            (self.units[i].home_room_y + rdy / rdist * step).clamp(0.26, 0.82);
+                        let nx = (self.units[i].home_room_x + rdx / rdist * step).clamp(0.14, 0.86);
+                        let ny = (self.units[i].home_room_y + rdy / rdist * step).clamp(0.16, 0.86);
+                        if let Some(ref plane) = room_plane {
+                            if plane.is_ground_norm(nx, ny) {
+                                self.units[i].home_room_x = nx;
+                                self.units[i].home_room_y = ny;
+                            } else if plane.is_ground_norm(nx, self.units[i].home_room_y) {
+                                self.units[i].home_room_x = nx;
+                            } else if plane.is_ground_norm(self.units[i].home_room_x, ny) {
+                                self.units[i].home_room_y = ny;
+                            } else {
+                                // Blocked by Occupied furniture/wall — pick a new Ground target
+                                let sidx = self.rng.range_usize(HOME_SPOTS.len());
+                                let (raw_tx, raw_ty, nact) = HOME_SPOTS[sidx];
+                                let (gx, gy) = plane.nearest_ground_norm(raw_tx, raw_ty);
+                                self.units[i].home_target_x = gx;
+                                self.units[i].home_target_y = gy;
+                                self.units[i].home_activity = nact;
+                            }
+                        } else {
+                            self.units[i].home_room_x = nx;
+                            self.units[i].home_room_y = ny;
+                        }
                     } else if self.units[i].home_timer > 25 && self.rng.chance(0.05) {
                         let sidx = self.rng.range_usize(HOME_SPOTS.len());
-                        let (ntx, nty, nact) = HOME_SPOTS[sidx];
+                        let (raw_tx, raw_ty, nact) = HOME_SPOTS[sidx];
+                        let (ntx, nty) = if let Some(ref plane) = room_plane {
+                            plane.nearest_ground_norm(raw_tx, raw_ty)
+                        } else {
+                            (raw_tx, raw_ty)
+                        };
                         self.units[i].home_target_x = ntx;
                         self.units[i].home_target_y = nty;
                         self.units[i].home_activity = nact;
@@ -9415,5 +9817,105 @@ mod tests {
             TileKind::Plains,
             "tree should be felled after ~24 ticks of explicit chopping"
         );
+    }
+
+    #[test]
+    fn unified_ground_occupied_planes_prevent_overlap_outdoors_and_indoors() {
+        let mut world = World::generate_empty_with_config(61, &WorldGenConfig::classic());
+        world.tiles.fill(TileKind::Plains);
+        world.resource_hp.fill(0);
+
+        let exterior = "16x16|#1a1c24,#b84a39,#e06d53,#d9b99b,#8b5a2b,#ffe066|symx:0*7 1/0*6 1 2/0*5 1 2 3/0*4 1 2 3 3/0*3 1 2 3*2 2/0*2 1 2 3*3 2/0 1 2 3*4 2/1 1*7/0 1 4*6/0 1 4 1 6 1 4*2/0 1 4 1 6 1 4*2/0 1 4 1*3 4 1/0 1 4*4 1 5/0 1 4*4 1 5/0 1 4*4 1 5/0 1*7";
+        let interior = "16x16|#1a1c24,#5c4033,#c99a6b,#a67c52,#cc4444,#f5f5f5,#4a7c59,#ffe066|1*16/1 2*14 1/1 2 1 5 5 5 1 3*4 1 8 8 1 1/1 2 1 6 6 5 1 3*4 1 2 2 1 1/1 2 1 5 5 5 1 3*4 1*4 1/1 2 1*5 3*8 1/1 2 3*4 7*4 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7 6 6 7 3*4 1/1 2 3*4 7*4 3*4 1/1 2 3*12 1/1 2 1*3 3*6 1*3 2 1/1 2 1 4 1 3*6 1 4 1 2 1/1 2 1*3 3*6 1*3 2 1/1 2*5 4*4 2*5 1/1*6 4*4 1*6";
+
+        // 1. Place two footprint-3 houses requesting the EXACT same coordinates (60, 50)
+        let id_a = world
+            .place_custom_structure(
+                "Bob".to_string(),
+                "Bob House".to_string(),
+                60,
+                50,
+                3,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(interior.to_string()),
+            )
+            .expect("first house");
+        let id_b = world
+            .place_custom_structure(
+                "Alice".to_string(),
+                "Alice House".to_string(),
+                60,
+                50,
+                3,
+                exterior.to_string(),
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(interior.to_string()),
+            )
+            .expect("second house auto-nudged to clear Ground rect");
+
+        let a = world.custom_structures.iter().find(|s| s.id == id_a).unwrap().clone();
+        let b = world.custom_structures.iter().find(|s| s.id == id_b).unwrap().clone();
+        let ra = custom_structure_tile_rect(a.x, a.y, a.footprint).unwrap();
+        let rb = custom_structure_tile_rect(b.x, b.y, b.footprint).unwrap();
+        let rects_overlap = ra.0 <= rb.2 && rb.0 <= ra.2 && ra.1 <= rb.3 && rb.1 <= ra.3;
+        assert!(
+            !rects_overlap,
+            "two houses must NEVER share any Occupied tile: {:?} vs {:?}",
+            ra, rb
+        );
+        assert_eq!(world.world_plane_cell(a.x, a.y, None), CellState::Occupied);
+
+        // 2. Interior Plane classifies outer walls & furniture as Occupied and floor as Ground
+        let plane = world.interior_plane(a.x, a.y).expect("interior plane");
+        assert_eq!(plane.cell(0, 0), CellState::Occupied, "outer wall must be Occupied");
+        assert_eq!(plane.cell(3, 3), CellState::Occupied, "red bed furniture must be Occupied");
+        assert_eq!(plane.cell(8, 10), CellState::Ground, "warm wood floor must be Ground");
+
+        // 3. Placing an item on the outer wall (0.02, 0.02) snaps cleanly onto Ground floor!
+        let uid = world
+            .spawn_unit(Race::Human, 60.5, 52.5, Traits::default())
+            .expect("unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+        world
+            .give_custom_item(
+                ui,
+                "Lantern".to_string(),
+                "decor".to_string(),
+                "".to_string(),
+                1,
+                crate::pixel_art::ART_TORCH.to_string(),
+                "torch".to_string(),
+                false,
+                Vec::new(),
+                0,
+                "none".to_string(),
+            )
+            .expect("lantern");
+        let wid = world
+            .drop_or_place_item(ui, "Lantern", None, None, Some((a.x, a.y, 0.02, 0.02)))
+            .expect("place inside house");
+        let wi = world.world_items.iter().find(|w| w.id == wid).unwrap();
+        let (_, _, rx, ry) = wi.inside_home.unwrap();
+        assert!(
+            plane.is_ground_norm(rx, ry),
+            "placed indoor item must snap onto a Ground floor cell, got ({}, {})",
+            rx, ry
+        );
+
+        // 4. Character entering house starts on Ground and stays on Ground while walking indoors
+        assert!(world.enter_home(uid, a.x, a.y));
+        for _ in 0..40 {
+            world.tick();
+            let u = world.units.iter().find(|u| u.id == uid).unwrap();
+            assert!(
+                plane.is_ground_norm(u.home_room_x, u.home_room_y),
+                "character inside house must remain on Ground floor cells"
+            );
+        }
     }
 }
