@@ -785,6 +785,22 @@ pub struct WorldItem {
     pub inside_home: Option<(usize, usize, f32, f32)>,
 }
 
+pub const MAX_CHAT_MESSAGES: usize = 32;
+
+/// Authoritative, persisted world chat message sent by an AI agent character.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub id: u32,
+    pub speaker_id: u32,
+    pub speaker_name: String,
+    /// Empty string = world broadcast; non-empty = directed at another character
+    pub target_name: String,
+    pub text: String,
+    pub clock_hhmm: String,
+    /// World tick when sent (used deterministically to drive floating speech bubble expiry across reloads)
+    pub created_tick: u64,
+}
+
 /// Unified 2-state spatial cell used on BOTH the World Plane (outdoors)
 /// and every House Interior Plane (indoors).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1493,6 +1509,7 @@ pub struct World {
     pub events: Vec<WorldEvent>,
     pub custom_structures: Vec<CustomStructure>,
     pub world_items: Vec<WorldItem>,
+    pub chat_messages: Vec<ChatMessage>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
     pub(crate) next_unit_id: u32,
@@ -1668,6 +1685,7 @@ impl World {
             events: Vec::new(),
             custom_structures: Vec::new(),
             world_items: Vec::new(),
+            chat_messages: Vec::new(),
             victory: None,
             tick_count: 0,
             next_unit_id: 1,
@@ -2809,6 +2827,62 @@ impl World {
         let clean = Self::validate_emotion(emotion)?;
         self.units[unit_idx].emotion = clean.clone();
         Ok(clean)
+    }
+
+    /// Pushes an authoritative chat message from an AI agent character into the persistent world chat log.
+    pub fn push_chat_message(
+        &mut self,
+        unit_idx: usize,
+        target_name: Option<&str>,
+        raw_text: &str,
+    ) -> Result<ChatMessage, String> {
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+        let clean_text: String = raw_text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(crate::agent::MAX_SAY_LENGTH)
+            .collect();
+        if clean_text.is_empty() {
+            return Err("Chat message text cannot be empty".to_string());
+        }
+        let clean_target: String = target_name
+            .map(str::trim)
+            .unwrap_or("")
+            .chars()
+            .take(32)
+            .collect();
+        let speaker_id = self.units[unit_idx].id;
+        let speaker_name = self.units[unit_idx].name.clone();
+        let id = self.next_custom_id;
+        self.next_custom_id = self.next_custom_id.saturating_add(1);
+        let clock_hhmm = crate::agent::format_hhmm(((self.tick_count / 20) % 1440) as u16);
+        let msg = ChatMessage {
+            id,
+            speaker_id,
+            speaker_name: speaker_name.clone(),
+            target_name: clean_target.clone(),
+            text: clean_text.clone(),
+            clock_hhmm,
+            created_tick: self.tick_count,
+        };
+        self.chat_messages.push(msg.clone());
+        if self.chat_messages.len() > MAX_CHAT_MESSAGES {
+            let excess = self.chat_messages.len() - MAX_CHAT_MESSAGES;
+            self.chat_messages.drain(0..excess);
+        }
+        if clean_target.is_empty() {
+            self.push_event(format!("{} says: \"{}\"", speaker_name, clean_text));
+        } else {
+            self.push_event(format!(
+                "{} -> {}: \"{}\"",
+                speaker_name, clean_target, clean_text
+            ));
+        }
+        Ok(msg)
     }
 
     /// Returns the enterable custom house (with non-empty `interior_art`) at tile `(x, y)`, if any.
@@ -9918,4 +9992,52 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn authoritative_world_chat_persists_in_snapshot_v12() {
+        let mut world = World::generate_empty_with_config(999, &WorldGenConfig::classic());
+        let uid = world
+            .spawn_unit(Race::Human, 40.5, 40.5, Traits::default())
+            .expect("unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+        world.units[ui].name = "Muse".to_string();
+
+        // Empty message is rejected
+        assert!(world.push_chat_message(ui, None, "   ").is_err());
+        assert!(world.chat_messages.is_empty());
+
+        // Broadcast + addressed messages
+        let m1 = world
+            .push_chat_message(ui, None, "Hello everyone! Welcome to the valley!")
+            .expect("m1");
+        assert_eq!(m1.speaker_id, uid);
+        assert_eq!(m1.speaker_name, "Muse");
+        assert!(m1.target_name.is_empty());
+        assert_eq!(m1.text, "Hello everyone! Welcome to the valley!");
+
+        let m2 = world
+            .push_chat_message(ui, Some("Bob"), "Want to build a dock by the coast?")
+            .expect("m2");
+        assert_eq!(m2.target_name, "Bob");
+        assert_eq!(world.chat_messages.len(), 2);
+
+        // Ring buffer cap at MAX_CHAT_MESSAGES
+        for idx in 0..(MAX_CHAT_MESSAGES + 5) {
+            world
+                .push_chat_message(ui, None, &format!("msg-{idx}"))
+                .expect("push ring-buffer msg");
+        }
+        assert_eq!(world.chat_messages.len(), MAX_CHAT_MESSAGES);
+        assert_eq!(
+            world.chat_messages.last().unwrap().text,
+            format!("msg-{}", MAX_CHAT_MESSAGES + 4)
+        );
+
+        // Snapshot v12 roundtrip preserves full chat_messages state losslessly
+        let bytes = world.to_snapshot_bytes();
+        let decoded = World::from_snapshot_bytes(&bytes).expect("decode snapshot v12");
+        assert_eq!(decoded.chat_messages.len(), world.chat_messages.len());
+        assert_eq!(decoded.chat_messages, world.chat_messages);
+    }
 }
+

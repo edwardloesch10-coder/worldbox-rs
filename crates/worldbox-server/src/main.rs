@@ -162,6 +162,7 @@ fn build_router(state: AppState) -> Router {
             get(list_creations_handler).post(create_creation_handler),
         )
         .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
+        .route("/api/worlds/:world_id/chat", get(list_chat_handler))
         .route("/ws/worlds/:world_id", get(ws_world_handler))
         .route("/api/chat", post(chat_proxy_handler))
         .route("/api/build_decision", post(build_decision_proxy_handler))
@@ -645,8 +646,12 @@ struct CreateCreationReq {
     /// For kind="drop_item"|"place_item" inside a house: normalized room coords 0.15..=0.85 (default 0.5, 0.55)
     room_x: Option<f32>,
     room_y: Option<f32>,
-    /// For kind="emotion": happy|excited|chill|love|proud|sleepy|focused|surprised|sad|angry
+    /// For kind="emotion" or optional on kind="chat": happy|excited|chill|love|proud|sleepy|focused|surprised|sad|angry
     emotion: Option<String>,
+    /// For kind="chat"|"say": optional recipient character name (empty = broadcast to world)
+    to: Option<String>,
+    /// For kind="chat"|"say": message text (up to 140 chars)
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -680,6 +685,37 @@ async fn selfie_png_handler(
         HeaderValue::from_static("public, max-age=2"),
     );
     Ok((StatusCode::OK, headers, png_bytes).into_response())
+}
+
+async fn list_chat_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let world = rt.world.read().await;
+    let messages: Vec<Value> = world
+        .chat_messages
+        .iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "speaker_id": m.speaker_id,
+                "speaker": m.speaker_name,
+                "to": m.target_name,
+                "text": m.text,
+                "clock_hhmm": m.clock_hhmm,
+                "created_tick": m.created_tick,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "world_id": rt.world_id,
+        "messages": messages,
+    })))
 }
 
 async fn list_creations_handler(
@@ -780,11 +816,25 @@ async fn list_creations_handler(
             })
         })
         .collect();
+    let chat_messages: Vec<Value> = world
+        .chat_messages
+        .iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "speaker": m.speaker_name,
+                "to": m.target_name,
+                "text": m.text,
+                "clock_hhmm": m.clock_hhmm,
+            })
+        })
+        .collect();
     Ok(Json(json!({
         "world_id": rt.world_id,
         "structures": structures,
         "inventories": inventories,
         "world_items": world_items,
+        "chat_messages": chat_messages,
     })))
 }
 
@@ -1257,11 +1307,52 @@ async fn create_creation_handler(
                     ),
                 })
             }
+            "chat" | "say" | "talk" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                if let Some(ref raw_emo) = body.emotion {
+                    if !raw_emo.trim().is_empty() {
+                        world
+                            .set_unit_emotion(ui, raw_emo)
+                            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                    }
+                }
+                let raw_text = body
+                    .text
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| body.description.as_deref().filter(|s| !s.trim().is_empty()))
+                    .unwrap_or(body.name.as_str());
+                let msg = world
+                    .push_chat_message(ui, body.to.as_deref(), raw_text)
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                json!({
+                    "ok": true,
+                    "kind": "chat",
+                    "id": msg.id,
+                    "speaker": msg.speaker_name,
+                    "to": msg.target_name,
+                    "text": msg.text,
+                    "clock_hhmm": msg.clock_hhmm,
+                    "created_tick": msg.created_tick,
+                })
+            }
             other => {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'emotion', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'emotion', 'chat', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
                         other
                     ),
                 ));

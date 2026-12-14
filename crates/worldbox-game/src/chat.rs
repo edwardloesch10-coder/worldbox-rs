@@ -1,81 +1,13 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use worldbox_core::{BuildingKind, World, WorldGenConfig, WorldLayout, WORLD_H, WORLD_W};
+use worldbox_core::{World, WorldGenConfig, WorldLayout, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::{SandboxRes, WorldTheme};
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-const _wbChatResults = [];
-let _wbChatInFlight = false;
-const _wbBuildResults = [];
-let _wbBuildInFlight = false;
-
-export function wb_chat_in_flight() {
-  return _wbChatInFlight;
-}
-
-export function wb_request_chat(speakerId, speakerName, listenerName, payloadJson) {
-  if (_wbChatInFlight) return;
-  _wbChatInFlight = true;
-  fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: payloadJson,
-  })
-    .then((r) => (r.ok ? r.text() : ''))
-    .then((text) => {
-      const clean = (text || '').trim();
-      if (clean.length > 0) {
-        _wbChatResults.push(`${speakerId}\t${speakerName}\t${listenerName}\t${clean}`);
-      }
-    })
-    .catch(() => {})
-    .finally(() => {
-      _wbChatInFlight = false;
-    });
-}
-
-export function wb_pop_chat() {
-  return _wbChatResults.length > 0 ? _wbChatResults.shift() : '';
-}
-
-export function wb_build_in_flight() {
-  return _wbBuildInFlight;
-}
-
-export function wb_request_build_decision(kingdomId, builderId, builderName, kingdomName, payloadJson) {
-  if (_wbBuildInFlight) return;
-  _wbBuildInFlight = true;
-  fetch('/api/build_decision', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: payloadJson,
-  })
-    .then((r) => (r.ok ? r.text() : ''))
-    .then((text) => {
-      const clean = (text || '').trim();
-      if (clean.length > 0) {
-        const parts = clean.split('\t');
-        const bKey = (parts[0] || '').trim();
-        const reason = (parts[1] || '').trim();
-        if (bKey.length > 0) {
-          _wbBuildResults.push(`${kingdomId}\t${builderId}\t${builderName}\t${kingdomName}\t${bKey}\t${reason}`);
-        }
-      }
-    })
-    .catch(() => {})
-    .finally(() => {
-      _wbBuildInFlight = false;
-    });
-}
-
-export function wb_pop_build_decision() {
-  return _wbBuildResults.length > 0 ? _wbBuildResults.shift() : '';
-}
-
 export function wb_pop_world_theme() {
   if (typeof window !== 'undefined' && Array.isArray(window.__wbThemeQueue) && window.__wbThemeQueue.length > 0) {
     return String(window.__wbThemeQueue.shift() || '');
@@ -96,54 +28,9 @@ export function wb_pop_pinch_zoom() {
 }
 "#)]
 extern "C" {
-    fn wb_chat_in_flight() -> bool;
-    fn wb_request_chat(speaker_id: u32, speaker_name: &str, listener_name: &str, payload_json: &str);
-    fn wb_pop_chat() -> String;
-    fn wb_build_in_flight() -> bool;
-    fn wb_request_build_decision(
-        kingdom_id: u32,
-        builder_id: u32,
-        builder_name: &str,
-        kingdom_name: &str,
-        payload_json: &str,
-    );
-    fn wb_pop_build_decision() -> String;
     fn wb_pop_world_theme() -> String;
     pub fn wb_open_world_creator();
     pub fn wb_pop_pinch_zoom() -> String;
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn wb_chat_in_flight() -> bool {
-    false
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn wb_request_chat(_speaker_id: u32, _speaker_name: &str, _listener_name: &str, _payload_json: &str) {}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn wb_pop_chat() -> String {
-    String::new()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn wb_build_in_flight() -> bool {
-    false
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn wb_request_build_decision(
-    _kingdom_id: u32,
-    _builder_id: u32,
-    _builder_name: &str,
-    _kingdom_name: &str,
-    _payload_json: &str,
-) {
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn wb_pop_build_decision() -> String {
-    String::new()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -244,6 +131,7 @@ pub fn poll_world_theme(
     persist.force_next_save = true;
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct ChatLine {
     pub speaker_id: u32,
@@ -257,6 +145,7 @@ pub struct ActiveBubble {
     pub speaker_id: u32,
     pub speaker: String,
     pub text: String,
+    #[allow(dead_code)]
     pub remaining: f32,
 }
 
@@ -320,175 +209,35 @@ pub fn spawn_floating_bubble(mut commands: Commands) {
         });
 }
 
-fn escape_json(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-/// Periodically picks two nearby civilians and asks our local Qwen2.5-0.5B server
-/// for ONE short casual sentence, then displays it both in the chat feed and as a speech bubble.
+/// Syncs the floating speech bubble and chat cache deterministically from the authoritative
+/// cloud-persisted `sandbox.world.chat_messages` (100% AI-agent driven, consistent across reloads).
 pub fn drive_civilian_chat(
-    time: Res<Time>,
-    mut sandbox: ResMut<SandboxRes>,
+    _time: Res<Time>,
+    sandbox: Res<SandboxRes>,
     mut chat: ResMut<ChatRes>,
 ) {
-    let dt = time.delta_secs().min(0.1);
-
-    // 1. Poll any completed LLM reply from JS fetch bridge
-    loop {
-        let raw = wb_pop_chat();
-        if raw.is_empty() {
-            break;
-        }
-        let mut parts = raw.splitn(4, '\t');
-        if let (Some(id_s), Some(speaker), Some(listener), Some(text)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        {
-            if let Ok(speaker_id) = id_s.parse::<u32>() {
-                chat.last_quote_by_unit
-                    .insert(speaker_id, text.to_string());
-                chat.log.push(ChatLine {
-                    speaker_id,
-                    speaker: speaker.to_string(),
-                    listener: listener.to_string(),
-                    text: text.to_string(),
-                });
-                if chat.log.len() > 5 {
-                    chat.log.remove(0);
-                }
-                chat.active_bubble = Some(ActiveBubble {
-                    speaker_id,
-                    speaker: speaker.to_string(),
-                    text: text.to_string(),
-                    remaining: 5.2,
-                });
-            }
-        }
-    }
-
-    // 1b. Poll any completed LLM building decision from JS fetch bridge
-    loop {
-        let raw = wb_pop_build_decision();
-        if raw.is_empty() {
-            break;
-        }
-        let mut parts = raw.splitn(6, '\t');
-        if let (
-            Some(kid_s),
-            Some(bid_s),
-            Some(builder_name),
-            Some(kingdom_name),
-            Some(bkey),
-            Some(reason),
-        ) = (
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-            parts.next(),
-        ) {
-            if let (Ok(kingdom_id), Ok(builder_id), Some(kind)) = (
-                kid_s.parse::<u32>(),
-                bid_s.parse::<u32>(),
-                BuildingKind::from_llm_key(bkey),
-            ) {
-                let reason_clean = reason.trim().to_string();
-                if sandbox
-                    .world
-                    .apply_build_decision(kingdom_id, kind, reason_clean.clone())
-                {
-                    let line = if reason_clean.is_empty() {
-                        format!("Let's build a {} for {}!", kind.name(), kingdom_name)
-                    } else {
-                        format!("Let's build a {} - {}!", kind.name(), reason_clean)
-                    };
-                    chat.last_quote_by_unit.insert(builder_id, line.clone());
-                    chat.log.push(ChatLine {
-                        speaker_id: builder_id,
-                        speaker: builder_name.to_string(),
-                        listener: kingdom_name.to_string(),
-                        text: line.clone(),
-                    });
-                    if chat.log.len() > 5 {
-                        chat.log.remove(0);
-                    }
-                    chat.active_bubble = Some(ActiveBubble {
-                        speaker_id: builder_id,
-                        speaker: builder_name.to_string(),
-                        text: line,
-                        remaining: 4.5,
-                    });
-                }
-            }
-        }
-    }
-
-    // 2. Count down active floating speech bubble
-    if let Some(bubble) = &mut chat.active_bubble {
-        bubble.remaining -= dt;
-        if bubble.remaining <= 0.0 {
+    let world = &sandbox.world;
+    // Keep floating speech bubble deterministically visible for 160 ticks (~8s at 1x) after created_tick
+    // so reloading the browser shows the exact same speech bubble state.
+    if let Some(last) = world.chat_messages.last() {
+        let age_ticks = world.tick_count.saturating_sub(last.created_tick);
+        if age_ticks < 160 {
+            let label = if last.target_name.is_empty() {
+                last.speaker_name.clone()
+            } else {
+                format!("{} -> {}", last.speaker_name, last.target_name)
+            };
+            chat.active_bubble = Some(ActiveBubble {
+                speaker_id: last.speaker_id,
+                speaker: label,
+                text: last.text.clone(),
+                remaining: (160 - age_ticks) as f32 / 20.0,
+            });
+        } else {
             chat.active_bubble = None;
         }
-    }
-
-    // 3. Schedule next civilian chat & LLM building decision request when not paused
-    if sandbox.sim_speed == 0 {
-        return;
-    }
-    chat.timer -= dt;
-    if chat.timer <= 0.0 && !wb_chat_in_flight() {
-        chat.timer = 3.6;
-        if let Some(pair) = sandbox.world.find_chat_pair() {
-            let payload = format!(
-                "{{\"speaker\":\"{}\",\"race\":\"{}\",\"traits\":\"{}\",\"listener\":\"{}\",\"kingdom\":\"{}\",\"topic\":\"{}\",\"war\":{},\"fire\":{},\"tech\":{}}}",
-                escape_json(&pair.speaker_name),
-                pair.speaker_race.name(),
-                escape_json(&pair.speaker_traits),
-                escape_json(&pair.listener_name),
-                escape_json(&pair.kingdom_name),
-                escape_json(pair.topic),
-                pair.at_war,
-                pair.nearby_fire,
-                pair.tech_level
-            );
-            wb_request_chat(
-                pair.speaker_id,
-                &pair.speaker_name,
-                &pair.listener_name,
-                &payload,
-            );
-        }
-    }
-
-    chat.build_timer -= dt;
-    if chat.build_timer <= 0.0 && !wb_build_in_flight() {
-        chat.build_timer = 5.0;
-        if let Some(req) = sandbox.world.find_build_decision_request() {
-            let payload = format!(
-                "{{\"kingdom\":\"{}\",\"race\":\"{}\",\"pop\":{},\"war\":{},\"tech\":{},\"wood\":{},\"stone\":{},\"iron\":{},\"gold\":{},\"diamond\":{},\"redstone\":{},\"glowstone\":{},\"atk\":{},\"def\":{}}}",
-                escape_json(&req.kingdom_name),
-                req.race.name(),
-                req.pop,
-                req.at_war,
-                req.tech_level,
-                req.wood,
-                req.stone,
-                req.iron,
-                req.gold,
-                req.diamond,
-                req.redstone,
-                req.glowstone,
-                req.atk_buildings,
-                req.def_buildings
-            );
-            wb_request_build_decision(
-                req.kingdom_id,
-                req.builder_id,
-                &req.builder_name,
-                &req.kingdom_name,
-                &payload,
-            );
-        }
+    } else {
+        chat.active_bubble = None;
     }
 }
 

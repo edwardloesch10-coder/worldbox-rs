@@ -308,7 +308,7 @@ pub fn setup_ui(mut commands: Commands) {
                         ))
                         .with_children(|chat_box| {
                             chat_box.spawn((
-                                Text::new("DIALOGUE  /  LOCAL LLM"),
+                                Text::new("WORLD CHAT"),
                                 TextFont {
                                     font_size: 10.5,
                                     ..default()
@@ -1012,7 +1012,7 @@ pub fn handle_ui_buttons(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sync_hud(
     sandbox: Res<SandboxRes>,
-    chat: Res<ChatRes>,
+    _chat: Res<ChatRes>,
     mut stats_q: Query<
         &mut Text,
         (
@@ -1147,18 +1147,27 @@ pub fn sync_hud(
         );
     }
 
-    // Update Villager Chat Log (last 4 one-sentence LLM chats)
+    // Update Authoritative World Chat Log (persisted cloud chat from AI agents, consistent across reloads)
     if let Ok(mut text) = chat_log_q.get_single_mut() {
-        if chat.log.is_empty() {
-            **text = "* Listening to nearby civilians...".to_string();
+        if world.chat_messages.is_empty() {
+            **text = "* Waiting for AI agents to chat...".to_string();
         } else {
-            let lines: Vec<String> = chat
-                .log
+            let lines: Vec<String> = world
+                .chat_messages
                 .iter()
                 .rev()
-                .take(4)
+                .take(6)
                 .rev()
-                .map(|c| format!("* {} -> {}: \"{}\"", c.speaker, c.listener, c.text))
+                .map(|m| {
+                    if m.target_name.is_empty() {
+                        format!("[{}] {}: \"{}\"", m.clock_hhmm, m.speaker_name, m.text)
+                    } else {
+                        format!(
+                            "[{}] {} -> {}: \"{}\"",
+                            m.clock_hhmm, m.speaker_name, m.target_name, m.text
+                        )
+                    }
+                })
                 .collect();
             **text = lines.join("\n");
         }
@@ -1246,8 +1255,13 @@ pub fn sync_hud(
                         boat_status,
                         u.traits.summary()
                     ));
-                    if let Some(quote) = chat.last_quote_by_unit.get(&u.id) {
-                        out.push_str(&format!("Last said: \"{}\"\n", quote));
+                    if let Some(last_msg) = world
+                        .chat_messages
+                        .iter()
+                        .rev()
+                        .find(|m| m.speaker_id == u.id)
+                    {
+                        out.push_str(&format!("Last said: \"{}\"\n", last_msg.text));
                     }
                 }
             }

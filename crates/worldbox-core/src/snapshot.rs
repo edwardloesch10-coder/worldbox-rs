@@ -7,13 +7,13 @@ use crate::agent::{
 };
 use crate::rng::Rng;
 use crate::world::{
-    BlastEffect, BuildingKind, CustomItem, CustomStructure, Dragon, DragonScale, DragonState,
-    Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, UnitAnim, VictoryInfo, World,
-    WorldEvent, WorldItem, TICKS_PER_YEAR, WORLD_H, WORLD_W,
+    BlastEffect, BuildingKind, ChatMessage, CustomItem, CustomStructure, Dragon, DragonScale,
+    DragonState, Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, UnitAnim,
+    VictoryInfo, World, WorldEvent, WorldItem, TICKS_PER_YEAR, WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 11;
+const SNAPSHOT_VERSION: u8 = 12;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -287,6 +287,19 @@ impl World {
             }
             w.u8(wi.item.anim_fps);
             w.str(&wi.item.anim_motion);
+        }
+
+        // Authoritative AI-agent world chat messages (v12)
+        let cm_len = self.chat_messages.len().min(u8::MAX as usize) as u8;
+        w.u8(cm_len);
+        for cm in self.chat_messages.iter().take(cm_len as usize) {
+            w.u32(cm.id);
+            w.u32(cm.speaker_id);
+            w.str(&cm.speaker_name);
+            w.str(&cm.target_name);
+            w.str(&cm.text);
+            w.str(&cm.clock_hhmm);
+            w.u64(cm.created_tick);
         }
 
         w.into_bytes()
@@ -748,6 +761,26 @@ impl World {
             Vec::new()
         };
 
+        // Authoritative AI-agent world chat messages (v12)
+        let chat_messages = if ver >= 12 {
+            let cm_count = r.u8()? as usize;
+            let mut msgs = Vec::with_capacity(cm_count);
+            for _ in 0..cm_count {
+                msgs.push(ChatMessage {
+                    id: r.u32()?,
+                    speaker_id: r.u32()?,
+                    speaker_name: r.str()?,
+                    target_name: r.str()?,
+                    text: r.str()?,
+                    clock_hhmm: r.str()?,
+                    created_tick: r.u64()?,
+                });
+            }
+            msgs
+        } else {
+            Vec::new()
+        };
+
         let mut world = Self {
             width,
             height,
@@ -767,6 +800,7 @@ impl World {
             events,
             custom_structures,
             world_items,
+            chat_messages,
             victory,
             tick_count,
             next_unit_id,
@@ -1323,7 +1357,14 @@ impl World {
                         u.detour_ticks = 100;
                     }
                     AgentActionKind::Say => {
-                        if ev.action.target.is_some() {
+                        let target_char = match &ev.action.target {
+                            Some(ActionTarget::Poi(n)) if !n.trim().is_empty() => Some(n.as_str()),
+                            _ => None,
+                        };
+                        if let Some(ref msg) = ev.action.message {
+                            let _ = self.push_chat_message(ui, target_char, msg);
+                        }
+                        if matches!(ev.action.target, Some(ActionTarget::Coords(_, _))) {
                             let target_tile = resolve_action_target(self, &ev.action.target, home);
                             let u = &mut self.units[ui];
                             u.hold_ticks = 0;
