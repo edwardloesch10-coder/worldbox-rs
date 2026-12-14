@@ -13,10 +13,11 @@ pub use agent::{
     MAX_ROUTINE_BLOCKS, MAX_SAY_LENGTH,
 };
 pub use pixel_art::{
-    parse_pixel_art, validate_anim_motion, validate_animation_frames, validate_creation_art,
-    validate_pixel_art, PixelArt, ART_APPLE, ART_ARMOR, ART_BOAT, ART_BOW, ART_FALLBACK_ITEM,
-    ART_PICKAXE, ART_SHIELD, ART_STONE, ART_SWORD, ART_TORCH, ART_WOOD, MAX_ANIM_FPS,
-    MAX_EXTRA_ANIM_FRAMES, MAX_ITEM_ART_DIM, MAX_PALETTE_COLORS, MAX_STRUCT_ART_DIM,
+    parse_pixel_art, validate_anim_motion, validate_animation_frames, validate_avatar_art,
+    validate_creation_art, validate_pixel_art, PixelArt, ART_APPLE, ART_ARMOR, ART_BOAT, ART_BOW,
+    ART_FALLBACK_ITEM, ART_PICKAXE, ART_SHIELD, ART_STONE, ART_SWORD, ART_TORCH, ART_WOOD,
+    MAX_ANIM_FPS, MAX_AVATAR_ART_DIM, MAX_EXTRA_ANIM_FRAMES, MAX_ITEM_ART_DIM, MAX_PALETTE_COLORS,
+    MAX_STRUCT_ART_DIM,
 };
 pub use snapshot::{
     b64_decode, b64_encode, count_routine_work_minutes, OfflineAdhocSpec, OfflineAgentSpec,

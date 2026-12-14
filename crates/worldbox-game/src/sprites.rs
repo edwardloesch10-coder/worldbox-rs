@@ -65,6 +65,7 @@ pub struct UnitVisual {
 pub struct UnitVisualPool {
     pub map: HashMap<u32, UnitVisual>,
     pub custom_item_cache: HashMap<String, Handle<Image>>,
+    pub custom_avatar_cache: HashMap<String, (Handle<Image>, Vec2)>,
 }
 
 fn make_rgba_image(
@@ -984,7 +985,8 @@ pub fn sync_unit_sprites(
             (0.0, Quat::IDENTITY, Vec3::ONE, false)
         };
 
-        if let Some(vis) = pool.map.get_mut(&u.id) {
+        let pool_ref = &mut *pool;
+        if let Some(vis) = pool_ref.map.get_mut(&u.id) {
             let gap_x = target_wx - vis.vis_wx;
             let gap_y = base_wy - vis.vis_wy;
             let gap_sq = gap_x * gap_x + gap_y * gap_y;
@@ -1044,11 +1046,66 @@ pub fn sync_unit_sprites(
                 0.0
             };
 
+            let custom_avatar: Option<(Handle<Image>, Vec2)> = u.avatar_art.as_deref().and_then(|base| {
+                let expr: &str = if u.avatar_frames.is_empty() {
+                    base
+                } else if u.avatar_fps > 0 {
+                    let total = 1 + u.avatar_frames.len();
+                    let fi = ((elapsed * u.avatar_fps as f32) as usize) % total;
+                    if fi == 0 {
+                        base
+                    } else {
+                        u.avatar_frames[fi - 1].as_str()
+                    }
+                } else if moved && !on_boat {
+                    let idx = if vis.walk_phase.sin() >= 0.0 {
+                        0
+                    } else {
+                        1.min(u.avatar_frames.len() - 1)
+                    };
+                    u.avatar_frames[idx].as_str()
+                } else {
+                    base
+                };
+                if let Some(cached) = pool_ref.custom_avatar_cache.get(expr) {
+                    Some(cached.clone())
+                } else {
+                    let parsed =
+                        worldbox_core::parse_pixel_art(expr, worldbox_core::MAX_AVATAR_ART_DIM)
+                            .ok()?;
+                    let aspect = parsed.width as f32 / parsed.height.max(1) as f32;
+                    let h_world = 13.6f32;
+                    let w_world = (h_world * aspect).clamp(8.5, 16.0);
+                    let handle = make_rgba_image(&mut images, parsed.width, parsed.height, parsed.pixels);
+                    let entry = (handle, Vec2::new(w_world, h_world));
+                    pool_ref
+                        .custom_avatar_cache
+                        .insert(expr.to_string(), entry.clone());
+                    Some(entry)
+                }
+            });
+            let has_custom_avatar = custom_avatar.is_some();
+            // Subtle stride tilt & bounce for single-frame ported avatars so walking looks lively
+            let av_walk_rot = if has_custom_avatar && u.avatar_frames.is_empty() && moved && !on_boat {
+                Quat::from_rotation_z(vis.walk_phase.sin() * 0.07)
+            } else {
+                Quat::IDENTITY
+            };
+            let av_walk_dy = if has_custom_avatar && moved && !on_boat {
+                vis.walk_phase.sin().abs() * 0.85
+            } else {
+                0.0
+            };
+
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
-                tf.translation = Vec3::new(vis.vis_wx, vis.vis_wy + wave_bob + emote_dy, target_wz);
+                tf.translation = Vec3::new(
+                    vis.vis_wx,
+                    vis.vis_wy + wave_bob + emote_dy + av_walk_dy,
+                    target_wz,
+                );
             }
             if let Ok(mut tf) = tf_q.get_mut(vis.body) {
-                tf.rotation = emote_rot;
+                tf.rotation = emote_rot * av_walk_rot;
                 tf.scale = emote_scale;
             }
             if let Ok(mut tf) = tf_q.get_mut(vis.tunic) {
@@ -1065,6 +1122,13 @@ pub fn sync_unit_sprites(
                 tf.translation = Vec3::new(0.0, frame_bob, 0.015);
                 tf.rotation = emote_rot;
                 tf.scale = emote_scale;
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.face_overlay) {
+                *v = if has_custom_avatar {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
             }
             if let Ok(mut sp) = sp_q.get_mut(vis.face_overlay) {
                 if let Some(h) = bank
@@ -1114,13 +1178,26 @@ pub fn sync_unit_sprites(
                 sp.flip_x = flip;
             }
             if let Ok(mut sp) = sp_q.get_mut(vis.body) {
-                sp.image = if u.race == Race::Human {
-                    bank.human_variants[v_idx][frame_idx].clone()
+                if let Some((av_handle, av_size)) = custom_avatar {
+                    sp.image = av_handle;
+                    sp.custom_size = Some(av_size);
                 } else {
-                    bank.bodies[r_idx][frame_idx].clone()
-                };
+                    sp.image = if u.race == Race::Human {
+                        bank.human_variants[v_idx][frame_idx].clone()
+                    } else {
+                        bank.bodies[r_idx][frame_idx].clone()
+                    };
+                    sp.custom_size = Some(unit_size);
+                }
                 sp.flip_x = flip;
                 sp.color = body_tint;
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.tunic) {
+                *v = if has_custom_avatar {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
             }
             if let Ok(mut sp) = sp_q.get_mut(vis.tunic) {
                 sp.image = bank.tunics[frame_idx].clone();

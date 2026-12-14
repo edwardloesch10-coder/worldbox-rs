@@ -764,19 +764,52 @@ pub fn render_world_selfie_png(
             (u.x, u.y)
         };
         let (sx, sy) = to_screen(ux, uy);
-        let uw = (0.95 * px_per_tile).round() as i32;
-        let uh = (1.26 * px_per_tile).round() as i32;
-        let u_px = build_unit_24x32(u);
-        canvas.blit_nearest(
-            &u_px,
-            24,
-            32,
-            sx - uw / 2,
-            sy - uh * 3 / 4,
-            uw,
-            uh,
-            VIEW_H as i32,
-        );
+        let base_uw = (0.95 * px_per_tile).round() as i32;
+        let base_uh = (1.26 * px_per_tile).round() as i32;
+        let (uw, uh) = if let Some(ref av_expr) = u.avatar_art {
+            if let Ok(art) = parse_pixel_art(av_expr, worldbox_core::MAX_AVATAR_ART_DIM) {
+                let aspect = art.width as f32 / art.height.max(1) as f32;
+                let h_px = (1.35 * px_per_tile).round() as i32;
+                let w_px = (h_px as f32 * aspect).round().max(12.0) as i32;
+                canvas.blit_nearest(
+                    &art.pixels,
+                    art.width,
+                    art.height,
+                    sx - w_px / 2,
+                    sy - h_px * 3 / 4,
+                    w_px,
+                    h_px,
+                    VIEW_H as i32,
+                );
+                (w_px, h_px)
+            } else {
+                let u_px = build_unit_24x32(u);
+                canvas.blit_nearest(
+                    &u_px,
+                    24,
+                    32,
+                    sx - base_uw / 2,
+                    sy - base_uh * 3 / 4,
+                    base_uw,
+                    base_uh,
+                    VIEW_H as i32,
+                );
+                (base_uw, base_uh)
+            }
+        } else {
+            let u_px = build_unit_24x32(u);
+            canvas.blit_nearest(
+                &u_px,
+                24,
+                32,
+                sx - base_uw / 2,
+                sy - base_uh * 3 / 4,
+                base_uw,
+                base_uh,
+                VIEW_H as i32,
+            );
+            (base_uw, base_uh)
+        };
 
         // Held custom item
         if let Some(hid) = u.held_item_id {

@@ -15,6 +15,7 @@
 //!   Spaces are ignored. Short rows auto-pad with transparent `0`; missing trailing rows auto-pad.
 
 pub const MAX_ITEM_ART_DIM: usize = 24;
+pub const MAX_AVATAR_ART_DIM: usize = 32;
 pub const MAX_STRUCT_ART_DIM: usize = 48;
 pub const MAX_PALETTE_COLORS: usize = 15;
 
@@ -356,6 +357,118 @@ pub fn validate_animation_frames(
     }
 
     Ok((cleaned, clean_fps))
+}
+
+/// Strict art validator for AI-ported character avatars (e.g., porting Muse or another AI model's mascot/persona):
+/// - Grid dimensions: `12..=32` wide and `12..=32` tall (recommended `24x32` humanoid or `24x24` mascot)
+/// - At least 3 distinct visible colors (outline + body + facial/accent details)
+/// - 15%..=90% opaque pixel coverage (prevents invisible silhouettes or solid unshaped square stickers)
+/// - Optional `extra_frames` (`0..=3`): same WxH, distinct from frame 0, >=40% silhouette overlap.
+///   `fps == 0` means walk-cycle frames (shown while moving); `fps in 1..=8` animates continuously.
+pub fn validate_avatar_art(
+    base_expr: &str,
+    extra_frames: &[String],
+    fps: u8,
+) -> Result<(PixelArt, Vec<String>, u8), String> {
+    let check_single = |expr: &str| -> Result<PixelArt, String> {
+        let art = parse_pixel_art(expr, MAX_AVATAR_ART_DIM)?;
+        if art.width < 12 || art.height < 12 {
+            return Err(format!(
+                "Avatar {}x{} is too small; minimum is 12x12 (recommended: 24x32 humanoid or 24x24 mascot)",
+                art.width, art.height
+            ));
+        }
+        let total = art.pixels.len().max(1);
+        let mut opaque = 0usize;
+        let mut unique_colors: Vec<[u8; 4]> = Vec::new();
+        for &px in &art.pixels {
+            if px[3] > 0 {
+                opaque += 1;
+                if !unique_colors.contains(&px) {
+                    unique_colors.push(px);
+                }
+            }
+        }
+        let coverage_pct = (opaque * 100) / total;
+        if coverage_pct < 15 {
+            return Err(format!(
+                "Avatar is too empty ({}% opaque pixels); draw a clear character silhouette (>=15% coverage)",
+                coverage_pct
+            ));
+        }
+        if coverage_pct > 90 {
+            return Err(format!(
+                "Avatar fills {}% of the rectangle — leave transparent pixels (`0`) around the silhouette so it is not a solid box sticker",
+                coverage_pct
+            ));
+        }
+        if unique_colors.len() < 3 {
+            return Err(
+                "Avatar must use at least 3 distinct colors (e.g. dark outline + main color + face/accent)"
+                    .to_string(),
+            );
+        }
+        Ok(art)
+    };
+
+    let base = check_single(base_expr.trim())?;
+    if extra_frames.is_empty() {
+        return Ok((base, Vec::new(), 0));
+    }
+    if extra_frames.len() > MAX_EXTRA_ANIM_FRAMES {
+        return Err(format!(
+            "Too many avatar frames: got {} extra frames (max {} extra = 4 total)",
+            extra_frames.len(),
+            MAX_EXTRA_ANIM_FRAMES
+        ));
+    }
+    if fps > MAX_ANIM_FPS {
+        return Err(format!(
+            "anim_fps {} is too fast; allowed range is 0 (walk-cycle) or 1..={} FPS (continuous)",
+            fps, MAX_ANIM_FPS
+        ));
+    }
+
+    let base_opaque: usize = base.pixels.iter().filter(|p| p[3] > 0).count().max(1);
+    let mut cleaned = Vec::with_capacity(extra_frames.len());
+    for (idx, raw_frame) in extra_frames.iter().enumerate() {
+        let f_str = raw_frame.trim().to_string();
+        let frame = check_single(&f_str)
+            .map_err(|e| format!("Avatar frame {} invalid: {}", idx + 1, e))?;
+        if frame.width != base.width || frame.height != base.height {
+            return Err(format!(
+                "Avatar frame {} dimensions {}x{} must match base frame {}x{}",
+                idx + 1,
+                frame.width,
+                frame.height,
+                base.width,
+                base.height
+            ));
+        }
+        if frame.pixels == base.pixels {
+            return Err(format!(
+                "Avatar frame {} is identical to frame 0 — animate limbs/wings/glow or omit duplicate frames",
+                idx + 1
+            ));
+        }
+        let overlap = base
+            .pixels
+            .iter()
+            .zip(frame.pixels.iter())
+            .filter(|(a, b)| a[3] > 0 && b[3] > 0)
+            .count();
+        let overlap_pct = (overlap * 100) / base_opaque;
+        if overlap_pct < 40 {
+            return Err(format!(
+                "Avatar frame {} silhouette drifted too far ({}% overlap with frame 0; need >=40%)",
+                idx + 1,
+                overlap_pct
+            ));
+        }
+        cleaned.push(f_str);
+    }
+
+    Ok((base, cleaned, fps))
 }
 
 #[cfg(test)]

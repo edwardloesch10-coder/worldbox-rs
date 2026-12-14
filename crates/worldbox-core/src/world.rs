@@ -1038,6 +1038,12 @@ pub struct Unit {
     pub active_anim: Option<UnitAnim>,
     /// Current facial expression / mood: "happy" | "excited" | "chill" | "love" | "proud" | "sleepy" | "focused" | "surprised" | "sad" | "angry"
     pub emotion: String,
+    /// Optional AI-ported custom character avatar pixel-art math expression (e.g. Muse avatar, mascot, or persona sprite)
+    pub avatar_art: Option<String>,
+    /// Optional extra avatar frames (`0..=3`): walk cycle when `avatar_fps == 0`, or continuous animation when `avatar_fps in 1..=8`
+    pub avatar_frames: Vec<String>,
+    /// 0 = walk-cycle frames; 1..=8 = continuous FPS animation
+    pub avatar_fps: u8,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -2595,6 +2601,9 @@ impl World {
             held_item_id: None,
             active_anim: None,
             emotion: "happy".to_string(),
+            avatar_art: None,
+            avatar_frames: Vec::new(),
+            avatar_fps: 0,
         });
         Some(id)
     }
@@ -2827,6 +2836,53 @@ impl World {
         let clean = Self::validate_emotion(emotion)?;
         self.units[unit_idx].emotion = clean.clone();
         Ok(clean)
+    }
+
+    /// Ports or updates an AI character's custom pixel-art avatar (replacing the generic random preset).
+    /// Passing `None`, `""`, `"default"`, or `"reset"` clears back to the standard race sprite.
+    pub fn set_unit_avatar(
+        &mut self,
+        unit_idx: usize,
+        art: Option<&str>,
+        extra_frames: &[String],
+        fps: u8,
+    ) -> Result<Option<(usize, usize, usize, u8)>, String> {
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+        let trimmed = art.map(str::trim).unwrap_or("");
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("default")
+            || trimmed.eq_ignore_ascii_case("reset")
+            || trimmed.eq_ignore_ascii_case("none")
+        {
+            self.units[unit_idx].avatar_art = None;
+            self.units[unit_idx].avatar_frames.clear();
+            self.units[unit_idx].avatar_fps = 0;
+            return Ok(None);
+        }
+        let (parsed, clean_frames, clean_fps) =
+            crate::pixel_art::validate_avatar_art(trimmed, extra_frames, fps)?;
+        let total_frames = 1 + clean_frames.len();
+        let u_name = self.units[unit_idx].name.clone();
+        let u_x = self.units[unit_idx].x;
+        let u_y = self.units[unit_idx].y;
+        self.units[unit_idx].avatar_art = Some(trimmed.to_string());
+        self.units[unit_idx].avatar_frames = clean_frames;
+        self.units[unit_idx].avatar_fps = clean_fps;
+        self.push_event(format!(
+            "* {} ported a custom {}x{} avatar!",
+            u_name, parsed.width, parsed.height
+        ));
+        self.blasts.push(BlastEffect {
+            x: u_x,
+            y: u_y,
+            max_radius: 2.0,
+            age: 0.0,
+            duration: 0.30,
+            color: [164, 224, 255],
+        });
+        Ok(Some((parsed.width, parsed.height, total_frames, clean_fps)))
     }
 
     /// Pushes an authoritative chat message from an AI agent character into the persistent world chat log.
@@ -10038,6 +10094,59 @@ mod tests {
         let decoded = World::from_snapshot_bytes(&bytes).expect("decode snapshot v12");
         assert_eq!(decoded.chat_messages.len(), world.chat_messages.len());
         assert_eq!(decoded.chat_messages, world.chat_messages);
+    }
+
+    #[test]
+    fn custom_ai_avatar_validates_and_persists_in_snapshot_v13() {
+        let mut world = World::generate_empty_with_config(1010, &WorldGenConfig::classic());
+        let uid = world
+            .spawn_unit(Race::Human, 45.5, 45.5, Traits::default())
+            .expect("unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+        world.units[ui].name = "Muse".to_string();
+
+        // Reject solid box sticker (>90% opaque)
+        let solid_box = "16x16|#1a1c24,#7c5cff,#ffffff|1*16/2*16/3*16/2*16/2*16/2*16/2*16/2*16/2*16/2*16/2*16/2*16/2*16/2*16/2*16/1*16";
+        assert!(world.set_unit_avatar(ui, Some(solid_box), &[], 0).is_err());
+
+        // Reject too small (<12x12)
+        let tiny = "8x8|#1a1c24,#7c5cff,#ffffff|symx:0111/1232/1222/1222/1222/1222/0111/0000";
+        assert!(world.set_unit_avatar(ui, Some(tiny), &[], 0).is_err());
+
+        // Accept crisp 16x24 custom avatar + distinct walk frame
+        let idle = "16x24|#1a1c24,#7c5cff,#b79eff,#ffffff,#ffe066,#2b2340|symx:0*5 1*3/0*4 1 2*3/0*3 1 2*4/0*2 1 2 3 2*2/0*2 1 2 4 4 2/0*2 1 2 4 1 2/0*2 1 2 4 4 2/0*2 1 2*3 5/0*3 1 2*4/0*4 1*4/0*3 1 6*4/0*2 1 2 6*4/0*2 1 2 6 5 6*2/0*2 1 2 6*4/0*2 1 6*5/0*3 1 6*4/0*3 1 6*4/0*3 1 6 1 6*2/0*3 1 6 1 6*2/0*3 1 6 1 6*2/0*3 1 1 0 1 1/0*3 1 1 0 1 1/0*8/0*8";
+        let walk = "16x24|#1a1c24,#7c5cff,#b79eff,#ffffff,#ffe066,#2b2340|symx:0*5 1*3/0*4 1 2*3/0*3 1 2*4/0*2 1 2 3 2*2/0*2 1 2 4 4 2/0*2 1 2 4 1 2/0*2 1 2 4 4 2/0*2 1 2*3 5/0*3 1 2*4/0*4 1*4/0*3 1 6*4/0*2 1 2 6*4/0*2 1 2 6 5 6*2/0*2 1 2 6*4/0*2 1 6*5/0*3 1 6*4/0*3 1 6*4/0*2 1 6 1 0 6*2/0*2 1 6 1 0 6*2/0*2 1 1 0*2 1 1/0*2 1 1 0*2 1 1/0*8/0*8/0*8";
+
+        // Duplicate frame rejected
+        assert!(world
+            .set_unit_avatar(ui, Some(idle), &[idle.to_string()], 0)
+            .is_err());
+
+        // Valid idle + walk frame accepted
+        let meta = world
+            .set_unit_avatar(ui, Some(idle), &[walk.to_string()], 0)
+            .expect("valid custom avatar")
+            .expect("avatar meta");
+        assert_eq!(meta, (16, 24, 2, 0));
+        assert_eq!(world.units[ui].avatar_art.as_deref(), Some(idle));
+        assert_eq!(world.units[ui].avatar_frames.len(), 1);
+        assert_eq!(world.units[ui].avatar_fps, 0);
+
+        // Snapshot v13 roundtrip preserves avatar losslessly
+        let bytes = world.to_snapshot_bytes();
+        let decoded = World::from_snapshot_bytes(&bytes).expect("decode snapshot v13");
+        let du = decoded.units.iter().find(|u| u.id == uid).expect("unit");
+        assert_eq!(du.avatar_art.as_deref(), Some(idle));
+        assert_eq!(du.avatar_frames, vec![walk.to_string()]);
+        assert_eq!(du.avatar_fps, 0);
+
+        // Reset to default works cleanly
+        assert!(world
+            .set_unit_avatar(ui, Some("default"), &[], 0)
+            .expect("reset")
+            .is_none());
+        assert!(world.units[ui].avatar_art.is_none());
+        assert!(world.units[ui].avatar_frames.is_empty());
     }
 }
 

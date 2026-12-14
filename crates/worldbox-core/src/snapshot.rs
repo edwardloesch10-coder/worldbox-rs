@@ -13,7 +13,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 12;
+const SNAPSHOT_VERSION: u8 = 13;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -187,6 +187,14 @@ impl World {
                 None => w.u8(0),
             }
             w.str(&u.emotion);
+            // v13: AI-ported custom character avatar
+            w.str(u.avatar_art.as_deref().unwrap_or(""));
+            let av_len = u.avatar_frames.len().min(u8::MAX as usize) as u8;
+            w.u8(av_len);
+            for f in u.avatar_frames.iter().take(av_len as usize) {
+                w.str(f);
+            }
+            w.u8(u.avatar_fps);
         }
 
         // Dragons
@@ -554,6 +562,19 @@ impl World {
             } else {
                 "happy".to_string()
             };
+            let (avatar_art, avatar_frames, avatar_fps) = if ver >= 13 {
+                let raw = r.str()?;
+                let fcount = r.u8()? as usize;
+                let mut frames = Vec::with_capacity(fcount);
+                for _ in 0..fcount {
+                    frames.push(r.str()?);
+                }
+                let fps = r.u8()?;
+                let art_opt = if raw.is_empty() { None } else { Some(raw) };
+                (art_opt, frames, fps)
+            } else {
+                (None, Vec::new(), 0)
+            };
 
             units.push(Unit {
                 id,
@@ -591,6 +612,9 @@ impl World {
                 held_item_id,
                 active_anim,
                 emotion,
+                avatar_art,
+                avatar_frames,
+                avatar_fps,
             });
         }
 

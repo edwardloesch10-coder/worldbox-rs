@@ -775,6 +775,10 @@ async fn list_creations_handler(
                 "unit_id": u.id,
                 "name": u.name,
                 "emotion": u.emotion,
+                "has_custom_avatar": u.avatar_art.is_some(),
+                "avatar_art": u.avatar_art,
+                "avatar_frames": u.avatar_frames,
+                "avatar_fps": u.avatar_fps,
                 "wood": u.wood,
                 "stone": u.stone,
                 "has_boat": u.has_boat,
@@ -1348,11 +1352,51 @@ async fn create_creation_handler(
                     "created_tick": msg.created_tick,
                 })
             }
+            "avatar" | "skin" | "appearance" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let frames = body.anim_frames.unwrap_or_default();
+                let fps = body.anim_fps.unwrap_or(0);
+                let art_opt = if body.art.trim().is_empty() {
+                    None
+                } else {
+                    Some(body.art.as_str())
+                };
+                let applied = world
+                    .set_unit_avatar(ui, art_opt, &frames, fps)
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                let cname = world.units[ui].name.clone();
+                json!({
+                    "ok": true,
+                    "kind": "avatar",
+                    "character_name": cname,
+                    "has_custom_avatar": applied.is_some(),
+                    "width": applied.map(|a| a.0),
+                    "height": applied.map(|a| a.1),
+                    "frames": applied.map(|a| a.2).unwrap_or(0),
+                    "anim_fps": applied.map(|a| a.3).unwrap_or(0),
+                    "selfie_url": format!(
+                        "https://worldbox-server.onrender.com/api/worlds/{}/selfie.png?character={}",
+                        rt.world_id, cname
+                    ),
+                })
+            }
             other => {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'emotion', 'chat', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'emotion', 'chat', 'avatar', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
                         other
                     ),
                 ));

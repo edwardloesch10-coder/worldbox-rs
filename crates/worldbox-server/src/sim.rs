@@ -393,6 +393,48 @@ impl WorldRuntime {
                     changed = true;
                 }
             }
+            // If an agent spawned with `appearance.avatar_art`, automatically port it onto their Unit
+            for ch in &chars {
+                if let Some(av_art) = ch
+                    .appearance
+                    .get("avatar_art")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Some(ui) = world
+                        .units
+                        .iter()
+                        .position(|u| u.name.eq_ignore_ascii_case(&ch.name))
+                    {
+                        if world.units[ui].avatar_art.is_none() {
+                            let av_frames: Vec<String> = ch
+                                .appearance
+                                .get("avatar_frames")
+                                .or_else(|| ch.appearance.get("anim_frames"))
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let av_fps = ch
+                                .appearance
+                                .get("avatar_fps")
+                                .or_else(|| ch.appearance.get("anim_fps"))
+                                .and_then(|v| v.as_u64())
+                                .unwrap_or(0) as u8;
+                            if world
+                                .set_unit_avatar(ui, Some(av_art), &av_frames, av_fps)
+                                .is_ok()
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
             world.step_live_routines(&agent_specs);
         }
 
