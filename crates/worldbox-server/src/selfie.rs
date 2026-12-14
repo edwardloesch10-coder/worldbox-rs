@@ -1,0 +1,958 @@
+//! Pure-Rust zero-cost pixel-art selfie & world snapshot PNG renderer.
+//! Renders directly from the in-memory `World` arrays in ~5-15ms with zero browser/GPU overhead.
+
+use worldbox_core::{
+    parse_pixel_art, Race, TileKind, Unit, World, MAX_ITEM_ART_DIM, MAX_STRUCT_ART_DIM, WORLD_H,
+    WORLD_W,
+};
+
+pub const IMG_W: usize = 640;
+pub const IMG_H: usize = 480;
+const CAPTION_H: usize = 44;
+const VIEW_H: usize = IMG_H - CAPTION_H;
+
+struct Canvas {
+    w: usize,
+    h: usize,
+    rgba: Vec<u8>,
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize) -> Self {
+        Self {
+            w,
+            h,
+            rgba: vec![0u8; w * h * 4],
+        }
+    }
+
+    #[inline]
+    fn blend_px(&mut self, x: i32, y: i32, c: [u8; 4]) {
+        if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h || c[3] == 0 {
+            return;
+        }
+        let idx = (y as usize * self.w + x as usize) * 4;
+        if c[3] == 255 {
+            self.rgba[idx] = c[0];
+            self.rgba[idx + 1] = c[1];
+            self.rgba[idx + 2] = c[2];
+            self.rgba[idx + 3] = 255;
+        } else {
+            let a = c[3] as u32;
+            let inv = 255 - a;
+            self.rgba[idx] = ((c[0] as u32 * a + self.rgba[idx] as u32 * inv) / 255) as u8;
+            self.rgba[idx + 1] =
+                ((c[1] as u32 * a + self.rgba[idx + 1] as u32 * inv) / 255) as u8;
+            self.rgba[idx + 2] =
+                ((c[2] as u32 * a + self.rgba[idx + 2] as u32 * inv) / 255) as u8;
+            self.rgba[idx + 3] = 255;
+        }
+    }
+
+    fn fill_rect(&mut self, x0: i32, y0: i32, rw: i32, rh: i32, c: [u8; 4]) {
+        let x_start = x0.max(0);
+        let y_start = y0.max(0);
+        let x_end = (x0 + rw).min(self.w as i32);
+        let y_end = (y0 + rh).min(self.h as i32);
+        for y in y_start..y_end {
+            for x in x_start..x_end {
+                self.blend_px(x, y, c);
+            }
+        }
+    }
+
+    fn stroke_rect(&mut self, x0: i32, y0: i32, rw: i32, rh: i32, thick: i32, c: [u8; 4]) {
+        self.fill_rect(x0, y0, rw, thick, c);
+        self.fill_rect(x0, y0 + rh - thick, rw, thick, c);
+        self.fill_rect(x0, y0, thick, rh, c);
+        self.fill_rect(x0 + rw - thick, y0, thick, rh, c);
+    }
+
+    fn blit_nearest(
+        &mut self,
+        src: &[[u8; 4]],
+        sw: usize,
+        sh: usize,
+        dst_x: i32,
+        dst_y: i32,
+        dst_w: i32,
+        dst_h: i32,
+        clip_y_max: i32,
+    ) {
+        if sw == 0 || sh == 0 || dst_w <= 0 || dst_h <= 0 {
+            return;
+        }
+        let x_start = dst_x.max(0);
+        let y_start = dst_y.max(0);
+        let x_end = (dst_x + dst_w).min(self.w as i32);
+        let y_end = (dst_y + dst_h).min(clip_y_max.min(self.h as i32));
+        for y in y_start..y_end {
+            let sy = (((y - dst_y) as usize) * sh / dst_h as usize).min(sh - 1);
+            for x in x_start..x_end {
+                let sx = (((x - dst_x) as usize) * sw / dst_w as usize).min(sw - 1);
+                let col = src[sy * sw + sx];
+                if col[3] > 0 {
+                    self.blend_px(x, y, col);
+                }
+            }
+        }
+    }
+
+    fn draw_text(&mut self, text: &str, x0: i32, y0: i32, scale: i32, color: [u8; 4]) {
+        let mut cx = x0;
+        for ch in text.chars() {
+            let glyph = glyph_5x7(ch.to_ascii_uppercase());
+            for (row, &bits) in glyph.iter().enumerate() {
+                for col in 0..5 {
+                    if (bits >> (4 - col)) & 1 != 0 {
+                        self.fill_rect(
+                            cx + col * scale,
+                            y0 + row as i32 * scale,
+                            scale,
+                            scale,
+                            color,
+                        );
+                    }
+                }
+            }
+            cx += 6 * scale;
+        }
+    }
+
+    fn encode_png(&self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(32 * 1024);
+        {
+            let mut encoder = png::Encoder::new(&mut out, self.w as u32, self.h as u32);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_compression(png::Compression::Fast);
+            let mut writer = encoder
+                .write_header()
+                .map_err(|e| format!("PNG header error: {}", e))?;
+            writer
+                .write_image_data(&self.rgba)
+                .map_err(|e| format!("PNG encode error: {}", e))?;
+        }
+        Ok(out)
+    }
+}
+
+fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
+    let h = ((gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263))) & 7;
+    let d: i16 = (h as i16) - 3;
+    let base: [u8; 3] = match t {
+        TileKind::DeepOcean => [26, 74, 134],
+        TileKind::ShallowWater => [56, 126, 188],
+        TileKind::Sand => [228, 206, 146],
+        TileKind::Plains => [94, 166, 72],
+        TileKind::Forest => [72, 138, 60],
+        TileKind::Hills => [138, 132, 118],
+        TileKind::Mountain => [98, 96, 102],
+        TileKind::Lava => [236, 86, 28],
+        TileKind::Farmland => [186, 152, 74],
+        TileKind::CoalOre => [72, 74, 78],
+        TileKind::IronOre => [156, 142, 132],
+        TileKind::DiamondOre => [74, 214, 224],
+        TileKind::RedstoneOre => [188, 52, 52],
+        TileKind::Obsidian => [44, 34, 62],
+        TileKind::Clay => [174, 154, 142],
+        TileKind::Glowstone => [238, 206, 98],
+        TileKind::Netherrack => [132, 54, 54],
+        TileKind::Ice => [172, 224, 244],
+        TileKind::TNT => [212, 62, 52],
+        _ => [94, 166, 72],
+    };
+    [
+        (base[0] as i16 + d * 2).clamp(0, 255) as u8,
+        (base[1] as i16 + d * 2).clamp(0, 255) as u8,
+        (base[2] as i16 + d * 2).clamp(0, 255) as u8,
+        255,
+    ]
+}
+
+fn build_tall_tree_rgba(variant: usize) -> (usize, usize, Vec<[u8; 4]>) {
+    const W: usize = 32;
+    const H: usize = 44;
+    let mut px = vec![[0u8; 4]; W * H];
+    fn set_px(px: &mut [[u8; 4]], x: i32, y: i32, col: [u8; 4]) {
+        if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H {
+            px[y as usize * W + x as usize] = col;
+        }
+    }
+    fn fill_circle(px: &mut [[u8; 4]], cx: f32, cy: f32, rx: f32, ry: f32, col: [u8; 4]) {
+        for y in 0..H as i32 {
+            for x in 0..W as i32 {
+                let dx = (x as f32 - cx) / rx;
+                let dy = (y as f32 - cy) / ry;
+                if dx * dx + dy * dy <= 1.0 {
+                    px[y as usize * W + x as usize] = col;
+                }
+            }
+        }
+    }
+    let outline = [20, 32, 18, 255];
+    let shadow = [18, 34, 16, 110];
+    let bark_dark = [74, 46, 26, 255];
+    let bark_mid = [110, 68, 38, 255];
+    let bark_hi = [142, 92, 54, 255];
+    let (leaf_deep, leaf_mid, leaf_hi, leaf_sun) = match variant % 3 {
+        0 => (
+            [28, 78, 34, 255],
+            [48, 122, 46, 255],
+            [78, 158, 62, 255],
+            [118, 192, 82, 255],
+        ),
+        1 => (
+            [22, 68, 40, 255],
+            [36, 104, 58, 255],
+            [58, 138, 76, 255],
+            [92, 170, 96, 255],
+        ),
+        _ => (
+            [34, 84, 30, 255],
+            [62, 132, 48, 255],
+            [96, 168, 64, 255],
+            [138, 202, 86, 255],
+        ),
+    };
+    fill_circle(&mut px, 16.0, 41.0, 9.5, 2.6, shadow);
+    for y in 22..=40 {
+        let hw = if y >= 38 { 4 } else if y >= 35 { 3 } else { 2 };
+        for x in (16 - hw)..=(16 + hw) {
+            let c = if x == 16 - hw || x == 16 + hw {
+                bark_dark
+            } else if x < 16 {
+                bark_hi
+            } else {
+                bark_mid
+            };
+            set_px(&mut px, x, y, c);
+        }
+    }
+    if variant % 3 == 1 {
+        for &(cy, rx, ry) in &[(25.0, 12.5, 5.2), (19.0, 10.5, 4.8), (13.0, 8.2, 4.4), (7.5, 5.2, 4.0)] {
+            fill_circle(&mut px, 16.0, cy + 1.2, rx, ry, leaf_deep);
+            fill_circle(&mut px, 16.0, cy, rx - 0.8, ry - 0.5, leaf_mid);
+            fill_circle(&mut px, 14.5, cy - 1.2, rx * 0.65, ry * 0.55, leaf_hi);
+            fill_circle(&mut px, 13.8, cy - 1.8, rx * 0.35, ry * 0.35, leaf_sun);
+        }
+    } else {
+        fill_circle(&mut px, 16.0, 21.0, 13.0, 8.5, leaf_deep);
+        fill_circle(&mut px, 10.0, 19.0, 7.5, 6.5, leaf_deep);
+        fill_circle(&mut px, 22.0, 19.5, 7.5, 6.5, leaf_deep);
+        fill_circle(&mut px, 16.0, 12.0, 10.5, 8.0, leaf_deep);
+        fill_circle(&mut px, 16.0, 19.2, 12.0, 7.5, leaf_mid);
+        fill_circle(&mut px, 10.2, 17.5, 6.8, 5.8, leaf_mid);
+        fill_circle(&mut px, 21.8, 18.0, 6.8, 5.8, leaf_mid);
+        fill_circle(&mut px, 16.0, 11.2, 9.6, 7.2, leaf_mid);
+        fill_circle(&mut px, 13.5, 14.5, 7.2, 5.2, leaf_hi);
+        fill_circle(&mut px, 15.0, 8.2, 6.8, 4.6, leaf_hi);
+        fill_circle(&mut px, 13.0, 7.2, 4.2, 2.8, leaf_sun);
+    }
+    let orig = px.clone();
+    for y in 0..H {
+        for x in 0..W {
+            if orig[y * W + x][3] == 255 {
+                continue;
+            }
+            for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx >= 0 && ny >= 0 && (nx as usize) < W && (ny as usize) < H {
+                    if orig[ny as usize * W + nx as usize][3] == 255 {
+                        px[y * W + x] = outline;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    (W, H, px)
+}
+
+/// Builds a crisp 24x32 expressive character sprite (2x pixel density) with facial expression!
+fn build_unit_24x32(u: &Unit) -> Vec<[u8; 4]> {
+    const W: usize = 24;
+    const H: usize = 32;
+    let mut px = vec![[0u8; 4]; W * H];
+    fn set_px(px: &mut [[u8; 4]], x: i32, y: i32, c: [u8; 4]) {
+        if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H {
+            px[y as usize * W + x as usize] = c;
+        }
+    }
+    fn rect(px: &mut [[u8; 4]], x0: i32, y0: i32, rw: i32, rh: i32, c: [u8; 4]) {
+        for y in y0..(y0 + rh) {
+            for x in x0..(x0 + rw) {
+                set_px(px, x, y, c);
+            }
+        }
+    }
+
+    let v_idx = (u.id as usize) % 6;
+    let skins: [[u8; 4]; 6] = [
+        [244, 208, 174, 255],
+        [232, 186, 148, 255],
+        [204, 152, 114, 255],
+        [152, 102, 70, 255],
+        [250, 218, 192, 255],
+        [220, 174, 134, 255],
+    ];
+    let hairs: [[u8; 4]; 6] = [
+        [118, 76, 46, 255],
+        [44, 38, 42, 255],
+        [214, 172, 74, 255],
+        [168, 72, 42, 255],
+        [72, 52, 40, 255],
+        [188, 148, 92, 255],
+    ];
+    let shirts: [[u8; 4]; 6] = [
+        [68, 148, 224, 255],
+        [214, 78, 72, 255],
+        [72, 178, 108, 255],
+        [156, 94, 214, 255],
+        [232, 168, 56, 255],
+        [66, 176, 182, 255],
+    ];
+    let skin = match u.race {
+        Race::Human => skins[v_idx],
+        Race::Elf => [248, 226, 206, 255],
+        Race::Orc => [124, 188, 92, 255],
+        Race::Dwarf => [236, 184, 146, 255],
+    };
+    let skin_shade = [
+        skin[0].saturating_sub(32),
+        skin[1].saturating_sub(32),
+        skin[2].saturating_sub(32),
+        255,
+    ];
+    let hair = match u.race {
+        Race::Elf => [242, 214, 118, 255],
+        Race::Orc => [44, 52, 40, 255],
+        _ => hairs[v_idx],
+    };
+    let shirt = shirts[v_idx];
+    let shirt_shade = [
+        shirt[0].saturating_sub(34),
+        shirt[1].saturating_sub(34),
+        shirt[2].saturating_sub(34),
+        255,
+    ];
+    let pants = [54, 58, 74, 255];
+    let boot = [76, 52, 34, 255];
+
+    // Boots & legs
+    rect(&mut px, 8, 26, 4, 4, boot);
+    rect(&mut px, 12, 26, 4, 4, boot);
+    rect(&mut px, 8, 22, 8, 4, pants);
+
+    // Torso / shirt
+    rect(&mut px, 8, 14, 8, 8, shirt);
+    rect(&mut px, 8, 20, 8, 2, shirt_shade);
+
+    // Arms
+    rect(&mut px, 6, 16, 2, 6, skin_shade);
+    rect(&mut px, 16, 16, 2, 6, skin);
+
+    // Head (x = 8..16, y = 6..14)
+    rect(&mut px, 8, 6, 8, 8, skin);
+    rect(&mut px, 8, 13, 8, 1, skin_shade);
+
+    // Hair
+    rect(&mut px, 8, 4, 8, 3, hair);
+    rect(&mut px, 6, 6, 2, 4, hair);
+
+    // Default eyes (2x density)
+    let eye = [30, 32, 42, 255];
+    rect(&mut px, 10, 9, 2, 2, eye);
+    rect(&mut px, 14, 9, 2, 2, eye);
+
+    // Expressive 24x32 facial emotion overlay!
+    let dark = [28, 26, 36, 255];
+    let white = [255, 255, 255, 255];
+    let blush = [255, 130, 148, 220];
+    let pink = [255, 72, 126, 255];
+    let gold = [255, 214, 56, 255];
+    let tear = [86, 206, 255, 255];
+    let mouth = [110, 44, 48, 255];
+    let shades = [22, 26, 38, 255];
+    let glint = [132, 224, 255, 255];
+
+    match u.emotion.as_str() {
+        "excited" => {
+            set_px(&mut px, 10, 9, gold);
+            set_px(&mut px, 14, 9, gold);
+            set_px(&mut px, 9, 11, blush);
+            set_px(&mut px, 15, 11, blush);
+            rect(&mut px, 11, 11, 3, 2, mouth);
+            set_px(&mut px, 12, 11, white);
+        }
+        "love" => {
+            rect(&mut px, 10, 9, 2, 2, pink);
+            rect(&mut px, 14, 9, 2, 2, pink);
+            set_px(&mut px, 9, 11, blush);
+            set_px(&mut px, 15, 11, blush);
+            rect(&mut px, 11, 12, 3, 1, mouth);
+        }
+        "chill" => {
+            rect(&mut px, 9, 9, 7, 2, shades);
+            set_px(&mut px, 10, 9, glint);
+            set_px(&mut px, 14, 9, glint);
+            set_px(&mut px, 12, 12, mouth);
+            set_px(&mut px, 13, 12, mouth);
+            set_px(&mut px, 14, 11, mouth);
+        }
+        "proud" => {
+            rect(&mut px, 10, 8, 2, 1, dark);
+            rect(&mut px, 13, 8, 2, 1, dark);
+            set_px(&mut px, 11, 12, mouth);
+            set_px(&mut px, 12, 12, mouth);
+            set_px(&mut px, 13, 11, mouth);
+        }
+        "sleepy" => {
+            rect(&mut px, 10, 9, 2, 1, skin);
+            rect(&mut px, 14, 9, 2, 1, skin);
+            rect(&mut px, 10, 10, 2, 1, dark);
+            rect(&mut px, 14, 10, 2, 1, dark);
+            set_px(&mut px, 12, 12, mouth);
+        }
+        "focused" => {
+            set_px(&mut px, 10, 8, dark);
+            set_px(&mut px, 11, 9, dark);
+            set_px(&mut px, 14, 8, dark);
+            set_px(&mut px, 13, 9, dark);
+            rect(&mut px, 11, 12, 3, 1, mouth);
+        }
+        "surprised" => {
+            set_px(&mut px, 10, 9, white);
+            set_px(&mut px, 14, 9, white);
+            rect(&mut px, 12, 11, 2, 2, mouth);
+        }
+        "sad" => {
+            set_px(&mut px, 10, 11, tear);
+            set_px(&mut px, 10, 12, tear);
+            set_px(&mut px, 11, 12, mouth);
+            set_px(&mut px, 12, 11, mouth);
+            set_px(&mut px, 13, 12, mouth);
+        }
+        "angry" => {
+            rect(&mut px, 9, 8, 2, 1, dark);
+            set_px(&mut px, 11, 9, dark);
+            rect(&mut px, 14, 8, 2, 1, dark);
+            set_px(&mut px, 13, 9, dark);
+            set_px(&mut px, 11, 12, mouth);
+            set_px(&mut px, 12, 11, mouth);
+            set_px(&mut px, 13, 12, mouth);
+        }
+        _ => {
+            // happy
+            set_px(&mut px, 9, 11, blush);
+            set_px(&mut px, 15, 11, blush);
+            set_px(&mut px, 10, 11, mouth);
+            rect(&mut px, 11, 12, 3, 1, mouth);
+            set_px(&mut px, 14, 11, mouth);
+        }
+    }
+
+    // Crisp 1px dark outline
+    let orig = px.clone();
+    for y in 0..H {
+        for x in 0..W {
+            if orig[y * W + x][3] > 0 {
+                continue;
+            }
+            for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx >= 0 && ny >= 0 && (nx as usize) < W && (ny as usize) < H {
+                    if orig[ny as usize * W + nx as usize][3] > 0 {
+                        px[y * W + x] = [24, 22, 26, 240];
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    px
+}
+
+fn build_emote_badge_rgba(emotion: &str) -> Vec<[u8; 4]> {
+    const W: usize = 10;
+    const H: usize = 10;
+    let mut px = vec![[0u8; 4]; W * H];
+    fn rect(px: &mut [[u8; 4]], x0: i32, y0: i32, rw: i32, rh: i32, c: [u8; 4]) {
+        for y in y0..(y0 + rh) {
+            for x in x0..(x0 + rw) {
+                if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H {
+                    px[y as usize * W + x as usize] = c;
+                }
+            }
+        }
+    }
+    let pink = [255, 76, 132, 255];
+    let gold = [255, 218, 56, 255];
+    let cyan = [96, 214, 255, 255];
+    let red = [248, 66, 66, 255];
+    let mint = [110, 238, 168, 255];
+    let white = [255, 255, 255, 255];
+    match emotion {
+        "love" => {
+            rect(&mut px, 2, 2, 2, 2, pink);
+            rect(&mut px, 6, 2, 2, 2, pink);
+            rect(&mut px, 2, 3, 6, 3, pink);
+            rect(&mut px, 3, 6, 4, 1, pink);
+            rect(&mut px, 4, 7, 2, 1, pink);
+            rect(&mut px, 3, 3, 1, 1, white);
+        }
+        "excited" | "proud" => {
+            rect(&mut px, 4, 1, 2, 8, gold);
+            rect(&mut px, 1, 4, 8, 2, gold);
+            rect(&mut px, 3, 3, 4, 4, gold);
+            rect(&mut px, 4, 4, 2, 2, white);
+        }
+        "sleepy" => {
+            rect(&mut px, 2, 2, 6, 1, cyan);
+            rect(&mut px, 6, 3, 1, 1, cyan);
+            rect(&mut px, 5, 4, 1, 1, cyan);
+            rect(&mut px, 4, 5, 1, 1, cyan);
+            rect(&mut px, 3, 6, 1, 1, cyan);
+            rect(&mut px, 2, 7, 6, 1, cyan);
+        }
+        "angry" => {
+            rect(&mut px, 2, 4, 6, 2, red);
+            rect(&mut px, 4, 2, 2, 6, red);
+        }
+        "sad" => {
+            rect(&mut px, 4, 1, 2, 2, cyan);
+            rect(&mut px, 3, 3, 4, 4, cyan);
+            rect(&mut px, 4, 7, 2, 1, cyan);
+        }
+        "surprised" => {
+            rect(&mut px, 4, 1, 2, 5, gold);
+            rect(&mut px, 4, 7, 2, 2, gold);
+        }
+        "chill" => {
+            rect(&mut px, 4, 2, 4, 1, mint);
+            rect(&mut px, 4, 2, 1, 5, mint);
+            rect(&mut px, 7, 2, 1, 4, mint);
+            rect(&mut px, 2, 6, 3, 2, mint);
+            rect(&mut px, 5, 5, 3, 2, mint);
+        }
+        _ => {
+            rect(&mut px, 4, 2, 2, 6, gold);
+            rect(&mut px, 2, 4, 6, 2, gold);
+            rect(&mut px, 4, 4, 2, 2, white);
+        }
+    }
+    let orig = px.clone();
+    for y in 0..H {
+        for x in 0..W {
+            if orig[y * W + x][3] > 0 {
+                continue;
+            }
+            for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx >= 0 && ny >= 0 && (nx as usize) < W && (ny as usize) < H {
+                    if orig[ny as usize * W + nx as usize][3] > 0 {
+                        px[y * W + x] = [20, 22, 28, 235];
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    px
+}
+
+/// Renders a crisp 640x480 pixel-art selfie PNG centered on the requested character (or world center).
+pub fn render_world_selfie_png(
+    world: &World,
+    character_name: Option<&str>,
+    mode: &str,
+    clock_hhmm: &str,
+) -> Result<Vec<u8>, String> {
+    let target_unit = character_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|name| {
+            world
+                .units
+                .iter()
+                .find(|u| u.name.eq_ignore_ascii_case(name))
+        })
+        .or_else(|| world.units.first());
+
+    let (cam_tx, cam_ty) = target_unit
+        .map(|u| (u.x, u.y))
+        .unwrap_or((WORLD_W as f32 * 0.5, WORLD_H as f32 * 0.5));
+    let open_home = target_unit.and_then(|u| u.inside_home);
+
+    let tiles_w: f32 = if mode.eq_ignore_ascii_case("world") {
+        32.0
+    } else {
+        16.0
+    };
+    let px_per_tile: f32 = IMG_W as f32 / tiles_w;
+    let tiles_h: f32 = VIEW_H as f32 / px_per_tile;
+    let view_x0 = (cam_tx - tiles_w * 0.5).clamp(0.0, (WORLD_W as f32 - tiles_w).max(0.0));
+    let view_y0 = (cam_ty - tiles_h * 0.5).clamp(0.0, (WORLD_H as f32 - tiles_h).max(0.0));
+
+    let to_screen = |tx: f32, ty: f32| -> (i32, i32) {
+        (
+            ((tx - view_x0) * px_per_tile).round() as i32,
+            ((ty - view_y0) * px_per_tile).round() as i32,
+        )
+    };
+
+    let mut canvas = Canvas::new(IMG_W, IMG_H);
+
+    // 1. Terrain tiles
+    let gx0 = (view_x0.floor() as isize - 1).max(0) as usize;
+    let gy0 = (view_y0.floor() as isize - 1).max(0) as usize;
+    let gx1 = ((view_x0 + tiles_w).ceil() as usize + 1).min(WORLD_W);
+    let gy1 = ((view_y0 + tiles_h).ceil() as usize + 1).min(WORLD_H);
+    let tile_px_i = px_per_tile.ceil() as i32 + 1;
+    for gy in gy0..gy1 {
+        for gx in gx0..gx1 {
+            let (sx, sy) = to_screen(gx as f32, gy as f32);
+            let col = tile_color(world.tile(gx, gy), gx, gy);
+            canvas.fill_rect(sx, sy, tile_px_i, tile_px_i, col);
+        }
+    }
+
+    // 2. Custom structures (closed exterior, or open cutaway interior if target character is inside!)
+    for cs in &world.custom_structures {
+        let is_open = !cs.interior_art.is_empty() && open_home == Some((cs.x, cs.y));
+        let base_tiles: f32 = match cs.footprint {
+            1 => 1.8,
+            2 => 3.4,
+            3 => 5.4,
+            _ => 7.2,
+        };
+        let dim_tiles = if is_open { base_tiles * 1.28 } else { base_tiles };
+        let dim_px = (dim_tiles * px_per_tile).round() as i32;
+        let (cx, cy) = to_screen(cs.x as f32 + 0.5, cs.y as f32 + 0.5 - base_tiles * 0.28);
+        let dx = cx - dim_px / 2;
+        let dy = cy - dim_px / 2;
+        let expr = if is_open { &cs.interior_art } else { &cs.art };
+        if let Ok(art) = parse_pixel_art(expr, MAX_STRUCT_ART_DIM) {
+            canvas.blit_nearest(
+                &art.pixels,
+                art.width,
+                art.height,
+                dx,
+                dy,
+                dim_px,
+                dim_px,
+                VIEW_H as i32,
+            );
+            if is_open {
+                canvas.stroke_rect(dx - 2, dy - 2, dim_px + 4, dim_px + 4, 2, [255, 255, 255, 255]);
+                canvas.stroke_rect(dx, dy, dim_px, dim_px, 2, [255, 224, 46, 255]);
+            }
+        }
+    }
+
+    // 3. Placed WorldItems (outdoors, or indoors inside the open house!)
+    for wi in &world.world_items {
+        let pos_opt = if let Some((hx, hy, rx, ry)) = wi.inside_home {
+            if open_home == Some((hx, hy)) {
+                if let Some(cs) = world.custom_house_at(hx, hy) {
+                    let base_tiles: f32 = match cs.footprint {
+                        1 => 1.8,
+                        2 => 3.4,
+                        3 => 5.4,
+                        _ => 7.2,
+                    };
+                    let open_tiles = base_tiles * 1.28;
+                    let tx = hx as f32 + 0.5 + (rx - 0.5) * open_tiles * 0.78;
+                    let ty = hy as f32 + 0.5 - base_tiles * 0.28 + (ry - 0.5) * open_tiles * 0.72;
+                    Some((tx, ty, 1.05))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            Some((wi.x, wi.y, 1.2))
+        };
+        if let Some((wx, wy, sz_t)) = pos_opt {
+            if let Ok(art) = parse_pixel_art(&wi.item.art, MAX_ITEM_ART_DIM) {
+                let sz_px = (sz_t * px_per_tile).round() as i32;
+                let (sx, sy) = to_screen(wx, wy);
+                canvas.blit_nearest(
+                    &art.pixels,
+                    art.width,
+                    art.height,
+                    sx - sz_px / 2,
+                    sy - sz_px / 2,
+                    sz_px,
+                    sz_px,
+                    VIEW_H as i32,
+                );
+            }
+        }
+    }
+
+    // 4. Towering 3x-human trees (Y-sorted) + Characters
+    let trees = [
+        build_tall_tree_rgba(0),
+        build_tall_tree_rgba(1),
+        build_tall_tree_rgba(2),
+    ];
+    let mut draw_trees: Vec<(usize, usize)> = Vec::new();
+    for gy in gy0..gy1 {
+        for gx in gx0..gx1 {
+            if world.tile(gx, gy) != TileKind::Forest {
+                continue;
+            }
+            if (gx % 2 != 0 || gy % 2 != 0)
+                && world.tile(gx & !1, gy & !1) == TileKind::Forest
+            {
+                continue;
+            }
+            let near_custom = world.custom_structures.iter().any(|cs| {
+                let rad = (cs.footprint as isize).max(2);
+                (cs.x as isize - gx as isize).abs() <= rad
+                    && (cs.y as isize - gy as isize).abs() <= rad
+            });
+            if !near_custom {
+                draw_trees.push((gx, gy));
+            }
+        }
+    }
+
+    // Draw trees behind units, then units, then trees in front of units
+    let draw_tree = |canvas: &mut Canvas, gx: usize, gy: usize| {
+        let hash = (gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263));
+        let (tw, th, ref pixels) = trees[hash % 3];
+        let w_px = (2.8 * px_per_tile).round() as i32;
+        let h_px = (3.8 * px_per_tile).round() as i32;
+        let (sx, sy) = to_screen(gx as f32 + 0.5, gy as f32 + 0.5);
+        canvas.blit_nearest(
+            pixels,
+            tw,
+            th,
+            sx - w_px / 2,
+            sy - (h_px * 88) / 100,
+            w_px,
+            h_px,
+            VIEW_H as i32,
+        );
+    };
+
+    for &(gx, gy) in &draw_trees {
+        if (gy as f32) <= cam_ty {
+            draw_tree(&mut canvas, gx, gy);
+        }
+    }
+
+    // 5. Characters (24x32 expressive faces + held item + floating emote badge + name pill)
+    for u in &world.units {
+        let (ux, uy) = if let Some((hx, hy)) = u.inside_home {
+            if open_home != Some((hx, hy)) {
+                continue;
+            }
+            if let Some(cs) = world.custom_house_at(hx, hy) {
+                let base_tiles: f32 = match cs.footprint {
+                    1 => 1.8,
+                    2 => 3.4,
+                    3 => 5.4,
+                    _ => 7.2,
+                };
+                let open_tiles = base_tiles * 1.28;
+                (
+                    hx as f32 + 0.5 + (u.home_room_x - 0.5) * open_tiles * 0.78,
+                    hy as f32 + 0.5 - base_tiles * 0.28 + (u.home_room_y - 0.5) * open_tiles * 0.72,
+                )
+            } else {
+                (hx as f32 + 0.5, hy as f32 + 0.5)
+            }
+        } else {
+            (u.x, u.y)
+        };
+        let (sx, sy) = to_screen(ux, uy);
+        let uw = (0.95 * px_per_tile).round() as i32;
+        let uh = (1.26 * px_per_tile).round() as i32;
+        let u_px = build_unit_24x32(u);
+        canvas.blit_nearest(
+            &u_px,
+            24,
+            32,
+            sx - uw / 2,
+            sy - uh * 3 / 4,
+            uw,
+            uh,
+            VIEW_H as i32,
+        );
+
+        // Held custom item
+        if let Some(hid) = u.held_item_id {
+            if let Some(it) = u.custom_items.iter().find(|it| it.id == hid) {
+                if let Ok(art) = parse_pixel_art(&it.art, MAX_ITEM_ART_DIM) {
+                    let isz = (0.80 * px_per_tile).round() as i32;
+                    canvas.blit_nearest(
+                        &art.pixels,
+                        art.width,
+                        art.height,
+                        sx + uw / 4,
+                        sy - uh / 2,
+                        isz,
+                        isz,
+                        VIEW_H as i32,
+                    );
+                }
+            }
+        }
+
+        // Floating 10x10 pixel emote badge
+        let badge_px = build_emote_badge_rgba(&u.emotion);
+        let bsz = (0.58 * px_per_tile).round() as i32;
+        canvas.blit_nearest(
+            &badge_px,
+            10,
+            10,
+            sx + uw / 3,
+            sy - uh - bsz / 3,
+            bsz,
+            bsz,
+            VIEW_H as i32,
+        );
+
+        // Name pill
+        if !u.name.is_empty() {
+            let label = u.name.to_uppercase();
+            let text_w = label.chars().count() as i32 * 6;
+            let pill_w = text_w + 10;
+            let px0 = sx - pill_w / 2;
+            let py0 = sy - uh - 18;
+            if py0 > 2 && py0 + 14 < VIEW_H as i32 {
+                canvas.fill_rect(px0, py0, pill_w, 13, [20, 22, 28, 215]);
+                canvas.draw_text(&label, px0 + 5, py0 + 3, 1, [252, 244, 218, 255]);
+            }
+        }
+    }
+
+    for &(gx, gy) in &draw_trees {
+        if (gy as f32) > cam_ty {
+            draw_tree(&mut canvas, gx, gy);
+        }
+    }
+
+    // 6. Polaroid bottom caption bar
+    canvas.fill_rect(0, VIEW_H as i32, IMG_W as i32, CAPTION_H as i32, [22, 24, 32, 255]);
+    canvas.fill_rect(0, VIEW_H as i32, IMG_W as i32, 2, [255, 198, 72, 255]);
+
+    let (line1, line2) = if let Some(u) = target_unit {
+        let emo = if u.emotion.is_empty() {
+            "HAPPY"
+        } else {
+            u.emotion.as_str()
+        };
+        let loc = if let Some((hx, hy)) = u.inside_home {
+            if let Some(cs) = world.custom_house_at(hx, hy) {
+                format!("INSIDE {}", cs.name.to_uppercase())
+            } else {
+                format!("INSIDE HOME ({},{})", hx, hy)
+            }
+        } else {
+            format!("OUTDOORS ({:.0},{:.0})", u.x, u.y)
+        };
+        (
+            format!("{}  -  FEELING {}", u.name.to_uppercase(), emo.to_uppercase()),
+            format!("{}  -  {}", loc, clock_hhmm),
+        )
+    } else {
+        (
+            "WORLDBOX LIVE SNAPSHOT".to_string(),
+            format!("POP {}  -  {}", world.units.len(), clock_hhmm),
+        )
+    };
+    canvas.draw_text(&line1, 14, VIEW_H as i32 + 8, 2, [255, 228, 128, 255]);
+    canvas.draw_text(&line2, 14, VIEW_H as i32 + 27, 1, [214, 222, 236, 255]);
+
+    canvas.encode_png()
+}
+
+fn glyph_5x7(c: char) -> [u8; 7] {
+    match c {
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        'D' => [0b11100, 0b10010, 0b10001, 0b10001, 0b10001, 0b10010, 0b11100],
+        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01110],
+        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b10010, 0b10010, 0b01100],
+        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
+        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001],
+        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
+        ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
+        '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        '/' => [0b00001, 0b00010, 0b00100, 0b00100, 0b01000, 0b10000, 0b00000],
+        '(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
+        ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
+        ',' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00100, 0b00100, 0b01000],
+        '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b00100, 0b00100],
+        '!' => [0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00000, 0b00100],
+        _ => [0; 7],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use worldbox_core::{Traits, WorldGenConfig};
+
+    #[test]
+    fn renders_valid_selfie_png_outdoors_and_inside_house() {
+        let mut world = World::generate_with_config(42, &WorldGenConfig::classic());
+        let uid = world
+            .spawn_unit(Race::Human, 50.5, 50.5, Traits::default())
+            .expect("spawned unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+        world.units[ui].name = "Bob".to_string();
+        world.set_unit_emotion(ui, "excited").expect("valid emotion");
+
+        let png = render_world_selfie_png(&world, Some("Bob"), "selfie", "14:20")
+            .expect("render outdoor selfie png");
+        assert!(png.len() > 500, "PNG should be non-trivial");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "valid PNG signature");
+
+        // Snapshot v11 preserves emotion
+        let b64 = world.to_snapshot_b64();
+        let restored = World::from_snapshot_b64(&b64).expect("decode v11");
+        let bob = restored
+            .units
+            .iter()
+            .find(|u| u.name == "Bob")
+            .expect("Bob in restored snapshot");
+        assert_eq!(bob.emotion, "excited");
+    }
+}

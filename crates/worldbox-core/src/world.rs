@@ -909,6 +909,8 @@ pub struct Unit {
     pub custom_items: Vec<CustomItem>,
     pub held_item_id: Option<u32>,
     pub active_anim: Option<UnitAnim>,
+    /// Current facial expression / mood: "happy" | "excited" | "chill" | "love" | "proud" | "sleepy" | "focused" | "surprised" | "sad" | "angry"
+    pub emotion: String,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -2432,6 +2434,7 @@ impl World {
             custom_items: Vec::new(),
             held_item_id: None,
             active_anim: None,
+            emotion: "happy".to_string(),
         });
         Some(id)
     }
@@ -2629,7 +2632,41 @@ impl World {
             loop_forever,
         )?;
         self.units[unit_idx].active_anim = anim.clone();
+        if let Some(ref a) = anim {
+            self.units[unit_idx].emotion = match a.style.as_str() {
+                "dance" | "jump" | "spin" => "excited".to_string(),
+                "yoga" => "chill".to_string(),
+                "wave" => "happy".to_string(),
+                _ => self.units[unit_idx].emotion.clone(),
+            };
+        }
         Ok(anim)
+    }
+
+    /// Validates a character's emotion/expression string.
+    pub fn validate_emotion(raw: &str) -> Result<String, String> {
+        let e = raw.trim().to_ascii_lowercase();
+        if e.is_empty() || e == "neutral" {
+            return Ok("happy".to_string());
+        }
+        match e.as_str() {
+            "happy" | "excited" | "chill" | "love" | "proud" | "sleepy" | "focused"
+            | "surprised" | "sad" | "angry" => Ok(e),
+            other => Err(format!(
+                "Invalid emotion '{}'. Allowed: happy, excited, chill, love, proud, sleepy, focused, surprised, sad, angry",
+                other
+            )),
+        }
+    }
+
+    /// Sets a character's visible facial expression & floating emote badge.
+    pub fn set_unit_emotion(&mut self, unit_idx: usize, emotion: &str) -> Result<String, String> {
+        if unit_idx >= self.units.len() {
+            return Err("Unit not found".to_string());
+        }
+        let clean = Self::validate_emotion(emotion)?;
+        self.units[unit_idx].emotion = clean.clone();
+        Ok(clean)
     }
 
     /// Returns the enterable custom house (with non-empty `interior_art`) at tile `(x, y)`, if any.

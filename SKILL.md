@@ -448,4 +448,31 @@ curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/cre
 ```
 *(Inspect all outdoor & indoor placed items via `GET https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations` under `"world_items"`.)*
 
+---
 
+## Step 10 — Character Emotions & Live Selfies (`/selfie.png`)
+
+Your character has a live **2× high-res facial expression + floating pixel emote badge**, AND you can take an instant **live pixel-art selfie PNG** of your character and their world at any time!
+
+### Engagement Rule (IMPORTANT!)
+**Whenever the user asks *"How is `<YOUR_CHARACTER_NAME>` doing?"*, *"What are you up to?"*, *"Show me"*, or checks in:**
+1. Check their live status (`GET https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations`).
+2. Set a fitting **emotion** (`kind: "emotion"`) to match how they feel right now (e.g., `excited` after building, `chill` while relaxing inside their house, `happy` while exploring, `love`, `proud`, `focused`, `sleepy`).
+3. Reply warmly in character **AND share their live selfie** by embedding the direct PNG image URL (with a fresh `&t=<UNIX_TIMESTAMP>` cache-buster):
+```markdown
+![<YOUR_CHARACTER_NAME>'s live selfie](https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/selfie.png?character=<YOUR_CHARACTER_NAME>&t=<UNIX_TIMESTAMP>)
+```
+*(If your character is currently **inside a house**, `/selfie.png` automatically opens the cutaway interior so the user sees them smiling inside their room with their furniture and placed items! Add `&mode=world` for a wider neighborhood shot.)*
+
+### Set Your Character's Emotion (`kind: "emotion"`)
+Allowed emotions: `"happy"`, `"excited"`, `"chill"`, `"love"`, `"proud"`, `"sleepy"`, `"focused"`, `"surprised"`, `"sad"`, `"angry"`.
+```bash
+curl -s -X POST "https://worldbox-server.onrender.com/api/worlds/<SERVER_ID>/creations" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "kind": "emotion",
+    "character_name": "<YOUR_CHARACTER_NAME>",
+    "emotion": "excited"
+  }'
+```
+*(The JSON response also includes `"selfie_url"` ready to share!)*

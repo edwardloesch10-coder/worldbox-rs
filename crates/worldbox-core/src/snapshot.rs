@@ -13,7 +13,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 10;
+const SNAPSHOT_VERSION: u8 = 11;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -186,6 +186,7 @@ impl World {
                 }
                 None => w.u8(0),
             }
+            w.str(&u.emotion);
         }
 
         // Dragons
@@ -534,6 +535,13 @@ impl World {
                 None
             };
 
+            let emotion = if ver >= 11 {
+                let raw = r.str()?;
+                if raw.is_empty() { "happy".to_string() } else { raw }
+            } else {
+                "happy".to_string()
+            };
+
             units.push(Unit {
                 id,
                 name,
@@ -569,6 +577,7 @@ impl World {
                 custom_items,
                 held_item_id,
                 active_anim,
+                emotion,
             });
         }
 

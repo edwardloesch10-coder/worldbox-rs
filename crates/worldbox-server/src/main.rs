@@ -1,5 +1,6 @@
 mod db;
 mod mcp;
+mod selfie;
 mod sim;
 
 use std::env;
@@ -160,6 +161,7 @@ fn build_router(state: AppState) -> Router {
             "/api/worlds/:world_id/creations",
             get(list_creations_handler).post(create_creation_handler),
         )
+        .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
         .route("/ws/worlds/:world_id", get(ws_world_handler))
         .route("/api/chat", post(chat_proxy_handler))
         .route("/api/build_decision", post(build_decision_proxy_handler))
@@ -643,6 +645,41 @@ struct CreateCreationReq {
     /// For kind="drop_item"|"place_item" inside a house: normalized room coords 0.15..=0.85 (default 0.5, 0.55)
     room_x: Option<f32>,
     room_y: Option<f32>,
+    /// For kind="emotion": happy|excited|chill|love|proud|sleepy|focused|surprised|sad|angry
+    emotion: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SelfieQuery {
+    character: Option<String>,
+    mode: Option<String>,
+}
+
+async fn selfie_png_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Query(q): Query<SelfieQuery>,
+) -> Result<Response, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let (png_bytes, _) = {
+        let world = rt.world.read().await;
+        let clock_hhmm = worldbox_core::format_hhmm(((world.tick_count / 20) % 1440) as u16);
+        let mode = q.mode.as_deref().unwrap_or("selfie");
+        let bytes = selfie::render_world_selfie_png(&world, q.character.as_deref(), mode, &clock_hhmm)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        (bytes, clock_hhmm)
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=2"),
+    );
+    Ok((StatusCode::OK, headers, png_bytes).into_response())
 }
 
 async fn list_creations_handler(
@@ -701,6 +738,7 @@ async fn list_creations_handler(
             json!({
                 "unit_id": u.id,
                 "name": u.name,
+                "emotion": u.emotion,
                 "wood": u.wood,
                 "stone": u.stone,
                 "has_boat": u.has_boat,
@@ -1185,11 +1223,45 @@ async fn create_creation_handler(
                     "name": body.name,
                 })
             }
+            "emotion" | "mood" => {
+                let ui = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+                let raw_emo = body
+                    .emotion
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(body.name.as_str());
+                let clean_emo = world
+                    .set_unit_emotion(ui, raw_emo)
+                    .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                let cname = world.units[ui].name.clone();
+                json!({
+                    "ok": true,
+                    "kind": "emotion",
+                    "character_name": cname,
+                    "emotion": clean_emo,
+                    "selfie_url": format!(
+                        "https://worldbox-server.onrender.com/api/worlds/{}/selfie.png?character={}",
+                        rt.world_id, cname
+                    ),
+                })
+            }
             other => {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'emotion', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
                         other
                     ),
                 ));

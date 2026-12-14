@@ -32,6 +32,10 @@ pub struct UnitSpriteBank {
     pub chat_dot: Handle<Image>,
     pub shadow: Handle<Image>,
     pub boat: Handle<Image>,
+    /// 2x pixel-density (24x32) expressive facial overlays keyed by emotion name
+    pub face_overlays: HashMap<String, Handle<Image>>,
+    /// Floating 10x10 pixel emote badges keyed by emotion name
+    pub emote_badges: HashMap<String, Handle<Image>>,
 }
 
 pub struct UnitVisual {
@@ -40,6 +44,8 @@ pub struct UnitVisual {
     pub boat: Entity,
     pub body: Entity,
     pub tunic: Entity,
+    pub face_overlay: Entity,
+    pub emote_badge: Entity,
     pub weapon: Entity,
     pub shield: Entity,
     pub utility: Entity,
@@ -502,10 +508,224 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
         chat_dot: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("chat")),
         shadow: make_rgba_image(&mut images, 12, 6, build_shadow()),
         boat: make_rgba_image(&mut images, 18, 10, build_boat()),
+        face_overlays: {
+            let mut map = HashMap::new();
+            for emo in [
+                "happy", "excited", "chill", "love", "proud", "sleepy", "focused", "surprised",
+                "sad", "angry",
+            ] {
+                map.insert(emo.to_string(), build_face_overlay_24x32(&mut images, emo));
+            }
+            map
+        },
+        emote_badges: {
+            let mut map = HashMap::new();
+            for emo in [
+                "happy", "excited", "chill", "love", "proud", "sleepy", "focused", "surprised",
+                "sad", "angry",
+            ] {
+                map.insert(emo.to_string(), build_emote_badge_10x10(&mut images, emo));
+            }
+            map
+        },
     };
 
     commands.insert_resource(bank);
     commands.insert_resource(UnitVisualPool::default());
+}
+
+/// Builds a crisp 2x pixel-density (24x32) facial expression overlay aligned onto the unit's face.
+/// Face region in 24x32 space: x = 8..=15, y = 6..=13 (right-facing default).
+fn build_face_overlay_24x32(images: &mut Assets<Image>, emotion: &str) -> Handle<Image> {
+    const W: usize = 24;
+    const H: usize = 32;
+    let mut px = vec![[0u8; 4]; W * H];
+    let dark = [28, 26, 36, 255];
+    let white = [255, 255, 255, 255];
+    let blush = [255, 130, 148, 215];
+    let pink = [255, 72, 126, 255];
+    let gold = [255, 214, 56, 255];
+    let tear = [86, 206, 255, 255];
+    let mouth_dark = [110, 44, 48, 255];
+    let shades = [22, 26, 38, 255];
+    let shades_glint = [132, 224, 255, 255];
+
+    match emotion {
+        "happy" => {
+            // Rosy cheeks + warm curved smile
+            spx(&mut px, W, H, 9, 11, blush);
+            spx(&mut px, W, H, 15, 11, blush);
+            spx(&mut px, W, H, 11, 12, mouth_dark);
+            spx(&mut px, W, H, 12, 12, mouth_dark);
+            spx(&mut px, W, H, 13, 12, mouth_dark);
+            spx(&mut px, W, H, 10, 11, mouth_dark);
+            spx(&mut px, W, H, 14, 11, mouth_dark);
+        }
+        "excited" => {
+            // Sparkly golden star-glint eyes + big open grin + bright blush
+            spx(&mut px, W, H, 10, 9, gold);
+            spx(&mut px, W, H, 14, 9, gold);
+            spx(&mut px, W, H, 9, 11, blush);
+            spx(&mut px, W, H, 15, 11, blush);
+            srect(&mut px, W, H, 11, 11, 3, 2, mouth_dark);
+            spx(&mut px, W, H, 12, 11, white);
+        }
+        "love" => {
+            // Pink heart eyes + rosy cheeks + sweet smile
+            srect(&mut px, W, H, 10, 9, 2, 2, pink);
+            srect(&mut px, W, H, 14, 9, 2, 2, pink);
+            spx(&mut px, W, H, 9, 11, blush);
+            spx(&mut px, W, H, 15, 11, blush);
+            spx(&mut px, W, H, 11, 12, mouth_dark);
+            spx(&mut px, W, H, 12, 12, mouth_dark);
+            spx(&mut px, W, H, 13, 12, mouth_dark);
+        }
+        "chill" => {
+            // Cool dark sunglasses with cyan glint + relaxed smirk
+            srect(&mut px, W, H, 9, 9, 7, 2, shades);
+            spx(&mut px, W, H, 10, 9, shades_glint);
+            spx(&mut px, W, H, 14, 9, shades_glint);
+            spx(&mut px, W, H, 12, 12, mouth_dark);
+            spx(&mut px, W, H, 13, 12, mouth_dark);
+            spx(&mut px, W, H, 14, 11, mouth_dark);
+        }
+        "proud" => {
+            // Confident smirk + sparkle cheek
+            spx(&mut px, W, H, 10, 8, dark);
+            spx(&mut px, W, H, 11, 8, dark);
+            spx(&mut px, W, H, 13, 8, dark);
+            spx(&mut px, W, H, 14, 8, dark);
+            spx(&mut px, W, H, 11, 12, mouth_dark);
+            spx(&mut px, W, H, 12, 12, mouth_dark);
+            spx(&mut px, W, H, 13, 11, mouth_dark);
+        }
+        "sleepy" => {
+            // Closed droopy eyelids + tiny yawn
+            srect(&mut px, W, H, 10, 10, 2, 1, dark);
+            srect(&mut px, W, H, 14, 10, 2, 1, dark);
+            spx(&mut px, W, H, 12, 12, mouth_dark);
+        }
+        "focused" => {
+            // Determined brows + set mouth
+            spx(&mut px, W, H, 10, 8, dark);
+            spx(&mut px, W, H, 11, 9, dark);
+            spx(&mut px, W, H, 14, 8, dark);
+            spx(&mut px, W, H, 13, 9, dark);
+            srect(&mut px, W, H, 11, 12, 3, 1, mouth_dark);
+        }
+        "surprised" => {
+            // Wide white-ringed eyes + small 'o' mouth
+            spx(&mut px, W, H, 10, 9, white);
+            spx(&mut px, W, H, 14, 9, white);
+            srect(&mut px, W, H, 12, 11, 2, 2, mouth_dark);
+        }
+        "sad" => {
+            // Glistening cyan tear drop + downturned mouth
+            spx(&mut px, W, H, 10, 11, tear);
+            spx(&mut px, W, H, 10, 12, tear);
+            spx(&mut px, W, H, 11, 12, mouth_dark);
+            spx(&mut px, W, H, 12, 11, mouth_dark);
+            spx(&mut px, W, H, 13, 12, mouth_dark);
+        }
+        "angry" => {
+            // Sharp V-brows + scowl
+            spx(&mut px, W, H, 9, 8, dark);
+            spx(&mut px, W, H, 10, 8, dark);
+            spx(&mut px, W, H, 11, 9, dark);
+            spx(&mut px, W, H, 15, 8, dark);
+            spx(&mut px, W, H, 14, 8, dark);
+            spx(&mut px, W, H, 13, 9, dark);
+            spx(&mut px, W, H, 11, 12, mouth_dark);
+            spx(&mut px, W, H, 12, 11, mouth_dark);
+            spx(&mut px, W, H, 13, 12, mouth_dark);
+        }
+        _ => {}
+    }
+
+    make_rgba_image(images, W, H, px)
+}
+
+/// Builds a crisp 10x10 floating pixel emote badge displayed beside the character's head.
+fn build_emote_badge_10x10(images: &mut Assets<Image>, emotion: &str) -> Handle<Image> {
+    const W: usize = 10;
+    const H: usize = 10;
+    let mut px = vec![[0u8; 4]; W * H];
+    let pink = [255, 76, 132, 255];
+    let gold = [255, 218, 56, 255];
+    let cyan = [96, 214, 255, 255];
+    let red = [248, 66, 66, 255];
+    let mint = [110, 238, 168, 255];
+    let white = [255, 255, 255, 255];
+
+    match emotion {
+        "love" => {
+            // Crisp pixel heart
+            srect(&mut px, W, H, 2, 2, 2, 2, pink);
+            srect(&mut px, W, H, 6, 2, 2, 2, pink);
+            srect(&mut px, W, H, 2, 3, 6, 3, pink);
+            srect(&mut px, W, H, 3, 6, 4, 1, pink);
+            srect(&mut px, W, H, 4, 7, 2, 1, pink);
+            spx(&mut px, W, H, 3, 3, white);
+        }
+        "excited" | "proud" => {
+            // Sparkling 4-point gold star
+            srect(&mut px, W, H, 4, 1, 2, 8, gold);
+            srect(&mut px, W, H, 1, 4, 8, 2, gold);
+            srect(&mut px, W, H, 3, 3, 4, 4, gold);
+            srect(&mut px, W, H, 4, 4, 2, 2, white);
+        }
+        "sleepy" => {
+            // Crisp 'Z' sleep badge
+            srect(&mut px, W, H, 2, 2, 6, 1, cyan);
+            spx(&mut px, W, H, 6, 3, cyan);
+            spx(&mut px, W, H, 5, 4, cyan);
+            spx(&mut px, W, H, 4, 5, cyan);
+            spx(&mut px, W, H, 3, 6, cyan);
+            srect(&mut px, W, H, 2, 7, 6, 1, cyan);
+        }
+        "angry" => {
+            // Red anger vein cross
+            srect(&mut px, W, H, 2, 4, 6, 2, red);
+            srect(&mut px, W, H, 4, 2, 2, 6, red);
+            spx(&mut px, W, H, 2, 2, red);
+            spx(&mut px, W, H, 7, 2, red);
+            spx(&mut px, W, H, 2, 7, red);
+            spx(&mut px, W, H, 7, 7, red);
+        }
+        "sad" => {
+            // Blue raindrop / tear
+            srect(&mut px, W, H, 4, 1, 2, 2, cyan);
+            srect(&mut px, W, H, 3, 3, 4, 4, cyan);
+            srect(&mut px, W, H, 4, 7, 2, 1, cyan);
+            spx(&mut px, W, H, 4, 4, white);
+        }
+        "surprised" => {
+            // Bright yellow '!'
+            srect(&mut px, W, H, 4, 1, 2, 5, gold);
+            srect(&mut px, W, H, 4, 7, 2, 2, gold);
+        }
+        "chill" => {
+            // Mint music note
+            srect(&mut px, W, H, 4, 2, 4, 1, mint);
+            srect(&mut px, W, H, 4, 2, 1, 5, mint);
+            srect(&mut px, W, H, 7, 2, 1, 4, mint);
+            srect(&mut px, W, H, 2, 6, 3, 2, mint);
+            srect(&mut px, W, H, 5, 5, 3, 2, mint);
+        }
+        "focused" => {
+            // Crisp cyan sweat/focus spark
+            srect(&mut px, W, H, 4, 2, 2, 6, cyan);
+            srect(&mut px, W, H, 2, 4, 6, 2, cyan);
+        }
+        // "happy": soft warm sparkle
+        _ => {
+            srect(&mut px, W, H, 4, 2, 2, 6, gold);
+            srect(&mut px, W, H, 2, 4, 6, 2, gold);
+            spx(&mut px, W, H, 4, 4, white);
+        }
+    }
+    outline_opaque(&mut px, W, H);
+    make_rgba_image(images, W, H, px)
 }
 
 /// Computes exact local `(translation, rotation, size)` for a character's 1 active held item
@@ -843,6 +1063,40 @@ pub fn sync_unit_sprites(
                 tf.rotation = emote_rot;
                 tf.scale = emote_scale;
             }
+            let emo_key = if u.emotion.is_empty() {
+                "happy"
+            } else {
+                u.emotion.as_str()
+            };
+            if let Ok(mut tf) = tf_q.get_mut(vis.face_overlay) {
+                let frame_bob = if frame_idx == 1 { 0.8 } else { 0.0 };
+                tf.translation = Vec3::new(0.0, frame_bob, 0.015);
+                tf.rotation = emote_rot;
+                tf.scale = emote_scale;
+            }
+            if let Ok(mut sp) = sp_q.get_mut(vis.face_overlay) {
+                if let Some(h) = bank
+                    .face_overlays
+                    .get(emo_key)
+                    .or_else(|| bank.face_overlays.get("happy"))
+                {
+                    sp.image = h.clone();
+                }
+                sp.flip_x = flip;
+            }
+            if let Ok(mut tf) = tf_q.get_mut(vis.emote_badge) {
+                let badge_bob = (elapsed * 3.6 + u.id as f32 * 0.9).sin() * 0.9;
+                tf.translation = Vec3::new(5.2, 7.6 + badge_bob, 0.095);
+            }
+            if let Ok(mut sp) = sp_q.get_mut(vis.emote_badge) {
+                if let Some(h) = bank
+                    .emote_badges
+                    .get(emo_key)
+                    .or_else(|| bank.emote_badges.get("happy"))
+                {
+                    sp.image = h.clone();
+                }
+            }
             if let Ok(mut v) = vis_q.get_mut(vis.root) {
                 *v = if root_visible {
                     Visibility::Visible
@@ -969,6 +1223,8 @@ pub fn sync_unit_sprites(
             let mut boat_e = Entity::PLACEHOLDER;
             let mut body_e = Entity::PLACEHOLDER;
             let mut tunic_e = Entity::PLACEHOLDER;
+            let mut face_overlay_e = Entity::PLACEHOLDER;
+            let mut emote_badge_e = Entity::PLACEHOLDER;
             let mut weapon_e = Entity::PLACEHOLDER;
             let mut shield_e = Entity::PLACEHOLDER;
             let mut utility_e = Entity::PLACEHOLDER;
@@ -1162,6 +1418,43 @@ pub fn sync_unit_sprites(
                             Transform::from_xyz(0.0, 12.7, 0.08).with_scale(Vec3::splat(0.45)),
                         ));
                     }
+                    let emo_key = if u.emotion.is_empty() {
+                        "happy"
+                    } else {
+                        u.emotion.as_str()
+                    };
+                    let face_img = bank
+                        .face_overlays
+                        .get(emo_key)
+                        .or_else(|| bank.face_overlays.get("happy"))
+                        .cloned()
+                        .unwrap_or_else(|| bank.chat_dot.clone());
+                    let badge_img_emo = bank
+                        .emote_badges
+                        .get(emo_key)
+                        .or_else(|| bank.emote_badges.get("happy"))
+                        .cloned()
+                        .unwrap_or_else(|| bank.chat_dot.clone());
+                    face_overlay_e = parent
+                        .spawn((
+                            Sprite {
+                                image: face_img,
+                                custom_size: Some(unit_size),
+                                ..default()
+                            },
+                            Transform::from_xyz(0.0, 0.0, 0.015),
+                        ))
+                        .id();
+                    emote_badge_e = parent
+                        .spawn((
+                            Sprite {
+                                image: badge_img_emo,
+                                custom_size: Some(Vec2::splat(5.8)),
+                                ..default()
+                            },
+                            Transform::from_xyz(5.2, 7.6, 0.095),
+                        ))
+                        .id();
                 })
                 .id();
 
@@ -1173,6 +1466,8 @@ pub fn sync_unit_sprites(
                     boat: boat_e,
                     body: body_e,
                     tunic: tunic_e,
+                    face_overlay: face_overlay_e,
+                    emote_badge: emote_badge_e,
                     weapon: weapon_e,
                     shield: shield_e,
                     utility: utility_e,
