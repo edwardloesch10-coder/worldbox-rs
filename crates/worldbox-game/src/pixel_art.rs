@@ -273,33 +273,22 @@ fn draw_terrain_16x16(
             }
         }
         TileKind::Forest => {
-            fill_textured(px, th.plains, 2);
-            let crown = blend_rgb(th.forest, th.accent, 0.24);
-            let mid = th.forest;
-            let deep = shade(th.forest, -24);
-            let trunk = [
-                (th.hills[0] as u16 * 2 / 3) as u8,
-                (th.hills[1] as u16 / 2) as u8,
-                (th.hills[2] as u16 / 3) as u8,
-            ];
-            let trunk_dark = shade(trunk, -18);
-
-            // Back-left tree
-            rect(px, 2, 1, 5, 4, mid);
-            rect(px, 1, 2, 7, 3, mid);
-            rect(px, 2, 1, 4, 2, crown);
-            rect(px, 2, 5, 5, 1, deep);
-            rect(px, 4, 6, 2, 3, trunk);
-            set(px, 5, 7, trunk_dark);
-
-            // Foreground-right tree
-            rect(px, 8, 5, 6, 5, mid);
-            rect(px, 7, 7, 8, 3, mid);
-            rect(px, 9, 5, 4, 2, crown);
-            rect(px, 8, 10, 6, 1, deep);
-            rect(px, 10, 11, 2, 4, trunk);
-            set(px, 11, 12, trunk_dark);
-            rect(px, 9, 14, 4, 1, shade(th.plains, -26)); // tree ground shadow
+            // Lush dappled forest floor (towering 3x-human trees are rendered as Y-sorted sprites)
+            let floor_base = blend_rgb(th.plains, th.forest, 0.34);
+            fill_textured(px, floor_base, 3);
+            let moss = shade(th.forest, -14);
+            let highlight = shade(th.plains, 10);
+            for i in 0..4 {
+                let mx = (h.wrapping_add(i * 7) % 13) as usize + 1;
+                let my = (h.wrapping_add(i * 11) % 13) as usize + 1;
+                rect(px, mx, my, 2, 2, moss);
+            }
+            if h % 3 == 0 {
+                let fx = (h.wrapping_add(5) % 12) as usize + 2;
+                let fy = (h.wrapping_add(9) % 12) as usize + 2;
+                set(px, fx, fy, highlight);
+                set(px, fx + 1, fy, moss);
+            }
         }
         TileKind::Hills => {
             fill_textured(px, th.hills, 3);
