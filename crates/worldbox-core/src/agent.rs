@@ -903,17 +903,60 @@ pub fn resolve_action_target(
 
 pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, usize) {
     let norm = poi.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+    let find_struct = |keywords: &[&str]| -> Option<(usize, usize)> {
+        let mut best: Option<((usize, usize), usize)> = None;
+        for cs in &world.custom_structures {
+            let lname = cs.name.to_ascii_lowercase();
+            if keywords.iter().any(|kw| lname.contains(kw)) {
+                let d = home.0.abs_diff(cs.x) + home.1.abs_diff(cs.y);
+                if best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                    best = Some(((cs.x, cs.y), d));
+                }
+            }
+        }
+        best.map(|(p, _)| p)
+    };
     match norm.as_str() {
         "home" | "house" => home,
-        "town_hall" | "townhall" | "square" | "town_square" | "center" => {
-            find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall))
-                .or_else(|| find_walkable_tile(world, (WORLD_W / 2, WORLD_H / 2)))
+        "village" | "village_square" | "town_hall" | "townhall" | "square" | "town_square"
+        | "center" => {
+            if !world.custom_structures.is_empty() {
+                world.village_square_tile()
+            } else {
+                find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall))
+                    .or_else(|| find_walkable_tile(world, (WORLD_W / 2, WORLD_H / 2)))
+                    .unwrap_or(home)
+            }
+        }
+        "cafe" | "bakery" | "coffee" | "village_cafe" => {
+            find_struct(&["cafe", "bakery", "coffee"]).unwrap_or_else(|| world.village_square_tile())
+        }
+        "shop" | "store" | "general_store" | "market" => {
+            find_struct(&["general store", "store", "shop", "market"])
+                .unwrap_or_else(|| world.village_square_tile())
+        }
+        "library" | "studio" | "art_studio" | "books" | "library_studio" => {
+            find_struct(&["library", "studio", "book"])
+                .unwrap_or_else(|| world.village_square_tile())
+        }
+        "inn" | "tavern" | "lodge" | "village_inn" | "shrine" | "temple" => {
+            find_struct(&["inn", "tavern", "lodge"])
+                .or_else(|| {
+                    find_nearest_building(world, home, |b| {
+                        matches!(b, BuildingKind::HealingShrine | BuildingKind::House)
+                    })
+                })
+                .unwrap_or_else(|| world.village_square_tile())
+        }
+        "dock" | "boat_shop" | "boatwright" | "boatwright_shop" | "pier" | "harbor" => {
+            find_struct(&["boatwright", "dock", "pier", "boat"])
+                .or_else(|| find_nearest_tile(world, home, |t| t == TileKind::Sand))
                 .unwrap_or(home)
         }
         "forge" | "workshop" | "smith" => {
-            find_nearest_building(world, home, |b| matches!(b, BuildingKind::Forge))
-                .or_else(|| find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall)))
-                .unwrap_or(home)
+            find_struct(&["forge", "smith", "workshop", "boatwright"])
+                .or_else(|| find_nearest_building(world, home, |b| matches!(b, BuildingKind::Forge)))
+                .unwrap_or_else(|| world.village_square_tile())
         }
         "barracks" | "garrison" | "arena" => {
             find_nearest_building(world, home, |b| {
@@ -922,22 +965,27 @@ pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, us
                     BuildingKind::Barracks | BuildingKind::HolyOrder | BuildingKind::BarbarianHall
                 )
             })
-            .or_else(|| find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall)))
-            .unwrap_or(home)
-        }
-        "shrine" | "temple" | "tavern" => {
-            find_nearest_building(world, home, |b| {
-                matches!(b, BuildingKind::HealingShrine | BuildingKind::House)
-            })
-            .unwrap_or(home)
+            .unwrap_or_else(|| world.village_square_tile())
         }
         "forest" | "woods" => find_nearest_tile(world, home, |t| t == TileKind::Forest)
             .unwrap_or(home),
         "beach" | "coast" | "sand" => {
             find_nearest_tile(world, home, |t| t == TileKind::Sand).unwrap_or(home)
         }
-        _ => find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall))
-            .unwrap_or(home),
+        _ => {
+            let plain = poi.trim().to_ascii_lowercase();
+            if !plain.is_empty() {
+                if let Some(pos) = find_struct(&[plain.as_str()]) {
+                    return pos;
+                }
+            }
+            if !world.custom_structures.is_empty() {
+                world.village_square_tile()
+            } else {
+                find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall))
+                    .unwrap_or(home)
+            }
+        }
     }
 }
 

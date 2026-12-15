@@ -900,8 +900,15 @@ impl World {
             let work_mins = count_routine_work_minutes(&spec.routine, now_min, elapsed_mins);
             total_work_mins = total_work_mins.saturating_add(work_mins);
 
-            let home = find_walkable_tile(self, (spec.home_x, spec.home_y))
-                .unwrap_or((WORLD_W / 2, WORLD_H / 2));
+            let raw_home = if (spec.home_x, spec.home_y) == (WORLD_W / 2, WORLD_H / 2)
+                && !self.custom_structures.is_empty()
+            {
+                self.village_square_tile()
+            } else {
+                (spec.home_x, spec.home_y)
+            };
+            let home = find_walkable_tile(self, raw_home)
+                .unwrap_or_else(|| self.village_square_tile());
 
             // Determine where this agent should be right now from their 24h Routine
             let active_block = spec
@@ -1472,8 +1479,15 @@ impl World {
         {
             return false;
         }
-        let home = find_walkable_tile(self, (spec.home_x, spec.home_y))
-            .unwrap_or((WORLD_W / 2, WORLD_H / 2));
+        let raw_home = if (spec.home_x, spec.home_y) == (WORLD_W / 2, WORLD_H / 2)
+            && !self.custom_structures.is_empty()
+        {
+            self.village_square_tile()
+        } else {
+            (spec.home_x, spec.home_y)
+        };
+        let home = find_walkable_tile(self, raw_home)
+            .unwrap_or_else(|| self.village_square_tile());
         let px = (home.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
         let py = (home.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
         if let Some(new_id) = self.spawn_unit(spec.race, px, py, Traits(Traits::IMMORTAL)) {

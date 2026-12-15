@@ -27,6 +27,10 @@ fn first_community_world_pos(world: &World) -> Vec2 {
         }
         return tile_to_world_vec(sx / count as f32, sy / count as f32);
     }
+    if !world.custom_structures.is_empty() {
+        let (vx, vy) = world.village_square_tile();
+        return tile_to_world_vec(vx as f32 + 0.5, vy as f32 + 0.5);
+    }
     Vec2::ZERO
 }
 

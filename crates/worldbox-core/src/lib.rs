@@ -2,6 +2,7 @@ pub mod agent;
 pub mod pixel_art;
 pub mod rng;
 pub mod snapshot;
+pub mod village;
 pub mod world;
 
 pub use agent::{

@@ -1716,9 +1716,10 @@ impl World {
         world
     }
 
-    /// Generate a fresh world with Population 0 (no NPCs, no starter buildings) — fully controlled by AI agents.
-    pub fn generate_empty_with_config(seed: u64, cfg: &WorldGenConfig) -> Self {
-        let mut world = Self::generate_with_config(seed, cfg);
+    /// Generate a fresh Classic Village world with Population 0 (no NPCs) and 5 handcrafted
+    /// enterable village shops (Cafe, General Store, Library & Studio, Village Inn, Boatwright Shop).
+    pub fn generate_empty_with_config(seed: u64, _cfg: &WorldGenConfig) -> Self {
+        let mut world = Self::generate_with_config(seed, &WorldGenConfig::classic());
         world.units.clear();
         world.kingdoms.clear();
         world.dragons.clear();
@@ -1726,7 +1727,36 @@ impl World {
         world.building_hp.fill(0);
         world.building_lock.fill(0);
         world.owner.fill(0);
+        crate::village::seed_classic_village(&mut world);
         world
+    }
+
+    /// Returns the central tile of the Classic Village Square (averaged from the starter inland shops),
+    /// guaranteed walkable dry land, falling back to the map center.
+    pub fn village_square_tile(&self) -> (usize, usize) {
+        let inland: Vec<&CustomStructure> = self
+            .custom_structures
+            .iter()
+            .filter(|s| {
+                s.creator.eq_ignore_ascii_case("Village")
+                    && !s.name.eq_ignore_ascii_case("Boatwright Shop")
+            })
+            .collect();
+        let target = if !inland.is_empty() {
+            let sx: usize = inland.iter().map(|s| s.x).sum();
+            let sy: usize = inland.iter().map(|s| s.y).sum();
+            (sx / inland.len(), sy / inland.len())
+        } else if !self.custom_structures.is_empty() {
+            let sx: usize = self.custom_structures.iter().map(|s| s.x).sum();
+            let sy: usize = self.custom_structures.iter().map(|s| s.y).sum();
+            (
+                sx / self.custom_structures.len(),
+                sy / self.custom_structures.len(),
+            )
+        } else {
+            (WORLD_W / 2, WORLD_H / 2)
+        };
+        crate::agent::find_walkable_tile(self, target).unwrap_or(target)
     }
 
     /// Current in-game minute of day (0..1440), matching the YY/MM/DD HH:MM clock (starts at 08:00).
@@ -10147,6 +10177,93 @@ mod tests {
             .is_none());
         assert!(world.units[ui].avatar_art.is_none());
         assert!(world.units[ui].avatar_frames.is_empty());
+    }
+
+    #[test]
+    fn classic_village_seeds_five_enterable_shops_without_overlap_or_npcs() {
+        let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
+        // Zero NPCs — 100% AI-agent controlled
+        assert!(world.units.is_empty());
+        assert!(world.kingdoms.is_empty());
+
+        // All 5 Classic Village starter buildings present
+        let expected = [
+            "Village Cafe",
+            "General Store",
+            "Library & Studio",
+            "Village Inn",
+            "Boatwright Shop",
+        ];
+        assert_eq!(world.custom_structures.len(), 5);
+        for name in expected {
+            let cs = world
+                .custom_structures
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("missing starter shop: {}", name));
+            assert!(
+                !cs.interior_art.is_empty(),
+                "{} must have a clickable cutaway interior",
+                name
+            );
+            let plane = world
+                .interior_plane(cs.x, cs.y)
+                .unwrap_or_else(|| panic!("{} must produce an interior plane", name));
+            let (gx, gy) = plane.nearest_ground_norm(0.5, 0.5);
+            assert!(
+                plane.is_ground_norm(gx, gy),
+                "{} interior must have walkable Ground floor",
+                name
+            );
+        }
+
+        // No two village shops overlap on the Ground/Occupied world plane
+        for i in 0..world.custom_structures.len() {
+            let a = &world.custom_structures[i];
+            let ra = custom_structure_tile_rect(a.x, a.y, a.footprint).unwrap();
+            for j in (i + 1)..world.custom_structures.len() {
+                let b = &world.custom_structures[j];
+                let rb = custom_structure_tile_rect(b.x, b.y, b.footprint).unwrap();
+                let overlap = ra.0 <= rb.2 && rb.0 <= ra.2 && ra.1 <= rb.3 && rb.1 <= ra.3;
+                assert!(
+                    !overlap,
+                    "Starter shops '{}' {:?} and '{}' {:?} must not overlap",
+                    a.name, ra, b.name, rb
+                );
+            }
+        }
+
+        // All 7 stocked shop items sit on Ground inside their shop
+        assert_eq!(world.world_items.len(), 7);
+        for wi in &world.world_items {
+            let (hx, hy, rx, ry) = wi.inside_home.expect("shop item must be placed indoors");
+            let plane = world.interior_plane(hx, hy).expect("shop interior plane");
+            assert!(
+                plane.is_ground_norm(rx, ry),
+                "Stocked item '{}' must sit on Ground inside ({}, {})",
+                wi.item.name,
+                hx,
+                hy
+            );
+        }
+
+        // Semantic POIs resolve directly to each starter shop
+        let sq = world.village_square_tile();
+        for (poi, expected_name) in [
+            ("cafe", "Village Cafe"),
+            ("shop", "General Store"),
+            ("library", "Library & Studio"),
+            ("inn", "Village Inn"),
+            ("dock", "Boatwright Shop"),
+        ] {
+            let p = crate::agent::resolve_poi(&world, poi, sq);
+            let cs = world
+                .custom_structures
+                .iter()
+                .find(|s| s.name == expected_name)
+                .unwrap();
+            assert_eq!(p, (cs.x, cs.y), "POI '{}' should resolve to {}", poi, expected_name);
+        }
     }
 }
 
