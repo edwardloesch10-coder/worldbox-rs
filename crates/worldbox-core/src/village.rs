@@ -1,10 +1,12 @@
-//! Classic Village generator: 5 handcrafted Stardew-style starter shops/buildings
+//! Classic Village generator: 5 studio-grade 48x48 Stardew-style starter buildings
 //! (Village Cafe, General Store, Library & Studio, Village Inn, Boatwright Shop),
-//! each with a crisp 24x24 exterior, a clickable 24x24 cutaway interior, and stocked
-//! interactive items placed cleanly on Ground floor cells.
+//! each with a handcrafted 48x48 exterior (hue-shifted shading, eaves AO, chimneys,
+//! flowerboxes, lanterns, signboards, stone plinths), a clickable 48x48 cutaway interior,
+//! and crisp 16x16 pre-stocked interactive items placed on walkable Ground floor cells.
 
 use crate::world::{
-    custom_structure_tile_rect, CellState, TileKind, World, WorldItem, CustomItem, WORLD_H, WORLD_W,
+    custom_structure_tile_rect, CellState, CustomItem, TileKind, World, WorldItem, WORLD_H,
+    WORLD_W,
 };
 
 struct Canvas {
@@ -16,6 +18,7 @@ struct Canvas {
 
 impl Canvas {
     fn new(w: usize, h: usize, palette: &[&'static str]) -> Self {
+        debug_assert!(palette.len() <= 15, "palette max is 15 colors");
         Self {
             w,
             h,
@@ -38,45 +41,185 @@ impl Canvas {
         }
     }
 
-    fn stroke_rect(&mut self, x0: isize, y0: isize, rw: isize, rh: isize, col: u8) {
-        for x in x0..(x0 + rw) {
-            self.set(x, y0, col);
-            self.set(x, y0 + rh - 1, col);
-        }
-        for y in y0..(y0 + rh) {
-            self.set(x0, y, col);
-            self.set(x0 + rw - 1, y, col);
+    fn hline(&mut self, x0: isize, x1: isize, y: isize, col: u8) {
+        for x in x0..=x1 {
+            self.set(x, y, col);
         }
     }
 
-    /// Draws a crisp pitched gabled roof from y_top down to y_bot (inclusive).
-    fn gabled_roof(
+    fn vline(&mut self, x: isize, y0: isize, y1: isize, col: u8) {
+        for y in y0..=y1 {
+            self.set(x, y, col);
+        }
+    }
+
+    fn stroke_rect(&mut self, x0: isize, y0: isize, rw: isize, rh: isize, col: u8) {
+        self.hline(x0, x0 + rw - 1, y0, col);
+        self.hline(x0, x0 + rw - 1, y0 + rh - 1, col);
+        self.vline(x0, y0, y0 + rh - 1, col);
+        self.vline(x0 + rw - 1, y0, y0 + rh - 1, col);
+    }
+
+    fn circle(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, col: u8) {
+        let x0 = (cx - rx - 1.0).floor() as isize;
+        let x1 = (cx + rx + 1.0).ceil() as isize;
+        let y0 = (cy - ry - 1.0).floor() as isize;
+        let y1 = (cy + ry + 1.0).ceil() as isize;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = (x as f32 - cx) / rx;
+                let dy = (y as f32 - cy) / ry;
+                if dx * dx + dy * dy <= 1.0 {
+                    self.set(x, y, col);
+                }
+            }
+        }
+    }
+
+    /// Draws a 3/4-perspective pitched/hipped roof with staggered overlapping shingle tiles,
+    /// directional top-left sunlight, warm ridge highlight, and crisp bargeboard trim.
+    #[allow(clippy::too_many_arguments)]
+    fn shingled_roof(
         &mut self,
+        cx: isize,
         y_top: isize,
         y_bot: isize,
-        half_span_top: isize,
-        half_span_bot: isize,
+        half_top: isize,
+        half_bot: isize,
         outline: u8,
-        roof_dark: u8,
-        roof_mid: u8,
-        roof_hi: u8,
+        dark: u8,
+        mid: u8,
+        hi: u8,
+        trim: u8,
     ) {
-        let cx = (self.w as isize) / 2;
         let rows = (y_bot - y_top).max(1);
         for y in y_top..=y_bot {
             let t = y - y_top;
-            let half = half_span_top + ((half_span_bot - half_span_top) * t) / rows;
-            let x0 = (cx - half).max(0);
-            let x1 = (cx + half - 1).min(self.w as isize - 1);
+            let half = half_top + ((half_bot - half_top) * t) / rows;
+            let x0 = (cx - half).max(1);
+            let x1 = (cx + half).min(self.w as isize - 2);
+            let course = (y - y_top) % 3;
+            let offset = if ((y - y_top) / 3) % 2 == 0 { 0 } else { 2 };
             for x in x0..=x1 {
                 let col = if y == y_top || y == y_bot || x == x0 || x == x1 {
                     outline
-                } else if (y + (x % 3 == 0) as isize) % 2 == 0 {
-                    if x < cx { roof_hi } else { roof_mid }
+                } else if y == y_top + 1 {
+                    hi
+                } else if y == y_bot - 1 {
+                    trim
+                } else if x == x0 + 1 || x == x1 - 1 {
+                    trim
                 } else {
-                    if x < cx - 1 { roof_mid } else { roof_dark }
+                    let is_joint = (x + offset) % 4 == 0;
+                    if course == 2 {
+                        dark
+                    } else if course == 0 {
+                        if is_joint {
+                            dark
+                        } else if x < cx + 2 {
+                            hi
+                        } else {
+                            mid
+                        }
+                    } else if is_joint {
+                        dark
+                    } else if x > cx + 6 {
+                        dark
+                    } else {
+                        mid
+                    }
                 };
                 self.set(x, y, col);
+            }
+        }
+    }
+
+    /// Draws a 4-pane luminous wooden window with upper sky glint, warm golden lower glow,
+    /// wooden mullions, projecting sill, and drop shadow underneath.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_window(
+        &mut self,
+        x0: isize,
+        y0: isize,
+        w: isize,
+        h: isize,
+        outline: u8,
+        frame: u8,
+        glow_hi: u8,
+        glow_mid: u8,
+        shadow_col: u8,
+    ) {
+        self.rect(x0, y0, w, h, outline);
+        self.rect(x0 + 1, y0 + 1, w - 2, h - 2, glow_mid);
+        let mx = x0 + w / 2;
+        let my = y0 + h / 2;
+        for y in (y0 + 1)..(y0 + h - 1) {
+            for x in (x0 + 1)..(x0 + w - 1) {
+                if (y < my && x < mx) || y == y0 + 1 {
+                    self.set(x, y, glow_hi);
+                }
+            }
+        }
+        self.vline(mx, y0 + 1, y0 + h - 2, frame);
+        self.hline(x0 + 1, x0 + w - 2, my, frame);
+        self.hline(x0 - 1, x0 + w, y0 + h, outline);
+        self.hline(x0, x0 + w - 1, y0 + h - 1, frame);
+        self.hline(x0, x0 + w - 1, y0 + h + 1, shadow_col);
+    }
+
+    /// Draws a blooming flowerbox right beneath a window.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_flowerbox(
+        &mut self,
+        x0: isize,
+        y0: isize,
+        w: isize,
+        outline: u8,
+        box_wood: u8,
+        leaf: u8,
+        flower_a: u8,
+        flower_b: u8,
+    ) {
+        self.rect(x0, y0 + 1, w, 3, outline);
+        self.rect(x0 + 1, y0 + 2, w - 2, 1, box_wood);
+        for x in (x0 - 1)..=(x0 + w) {
+            if x >= x0 && x < x0 + w {
+                self.set(x, y0, leaf);
+            }
+            if (x - x0) % 2 == 0 {
+                self.set(x, y0 + 1, leaf);
+            }
+        }
+        for x in (x0 + 1)..(x0 + w - 1) {
+            if (x - x0) % 3 == 1 {
+                self.set(x, y0 - 1, flower_a);
+            } else if (x - x0) % 3 == 2 {
+                self.set(x, y0, flower_b);
+            }
+        }
+    }
+
+    /// Adds a subtle 1px dark outer silhouette outline around transparent pixels touching opaque art.
+    fn auto_silhouette_outline(&mut self, outline: u8, skip_col: u8) {
+        let orig = self.px.clone();
+        for y in 0..self.h as isize {
+            for x in 0..self.w as isize {
+                if orig[y as usize * self.w + x as usize] != 0 {
+                    continue;
+                }
+                let touches = [(-1isize, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    if nx >= 0 && ny >= 0 && (nx as usize) < self.w && (ny as usize) < self.h {
+                        let v = orig[ny as usize * self.w + nx as usize];
+                        v != 0 && v != skip_col
+                    } else {
+                        false
+                    }
+                });
+                if touches {
+                    self.set(x, y, outline);
+                }
             }
         }
     }
@@ -107,6 +250,9 @@ impl Canvas {
                     out.push(idx_char(v));
                     out.push('*');
                     out.push_str(&run.to_string());
+                    if x + run < self.w {
+                        out.push(' ');
+                    }
                 } else {
                     for _ in 0..run {
                         out.push(idx_char(v));
@@ -119,23 +265,29 @@ impl Canvas {
     }
 }
 
-/// Shared cozy 24x24 interior room shell: stone/timber outer walls, plank floor, and bottom doorway.
-fn make_interior_shell(
+/// Shared Stardew-style 48x48 cutaway interior shell:
+/// - 3/4 top-down north wall (7px tall with plaster, wainscoting & crown molding)
+/// - Staggered hardwood plank floor (two close warm wood tones -> 100% Ground!)
+/// - Framed bottom-center doorway + welcome mat
+fn make_interior_shell_48(
     palette: &[&'static str],
     wall_dark: u8,
-    wall_mid: u8,
+    wall_panel: u8,
+    wall_wainscot: u8,
     floor_a: u8,
     floor_b: u8,
-    door_mat: u8,
+    mat_col: u8,
 ) -> Canvas {
-    let mut c = Canvas::new(24, 24, palette);
-    // Outer wall frame (2px thick top wall for architectural depth, 1px side/bottom walls)
-    c.rect(0, 0, 24, 24, wall_dark);
-    c.rect(1, 1, 22, 2, wall_mid);
-    // Warm wood-plank floor (dominant color -> automatically classified as Ground by interior_plane!)
-    for y in 3..23 {
-        for x in 1..23 {
-            let plank = if y % 3 == 0 && (x + y) % 5 == 0 {
+    let mut c = Canvas::new(48, 48, palette);
+    c.rect(0, 0, 48, 48, wall_dark);
+    c.rect(2, 2, 44, 4, wall_panel);
+    c.rect(2, 6, 44, 2, wall_wainscot);
+    c.hline(2, 45, 8, wall_dark);
+    for y in 9..46 {
+        let is_seam = y % 4 == 0;
+        let stagger = if (y / 4) % 2 == 0 { 0 } else { 5 };
+        for x in 2..46 {
+            let plank = if is_seam || (x + stagger) % 10 == 0 {
                 floor_b
             } else {
                 floor_a
@@ -143,472 +295,1076 @@ fn make_interior_shell(
             c.set(x, y, plank);
         }
     }
-    // Bottom center entrance doorway (4px wide)
-    c.rect(10, 21, 4, 2, door_mat);
-    c.rect(10, 23, 4, 1, floor_a);
+    c.hline(2, 45, 9, floor_b);
+    c.rect(20, 46, 8, 2, floor_a);
+    c.rect(19, 45, 1, 3, wall_dark);
+    c.rect(28, 45, 1, 3, wall_dark);
+    c.rect(20, 42, 8, 3, mat_col);
+    c.stroke_rect(20, 42, 8, 3, wall_dark);
     c
 }
 
 // ---------------------------------------------------------------------------
-// 1. Village Cafe & Bakery
+// 1. Village Cafe & Bakery (48x48 Romantic Terracotta Corner Bakery & Patio)
 // ---------------------------------------------------------------------------
 fn cafe_exterior() -> String {
-    // 1:outline 2:roof_dark 3:roof_mid 4:roof_hi 5:cream_wall 6:wall_shade
-    // 7:wood_dark 8:wood_mid 9:awning_white a:window_glow b:gold_accent c:plant_green
+    // 1:#1e161b outline/shadow   2:#7a2320 roof_dark   3:#b83b32 roof_mid    4:#de6449 roof_hi
+    // 5:#f7ead4 cream_stucco     6:#dfcaa8 stucco_sh   7:#54321e timber_dark 8:#8c5833 timber_mid
+    // 9:#fffaf2 awning_cream     a:#fff0a6 win_bright  b:#f2b644 gold_glow   c:#3e8048 leaf_dark
+    // d:#69b359 leaf_hi          e:#e86a82 blossom_pk  f:#8e8682 stone_plinth
     let mut c = Canvas::new(
-        24,
-        24,
+        48,
+        48,
         &[
-            "#1a1820", "#8e2d26", "#c44536", "#e06d53", "#f4e6d0", "#dcc7a8", "#5c3a21",
-            "#8c5a32", "#fff8ee", "#ffe680", "#f2b749", "#4f9a53",
+            "#1e161b", "#7a2320", "#b83b32", "#de6449", "#f7ead4", "#dfcaa8", "#54321e",
+            "#8c5833", "#fffaf2", "#fff0a6", "#f2b644", "#3e8048", "#69b359", "#e86a82",
+            "#8e8682",
         ],
     );
-    // Chimney
-    c.rect(16, 1, 3, 6, 1);
-    c.rect(17, 2, 1, 4, 2);
-    // Pitched warm terracotta roof
-    c.gabled_roof(2, 10, 2, 12, 1, 2, 3, 4);
-    // Cream plaster walls
-    c.rect(2, 11, 20, 12, 1);
-    c.rect(3, 11, 18, 11, 5);
-    c.rect(3, 20, 18, 2, 6);
-    // Timber corner posts
-    c.rect(3, 11, 1, 11, 7);
-    c.rect(20, 11, 1, 11, 7);
-    // Striped red & cream cafe awning across front
-    for x in 2..22 {
-        let col = if x == 2 || x == 21 {
-            1
-        } else if (x / 2) % 2 == 0 {
-            3
-        } else {
-            9
-        };
-        c.set(x, 11, 1);
-        c.set(x, 12, col);
-        c.set(x, 13, col);
-        c.set(x, 14, if col == 3 { 2 } else { 6 });
+
+    // Brick chimney on upper-right with curling white steam/smoke puffs
+    c.rect(31, 4, 6, 14, 1);
+    c.rect(32, 5, 4, 12, 3);
+    c.vline(35, 5, 16, 2);
+    c.rect(30, 5, 8, 2, 1);
+    c.hline(31, 36, 5, 15);
+    c.set(34, 3, 9);
+    c.set(35, 2, 9);
+    c.set(36, 1, 9);
+    c.set(38, 1, 6);
+
+    // Steep gabled terracotta shingled roof (main cafe volume, x: 4..36)
+    c.shingled_roof(20, 6, 22, 3, 17, 1, 2, 3, 4, 7);
+    c.rect(19, 4, 3, 3, 1);
+    c.set(20, 5, 11);
+
+    // Storybook peaked gable dormer window in center of roof
+    for dy in 0..4isize {
+        c.hline(19 - dy, 21 + dy, 9 + dy, 1);
+        if dy > 0 {
+            c.hline(20 - dy, 20 + dy, 9 + dy, 4);
+        }
     }
-    // Warm left display window (pastries!)
-    c.rect(5, 15, 5, 5, 1);
-    c.rect(6, 16, 3, 3, 10);
-    c.set(7, 18, 11);
-    c.set(8, 18, 8);
-    // Cozy right wooden cafe door
-    c.rect(13, 15, 5, 8, 1);
-    c.rect(14, 16, 3, 6, 8);
-    c.rect(15, 17, 1, 2, 10);
-    c.set(16, 19, 11);
-    // Little potted plants flanking doorway
-    c.rect(11, 20, 2, 2, 12);
-    c.rect(18, 20, 2, 2, 12);
-    // Cup signboard on gable
-    c.rect(10, 6, 4, 3, 1);
-    c.rect(11, 7, 2, 1, 9);
+    c.rect(15, 12, 11, 7, 1);
+    c.rect(16, 13, 9, 5, 5);
+    c.draw_window(17, 13, 7, 5, 1, 7, 10, 11, 6);
+
+    // Main sunlit cream-stucco cafe facade (x: 4..36, y: 22..44)
+    c.rect(4, 22, 33, 23, 1);
+    c.rect(5, 23, 31, 18, 5);
+    c.rect(5, 23, 31, 2, 6);
+    c.rect(33, 23, 3, 18, 6);
+    // Stone masonry foundation plinth
+    c.rect(5, 41, 31, 3, 15);
+    for x in (6..35).step_by(4) {
+        c.set(x, 41, 1);
+        c.set(x + 2, 43, 1);
+    }
+    c.vline(5, 23, 41, 7);
+    c.vline(35, 23, 41, 7);
+    for y in [25, 29, 33, 37] {
+        c.rect(6, y, 2, 2, 6);
+        c.rect(33, y, 2, 2, 6);
+    }
+
+    // Scalloped crimson & cream Parisian cafe awning across front (y: 23..28)
+    c.hline(3, 37, 23, 1);
+    for x in 4..37 {
+        let stripe = ((x - 4) / 3) % 2 == 0;
+        c.set(x, 24, if stripe { 4 } else { 9 });
+        c.set(x, 25, if stripe { 3 } else { 5 });
+        c.set(x, 26, if stripe { 3 } else { 5 });
+        c.set(x, 27, if stripe { 2 } else { 6 });
+        if (x - 4) % 3 != 2 {
+            c.set(x, 28, 1);
+        }
+    }
+    c.vline(3, 24, 27, 1);
+    c.vline(37, 24, 27, 1);
+    c.hline(5, 35, 29, 6);
+
+    // Warm pastry display window (left side, x: 8..18, y: 30..37)
+    c.draw_window(8, 30, 10, 7, 1, 7, 10, 11, 6);
+    c.set(10, 35, 8);
+    c.set(11, 35, 11);
+    c.set(14, 35, 14);
+    c.set(15, 35, 9);
+    // Blooming pink flowerbox under display window
+    c.draw_flowerbox(8, 38, 10, 1, 8, 12, 14, 9);
+
+    // Warm arched cafe door with glowing pane + brass lantern + cobblestone step
+    c.rect(22, 30, 9, 14, 1);
+    c.rect(23, 31, 7, 12, 8);
+    c.vline(23, 31, 42, 7);
+    c.vline(29, 31, 42, 7);
+    c.rect(24, 32, 5, 5, 1);
+    c.rect(25, 33, 3, 3, 10);
+    c.set(27, 35, 11);
+    c.set(28, 39, 11);
+    // Tiny glowing lantern beside door
+    c.rect(19, 32, 2, 3, 1);
+    c.set(20, 33, 10);
+    // Grounded cobblestone doorstep
+    c.rect(21, 43, 11, 3, 1);
+    c.rect(22, 44, 9, 1, 15);
+
+    // Hanging wrought-iron teacup signboard on far left
+    c.hline(1, 4, 27, 1);
+    c.rect(1, 28, 3, 4, 1);
+    c.set(2, 29, 9);
+    c.set(2, 30, 11);
+
+    // Outdoor Cafe Patio on right side: cobblestone deck, striped parasol, bistro table & chairs!
+    c.rect(36, 42, 10, 3, 1);
+    c.rect(36, 43, 9, 1, 15);
+    c.vline(41, 31, 42, 7);
+    c.rect(36, 30, 11, 2, 1);
+    c.rect(37, 28, 9, 3, 3);
+    c.rect(39, 27, 5, 1, 4);
+    for x in [38, 41, 44] {
+        c.vline(x, 28, 30, 9);
+    }
+    // Round bistro table + cup + flanking little iron chairs
+    c.rect(38, 37, 7, 2, 1);
+    c.hline(39, 43, 37, 9);
+    c.set(41, 36, 11);
+    c.vline(41, 39, 42, 1);
+    c.rect(36, 38, 2, 4, 1);
+    c.set(37, 39, 8);
+    c.rect(45, 38, 2, 4, 1);
+    c.set(45, 39, 8);
+    // Blooming rose bush on far left corner
+    c.circle(4.5, 41.5, 3.0, 2.5, 12);
+    c.circle(4.0, 40.5, 2.0, 1.5, 13);
+    c.set(3, 40, 14);
+    c.set(5, 41, 14);
+    c.set(4, 42, 9);
     c.encode()
 }
 
 fn cafe_interior() -> String {
-    // 1:wall_dark 2:wall_mid 3:floor_a 4:floor_b 5:counter_dark 6:counter_top
-    // 7:rug_red 8:rug_cream 9:pastry_gold a:espresso_steel b:chair_wood c:plant
-    let mut c = make_interior_shell(
+    // 1:#281a15 wall_dark  2:#e8d4b4 cream_wall 3:#8c5a34 wainscot   4:#d6a972 floor_a
+    // 5:#c99c66 floor_b    6:#52311c wood_dark  7:#b53832 rug_red    8:#f7ebd6 cream_marble
+    // 9:#f2b744 pastry_gd  a:#9db0c4 steel      b:#3d7f46 plant_dk   c:#69b359 plant_hi
+    // d:#e86a82 tart_pink  e:#fff4b8 lamp_glow  f:#3b2d38 chalkboard
+    let mut c = make_interior_shell_48(
         &[
-            "#2c1e16", "#5c3d2a", "#d6a972", "#c4945c", "#4d2f1c", "#8f5b34", "#b83b3b",
-            "#f5e9d4", "#f4b942", "#9aa8b8", "#734625", "#4c9652",
+            "#281a15", "#e8d4b4", "#8c5a34", "#d6a972", "#c99c66", "#52311c", "#b53832",
+            "#f7ebd6", "#f2b744", "#9db0c4", "#3d7f46", "#69b359", "#e86a82", "#fff4b8",
+            "#3b2d38",
         ],
         1,
         2,
         3,
         4,
+        5,
         7,
     );
-    // North espresso bar counter + pastry glass case
-    c.rect(2, 4, 15, 3, 5);
-    c.rect(3, 4, 13, 2, 6);
-    c.rect(4, 4, 3, 2, 10); // espresso machine
-    c.rect(9, 4, 6, 2, 8); // pastry case
-    c.set(10, 5, 9);
-    c.set(12, 5, 9);
-    c.set(14, 5, 9);
-    // Corner potted cafe plant
-    c.rect(19, 4, 3, 3, 12);
-    // Warm centerpiece rug
-    c.rect(8, 10, 8, 5, 7);
-    c.rect(9, 11, 6, 3, 8);
-    // Two cozy bistro tables (left & right)
-    c.rect(3, 12, 3, 3, 5);
-    c.rect(4, 13, 1, 1, 8);
-    c.set(2, 13, 11);
-    c.set(6, 13, 11);
-    c.rect(18, 12, 3, 3, 5);
-    c.rect(19, 13, 1, 1, 9);
-    c.set(17, 13, 11);
-    c.set(21, 13, 11);
+    // Chalkboard coffee menu + sunny framed window + hanging pendant lamps on north wall
+    c.rect(5, 2, 14, 5, 1);
+    c.rect(6, 3, 12, 3, 15);
+    c.hline(7, 16, 4, 8);
+    c.hline(7, 13, 5, 9);
+    c.rect(25, 2, 11, 5, 1);
+    c.rect(26, 3, 9, 3, 14);
+    c.vline(30, 3, 5, 3);
+    c.set(22, 3, 9); // small hanging coffee plaque
+    // Marble-topped espresso bar counter + glass pastry cabinet
+    c.rect(4, 10, 31, 7, 1);
+    c.rect(5, 11, 29, 3, 8);
+    c.rect(5, 14, 29, 2, 6);
+    for x in (8..32).step_by(5) {
+        c.vline(x, 14, 15, 3);
+    }
+    // Gleaming espresso machine + golden mug
+    c.rect(6, 9, 7, 4, 1);
+    c.rect(7, 10, 5, 2, 10);
+    c.set(8, 10, 14);
+    c.set(11, 11, 7);
+    c.rect(14, 11, 2, 2, 9);
+    // Glass pastry display cabinet
+    c.rect(19, 10, 14, 4, 1);
+    c.rect(20, 11, 12, 2, 14);
+    for (x, col) in [(21, 9), (23, 13), (25, 9), (27, 13), (29, 9), (31, 13)] {
+        c.set(x, 12, col);
+    }
+    // Cozy round wooden barstools right in front of espresso bar!
+    for sx in [8isize, 14, 21, 28] {
+        c.rect(sx, 18, 3, 2, 6);
+        c.set(sx + 1, 18, 3);
+    }
+    // Lush potted fiddle-leaf cafe plants in corners
+    c.rect(39, 10, 5, 6, 1);
+    c.rect(40, 13, 3, 2, 3);
+    c.circle(41.5, 11.5, 2.8, 2.2, 11);
+    c.circle(41.0, 10.8, 1.8, 1.4, 12);
+    c.rect(4, 38, 5, 6, 1);
+    c.rect(5, 41, 3, 2, 3);
+    c.circle(6.5, 39.5, 2.6, 2.2, 11);
+    c.circle(6.0, 38.8, 1.6, 1.3, 12);
+    // Woven crimson & cream checkered rug in center
+    c.rect(15, 23, 18, 13, 7);
+    c.stroke_rect(16, 24, 16, 11, 8);
+    c.rect(18, 26, 12, 7, 8);
+    c.rect(20, 28, 8, 3, 7);
+    // Three cozy round bistro tables with flanking wooden chairs & rose vases
+    for &(tx, ty) in &[(6isize, 24isize), (36, 23), (36, 35)] {
+        c.rect(tx, ty + 1, 7, 6, 1);
+        c.rect(tx + 1, ty + 2, 5, 4, 3);
+        c.rect(tx + 2, ty + 3, 3, 2, 8);
+        c.set(tx + 3, ty + 3, 13);
+        c.rect(tx - 2, ty + 3, 2, 3, 6);
+        c.rect(tx + 7, ty + 3, 2, 3, 6);
+    }
     c.encode()
 }
 
 // ---------------------------------------------------------------------------
-// 2. General Store
+// 2. General Store (48x48 Classic Emerald Mercantile & Timber Porch)
 // ---------------------------------------------------------------------------
 fn general_store_exterior() -> String {
-    // 1:outline 2:roof_dark 3:roof_mid 4:roof_hi 5:timber_light 6:timber_mid
-    // 7:wood_dark 8:awning_cream 9:window_glow a:crate_gold b:sign_red c:leaf
+    // 1:#171c1e outline/shadow  2:#1a4733 roof_dark   3:#286b48 roof_mid   4:#449665 roof_hi
+    // 5:#ebcf9d timber_light    6:#c9a067 timber_mid  7:#543620 wood_dark  8:#8a5a34 wood_mid
+    // 9:#faf2e1 awning_cream    a:#fff099 win_bright  b:#e6a339 gold_brass c:#c94236 apple_red
+    // d:#4da353 herb_green      e:#7f858c stone_base  f:#5c94c9 jar_blue
     let mut c = Canvas::new(
-        24,
-        24,
+        48,
+        48,
         &[
-            "#1a1d1f", "#1f4d36", "#2e734e", "#46996a", "#e6c999", "#c79e65", "#5a3b22",
-            "#f7f0df", "#ffe57f", "#d6943a", "#c94a38", "#5ea84f",
+            "#171c1e", "#1a4733", "#286b48", "#449665", "#ebcf9d", "#c9a067", "#543620",
+            "#8a5a34", "#faf2e1", "#fff099", "#e6a339", "#c94236", "#4da353", "#7f858c",
+            "#5c94c9",
         ],
     );
-    // Pitched emerald shingled roof
-    c.gabled_roof(2, 10, 3, 12, 1, 2, 3, 4);
-    // Timber storefront walls
-    c.rect(2, 11, 20, 12, 1);
-    c.rect(3, 11, 18, 11, 5);
-    c.rect(3, 19, 18, 3, 6);
-    c.rect(3, 11, 1, 11, 7);
-    c.rect(20, 11, 1, 11, 7);
-    // Green & cream striped shop awning
-    for x in 2..22 {
-        let col = if x == 2 || x == 21 {
-            1
-        } else if (x / 2) % 2 == 0 {
-            3
-        } else {
-            8
-        };
-        c.set(x, 11, 1);
-        c.set(x, 12, col);
-        c.set(x, 13, col);
+
+    // Wide hipped emerald-shingled mercantile roof with brass roof finials
+    c.shingled_roof(24, 5, 20, 10, 21, 1, 2, 3, 4, 7);
+    c.set(14, 4, 11);
+    c.set(34, 4, 11);
+
+    // Ornate wooden mercantile gable signboard with golden star & lantern emblem!
+    c.rect(13, 8, 22, 10, 1);
+    c.hline(14, 33, 9, 4);
+    c.rect(14, 10, 20, 7, 5);
+    c.stroke_rect(15, 11, 18, 5, 7);
+    c.rect(16, 12, 16, 3, 2);
+    // Center glowing brass lantern icon + decorative filigree brackets
+    c.rect(23, 12, 2, 3, 11);
+    c.set(23, 13, 10);
+    c.hline(18, 21, 13, 11);
+    c.hline(26, 29, 13, 11);
+    c.set(17, 13, 9);
+    c.set(30, 13, 9);
+
+    // Warm clapboard mercantile storefront (x: 4..43, y: 20..44)
+    c.rect(4, 20, 40, 25, 1);
+    c.rect(5, 21, 38, 20, 5);
+    for y in [24, 27, 30, 33, 36, 39] {
+        c.hline(5, 42, y, 6);
     }
-    // Shop signboard on gable
-    c.rect(8, 6, 8, 3, 1);
-    c.rect(9, 7, 6, 1, 10);
-    // Wide center wooden double door
-    c.rect(9, 15, 6, 8, 1);
-    c.rect(10, 16, 4, 6, 7);
-    c.set(11, 19, 10);
-    c.set(12, 19, 10);
-    // Left & right stocked display windows
-    c.rect(4, 15, 4, 4, 1);
-    c.rect(5, 16, 2, 2, 9);
-    c.rect(16, 15, 4, 4, 1);
-    c.rect(17, 16, 2, 2, 9);
-    // Supply crates outside
-    c.rect(4, 20, 3, 3, 1);
-    c.rect(5, 21, 1, 1, 10);
-    c.rect(17, 20, 3, 3, 1);
-    c.rect(18, 21, 1, 1, 11);
+    c.rect(5, 21, 38, 2, 6);
+    // Sturdy dark-oak porch columns
+    for px in [5, 18, 29, 42] {
+        c.vline(px, 21, 42, 7);
+    }
+    // Stone masonry base plinth
+    c.rect(5, 41, 38, 3, 14);
+    for x in (7..41).step_by(5) {
+        c.vline(x, 41, 43, 1);
+    }
+
+    // Scalloped emerald & cream striped awning
+    c.hline(3, 44, 21, 1);
+    for x in 4..44 {
+        let stripe = ((x - 4) / 3) % 2 == 0;
+        c.set(x, 22, if stripe { 4 } else { 9 });
+        c.set(x, 23, if stripe { 3 } else { 9 });
+        c.set(x, 24, if stripe { 2 } else { 5 });
+        if (x - 4) % 3 != 2 {
+            c.set(x, 25, 1);
+        }
+    }
+    c.vline(3, 22, 24, 1);
+    c.vline(44, 22, 24, 1);
+    c.hline(5, 42, 26, 6);
+
+    // Wide left & right stocked shopfront display windows
+    c.draw_window(7, 28, 10, 8, 1, 7, 10, 11, 6);
+    c.set(9, 34, 12);
+    c.set(11, 34, 15);
+    c.set(14, 34, 13);
+    c.draw_window(31, 28, 10, 8, 1, 7, 10, 11, 6);
+    c.set(33, 34, 11);
+    c.set(36, 34, 12);
+    c.set(38, 34, 15);
+
+    // Grand double oak shop doors + warm hanging lantern + wooden porch steps
+    c.rect(19, 28, 10, 15, 1);
+    c.rect(20, 29, 8, 13, 8);
+    c.vline(24, 29, 41, 1);
+    c.rect(21, 30, 2, 4, 10);
+    c.rect(25, 30, 2, 4, 10);
+    c.set(23, 37, 11);
+    c.set(25, 37, 11);
+    c.rect(23, 26, 2, 2, 10);
+    c.rect(18, 43, 12, 3, 1);
+    c.hline(19, 28, 43, 6);
+    c.hline(19, 28, 44, 8);
+
+    // Outdoor props: stacked supply crates + glossy red apple barrel + potted shrub
+    c.rect(6, 39, 6, 5, 1);
+    c.rect(7, 40, 4, 3, 8);
+    c.hline(7, 10, 41, 7);
+    c.set(8, 38, 13);
+    c.set(9, 38, 13);
+    c.rect(12, 41, 5, 3, 1);
+    c.rect(13, 42, 3, 1, 11);
+    c.rect(34, 39, 7, 5, 1);
+    c.rect(35, 40, 5, 3, 8);
+    c.hline(35, 39, 41, 14);
+    c.rect(35, 38, 5, 2, 12);
+    c.set(36, 38, 11);
+    c.set(38, 38, 10);
+    c.circle(43.5, 41.5, 2.5, 2.2, 3);
+    c.circle(43.0, 40.5, 1.6, 1.3, 13);
     c.encode()
 }
 
 fn general_store_interior() -> String {
-    // 1:wall_dark 2:wall_mid 3:floor_a 4:floor_b 5:shelf_dark 6:shelf_wood
-    // 7:rug_green 8:item_red 9:item_gold a:item_blue b:crate c:counter
-    let mut c = make_interior_shell(
+    // 1:#231e1a wall_dark  2:#e6cfa5 plaster    3:#7d522e wainscot   4:#d9b884 floor_a
+    // 5:#ccb07c floor_b    6:#4a2e1a shelf_dk   7:#2b6e49 rug_green  8:#d9483b jar_red
+    // 9:#f2c14e brass_gd   a:#4d8fc9 jar_blue   b:#b57b38 crate_gd   c:#5aa655 herb_grn
+    // d:#f7efe0 cloth_crm  e:#fff2a6 lamp       f:#784d2c oak_mid
+    let mut c = make_interior_shell_48(
         &[
-            "#24201c", "#4f4335", "#d9b784", "#c7a16b", "#4a2e1a", "#7a4e2c", "#2f734e",
-            "#d94c3d", "#f2c14e", "#4b8ec7", "#b57c3a", "#664024",
+            "#231e1a", "#e6cfa5", "#7d522e", "#d9b884", "#ccb07c", "#4a2e1a", "#2b6e49",
+            "#d9483b", "#f2c14e", "#4d8fc9", "#b57b38", "#5aa655", "#f7efe0", "#fff2a6",
+            "#784d2c",
         ],
         1,
         2,
         3,
         4,
+        5,
         7,
     );
-    // Stocked north wall shelves
-    c.rect(2, 3, 20, 3, 5);
-    c.rect(3, 4, 18, 1, 6);
-    for (x, col) in [(4, 8), (6, 9), (8, 10), (11, 8), (13, 9), (15, 10), (18, 9), (20, 8)] {
-        c.set(x, 4, col);
+    // Wall-to-wall stocked mercantile shelves along north wall
+    c.rect(3, 2, 42, 8, 1);
+    c.rect(4, 3, 40, 6, 6);
+    c.hline(4, 43, 5, 15);
+    c.hline(4, 43, 8, 15);
+    for (i, x) in (5..42).step_by(3).enumerate() {
+        let col = [8, 9, 10, 12, 13][i % 5];
+        c.rect(x, 3, 2, 2, col);
+        c.rect(x, 6, 2, 2, [10, 12, 8, 13, 9][i % 5]);
     }
-    // Left checkout counter
-    c.rect(2, 9, 4, 8, 5);
-    c.rect(3, 10, 2, 6, 12);
-    c.set(4, 12, 9); // brass register
-    // Right supply crates & shelf
-    c.rect(18, 9, 4, 4, 5);
-    c.rect(19, 10, 2, 2, 11);
-    c.rect(18, 15, 4, 3, 5);
-    c.rect(19, 16, 2, 1, 10);
-    // Green welcome runner rug in center
-    c.rect(9, 11, 6, 7, 7);
+    // L-shaped oak checkout counter on west with brass register, lamp & ledger
+    c.rect(3, 14, 10, 20, 1);
+    c.rect(4, 15, 8, 18, 15);
+    c.rect(5, 16, 6, 16, 3);
+    c.rect(6, 18, 4, 4, 1);
+    c.rect(7, 19, 2, 2, 9);
+    c.rect(6, 25, 4, 3, 13);
+    c.set(8, 30, 14); // counter brass lantern
+    // Right display tables, cloth bolts, potion jars & supply crates
+    c.rect(34, 13, 10, 8, 1);
+    c.rect(35, 14, 8, 6, 11);
+    c.rect(36, 15, 2, 4, 8);
+    c.rect(39, 15, 3, 4, 10);
+    c.rect(35, 25, 9, 9, 1);
+    c.rect(36, 26, 7, 7, 15);
+    c.rect(37, 27, 2, 2, 12);
+    c.rect(40, 27, 2, 2, 9);
+    c.rect(38, 30, 3, 2, 14);
+    // Corner apple & herb barrels in south corners
+    c.rect(4, 37, 6, 6, 1);
+    c.rect(5, 38, 4, 4, 11);
+    c.rect(6, 39, 2, 2, 8);
+    c.rect(38, 37, 6, 6, 1);
+    c.rect(39, 38, 4, 4, 11);
+    c.rect(40, 39, 2, 2, 12);
+    // Braided forest-green & gold-trimmed runner rug in center
+    c.rect(17, 17, 14, 22, 7);
+    c.stroke_rect(18, 18, 12, 20, 13);
+    c.stroke_rect(20, 20, 8, 16, 9);
+    c.rect(21, 21, 6, 14, 7);
     c.encode()
 }
 
 // ---------------------------------------------------------------------------
-// 3. Library & Art Studio
+// 3. Library & Art Studio (48x48 Slate-Blue Storybook Conservatory & Atelier)
 // ---------------------------------------------------------------------------
 fn library_studio_exterior() -> String {
-    // 1:outline 2:slate_dark 3:slate_mid 4:slate_hi 5:stone_cream 6:stone_shade
-    // 7:oak_dark 8:window_sky 9:window_glow a:paint_red b:paint_gold c:paint_teal
+    // 1:#161824 outline/shadow  2:#22324f slate_dark  3:#34507d slate_mid  4:#567bb3 slate_hi
+    // 5:#f2ece0 limestone       6:#d4cbb8 stone_sh    7:#4d311e walnut_dk  8:#7d5336 walnut_mid
+    // 9:#9ed8ff skylight_glass  a:#fff0a3 win_glow    b:#f2bd42 brass_gold c:#377d56 ivy_dark
+    // d:#63b36d ivy_hi          e:#e35959 paint_red   f:#3db8a8 paint_teal
     let mut c = Canvas::new(
-        24,
-        24,
+        48,
+        48,
         &[
-            "#181a24", "#273754", "#3b5682", "#5a7cb0", "#ece6d8", "#cfc6b4", "#5c3c24",
-            "#99d1ff", "#ffea8a", "#e05252", "#f5c842", "#40b8a8",
+            "#161824", "#22324f", "#34507d", "#567bb3", "#f2ece0", "#d4cbb8", "#4d311e",
+            "#7d5336", "#9ed8ff", "#fff0a3", "#f2bd42", "#377d56", "#63b36d", "#e35959",
+            "#3db8a8",
         ],
     );
-    // Slate-blue pitched roof with bright studio skylight
-    c.gabled_roof(2, 10, 2, 12, 1, 2, 3, 4);
-    c.rect(9, 5, 6, 4, 1);
-    c.rect(10, 6, 4, 2, 8); // glass skylight
-    // Warm limestone walls
-    c.rect(2, 11, 20, 12, 1);
-    c.rect(3, 11, 18, 11, 5);
-    c.rect(3, 20, 18, 2, 6);
-    c.rect(3, 11, 1, 11, 6);
-    c.rect(20, 11, 1, 11, 6);
-    // Arched tall windows on left and right
-    c.rect(5, 13, 4, 6, 1);
-    c.rect(6, 14, 2, 4, 9);
-    c.rect(15, 13, 4, 6, 1);
-    c.rect(16, 14, 2, 4, 9);
-    // Center oak door
-    c.rect(10, 15, 4, 8, 1);
-    c.rect(11, 16, 2, 6, 7);
-    c.set(12, 19, 11);
-    // Tiny colorful art palette sign outside
-    c.set(6, 20, 10);
-    c.set(7, 20, 11);
-    c.set(8, 20, 12);
+
+    // Storybook brass astrolabe / golden cupola orb finial on roof ridge!
+    c.circle(24.0, 3.0, 2.2, 1.8, 1);
+    c.circle(24.0, 3.0, 1.4, 1.1, 11);
+    c.set(23, 2, 10);
+
+    // Steep slate-blue shingled conservatory roof
+    c.shingled_roof(24, 5, 22, 5, 19, 1, 2, 3, 4, 11);
+
+    // Grand arched glass art-studio skylight conservatory window in roof center!
+    c.rect(16, 9, 16, 10, 1);
+    c.rect(17, 10, 14, 8, 9);
+    for i in 0..7 {
+        c.set(18 + i, 16 - i, 5);
+        c.set(19 + i, 16 - i, 5);
+    }
+    c.vline(21, 10, 17, 2);
+    c.vline(26, 10, 17, 2);
+    c.hline(17, 30, 14, 2);
+    c.hline(15, 32, 19, 1);
+    c.hline(16, 31, 18, 11);
+
+    // Cream limestone & walnut-trimmed atelier walls (x: 5..42, y: 21..44)
+    c.rect(5, 21, 38, 24, 1);
+    c.rect(6, 22, 36, 19, 5);
+    c.rect(6, 22, 36, 2, 6);
+    c.rect(39, 22, 3, 19, 6);
+    // Subtle ashlar stone masonry joints
+    for y in [27, 33] {
+        c.hline(6, 41, y, 6);
+    }
+    c.rect(6, 41, 36, 3, 6);
+    for x in (8..40).step_by(4) {
+        c.vline(x, 41, 43, 1);
+    }
+    for px in [6, 17, 30, 41] {
+        c.vline(px, 22, 41, 7);
+    }
+
+    // Tall arched mullioned windows glowing warm gold with colorful book silhouettes!
+    c.draw_window(9, 25, 7, 11, 1, 7, 10, 11, 6);
+    c.hline(10, 14, 24, 1);
+    c.hline(10, 14, 25, 10);
+    c.set(10, 34, 14);
+    c.set(14, 34, 15);
+    c.draw_window(32, 25, 7, 11, 1, 7, 10, 11, 6);
+    c.hline(33, 37, 24, 1);
+    c.hline(33, 37, 25, 10);
+    c.set(33, 34, 15);
+    c.set(37, 34, 14);
+
+    // Center arched double walnut library doors with stained-glass fanlight transom
+    c.rect(19, 26, 10, 17, 1);
+    c.rect(20, 27, 8, 15, 8);
+    c.vline(24, 31, 41, 1);
+    c.rect(20, 27, 8, 4, 1);
+    c.rect(21, 28, 6, 2, 9);
+    c.set(22, 28, 14);
+    c.set(24, 28, 11);
+    c.set(26, 28, 15);
+    c.set(22, 37, 11);
+    c.set(26, 37, 11);
+    // Warm brass sconce lanterns flanking doorway
+    c.set(18, 30, 10);
+    c.set(29, 30, 10);
+    // Grounded cut-stone steps
+    c.rect(18, 43, 12, 3, 1);
+    c.hline(19, 28, 43, 5);
+    c.hline(19, 28, 44, 6);
+
+    // Lush emerald ivy vines climbing left corner + blooming flowerbox
+    for &(ix, iy) in &[
+        (6isize, 23isize),
+        (7, 24),
+        (6, 26),
+        (7, 28),
+        (8, 30),
+        (6, 32),
+        (7, 34),
+        (6, 36),
+        (7, 38),
+        (8, 40),
+    ] {
+        c.rect(ix, iy, 2, 2, 12);
+        c.set(ix, iy, 13);
+    }
+    c.draw_flowerbox(9, 37, 7, 1, 8, 12, 15, 11);
+
+    // Outdoor artist's wooden easel on right porch displaying a miniature landscape!
+    c.vline(43, 34, 44, 7);
+    c.vline(45, 35, 44, 7);
+    c.rect(40, 33, 7, 7, 1);
+    c.rect(41, 34, 5, 5, 5);
+    c.hline(41, 45, 35, 9);
+    c.hline(41, 45, 37, 13);
+    c.set(42, 36, 14);
+    c.set(44, 35, 11);
     c.encode()
 }
 
 fn library_studio_interior() -> String {
-    // 1:wall_dark 2:wall_mid 3:floor_a 4:floor_b 5:oak_dark 6:oak_mid
-    // 7:rug_blue 8:rug_gold 9:book_red a:book_teal b:canvas_white c:easel_paint
-    let mut c = make_interior_shell(
+    // 1:#1d1b29 wall_dark  2:#dfd7c8 wall_crm   3:#5c4230 wainscot   4:#cfa674 floor_a
+    // 5:#c29967 floor_b    6:#472d1c mahogany   7:#2d4f82 rug_blue   8:#ebc765 rug_gold
+    // 9:#d14343 book_red   a:#3aa69b book_teal  b:#f7f4eb canvas_wh  c:#e67c3e paint_or
+    // d:#9ad4ff win_sky    e:#734c31 oak_mid    f:#5c9e54 plant_grn
+    let mut c = make_interior_shell_48(
         &[
-            "#1f1d29", "#3d3c52", "#cfa472", "#ba8d5b", "#4a2f1d", "#7a5134", "#335280",
-            "#e8c568", "#cc4444", "#3ca89d", "#f7f5ee", "#e67e45",
+            "#1d1b29", "#dfd7c8", "#5c4230", "#cfa674", "#c29967", "#472d1c", "#2d4f82",
+            "#ebc765", "#d14343", "#3aa69b", "#f7f4eb", "#e67c3e", "#9ad4ff", "#734c31",
+            "#5c9e54",
         ],
         1,
         2,
         3,
         4,
+        5,
         7,
     );
-    // Tall oak bookshelves along north wall
-    c.rect(2, 3, 12, 3, 5);
-    c.rect(3, 4, 10, 1, 6);
-    for (x, col) in [(3, 9), (4, 8), (5, 10), (7, 9), (8, 10), (10, 8), (11, 9), (12, 10)] {
-        c.set(x, 4, col);
+    // Tall skylight studio window on north wall
+    c.rect(19, 2, 10, 6, 1);
+    c.rect(20, 3, 8, 4, 13);
+    c.vline(24, 3, 6, 1);
+    // Flanking mahogany bookcases packed with jewel-toned volumes
+    for bx in [3isize, 31] {
+        c.rect(bx, 2, 14, 8, 1);
+        c.rect(bx + 1, 3, 12, 6, 6);
+        c.hline(bx + 1, bx + 12, 5, 14);
+        c.hline(bx + 1, bx + 12, 8, 14);
+        for (i, x) in (bx + 1..bx + 12).step_by(2).enumerate() {
+            c.rect(x, 3, 1, 2, [9, 8, 10, 12, 7][i % 5]);
+            c.rect(x, 6, 1, 2, [10, 9, 7, 8, 12][i % 5]);
+        }
     }
-    // Left reading bookshelf
-    c.rect(2, 8, 3, 9, 5);
-    c.set(3, 9, 9);
-    c.set(3, 11, 10);
-    c.set(3, 13, 8);
-    c.set(3, 15, 9);
-    // Right art studio easel + canvas + paint desk
-    c.rect(17, 4, 4, 4, 5);
-    c.rect(18, 5, 2, 2, 11);
-    c.set(18, 6, 12);
-    c.set(19, 5, 10);
-    c.rect(17, 11, 4, 5, 5);
-    c.rect(18, 12, 2, 3, 6);
-    c.set(19, 13, 11);
-    // Center royal-blue & gold reading rug
-    c.rect(8, 10, 7, 6, 7);
-    c.stroke_rect(8, 10, 7, 6, 8);
+    // West wall bookcase + plush crimson reading armchair + tiny side table
+    c.rect(3, 13, 6, 18, 1);
+    c.rect(4, 14, 4, 16, 6);
+    for (i, y) in (15..29).step_by(3).enumerate() {
+        c.hline(5, 7, y, [9, 10, 8, 12, 7][i % 5]);
+    }
+    c.rect(4, 34, 7, 7, 1);
+    c.rect(5, 35, 5, 5, 9);
+    c.rect(6, 36, 3, 3, 8);
+    // East Art Studio corner: large easel + painting + drafting desk + potted fern
+    c.rect(35, 13, 9, 9, 1);
+    c.rect(36, 14, 7, 7, 11);
+    c.hline(36, 42, 15, 13);
+    c.hline(36, 42, 16, 13);
+    c.hline(36, 42, 18, 15);
+    c.hline(36, 42, 19, 15);
+    c.set(38, 17, 9);
+    c.set(40, 15, 8);
+    c.rect(34, 26, 10, 11, 1);
+    c.rect(35, 27, 8, 9, 14);
+    c.rect(36, 28, 4, 5, 11);
+    c.set(41, 28, 9);
+    c.set(41, 30, 10);
+    c.set(41, 32, 12);
+    c.set(41, 34, 8);
+    c.circle(40.5, 41.0, 2.5, 2.2, 15);
+    // Royal-blue & gold ornate reading rug in center
+    c.rect(14, 17, 17, 17, 7);
+    c.stroke_rect(15, 18, 15, 15, 8);
+    c.rect(18, 21, 9, 9, 7);
+    c.stroke_rect(19, 22, 7, 7, 8);
     c.encode()
 }
 
 // ---------------------------------------------------------------------------
-// 4. Village Inn & Tavern
+// 4. Village Inn & Tavern (48x48 Grand Tudor Half-Timbered Lodge & Hearth)
 // ---------------------------------------------------------------------------
 fn village_inn_exterior() -> String {
-    // 1:outline 2:roof_dark 3:roof_mid 4:roof_hi 5:plaster 6:timber
-    // 7:stone_dark 8:stone_mid 9:window_glow a:lantern_gold b:door_oak c:smoke
+    // 1:#1c1613 outline/shadow  2:#522914 roof_dark   3:#824322 roof_mid   4:#b56535 roof_hi
+    // 5:#f2e4c9 tudor_plaster   6:#d6c3a1 plaster_sh  7:#4a2d1b oak_beam   8:#7d4d2c oak_door
+    // 9:#5c6069 stone_dark      a:#8c919c stone_hi    b:#ffe17d win_bright c:#ff9e2c lantern_or
+    // d:#e8eef5 smoke_white     e:#3c7a45 pine_dark   f:#63a858 pine_hi
     let mut c = Canvas::new(
-        24,
-        24,
+        48,
+        48,
         &[
-            "#1c1816", "#5e331c", "#8c4d2a", "#b86b3d", "#efe1c6", "#593822", "#52565e",
-            "#7c828c", "#ffdc73", "#ffaa2b", "#7a4a28", "#dce4ed",
+            "#1c1613", "#522914", "#824322", "#b56535", "#f2e4c9", "#d6c3a1", "#4a2d1b",
+            "#7d4d2c", "#5c6069", "#8c919c", "#ffe17d", "#ff9e2c", "#e8eef5", "#3c7a45",
+            "#63a858",
         ],
     );
-    // Stone chimney + warm puff of smoke
-    c.rect(17, 2, 4, 7, 1);
-    c.rect(18, 3, 2, 5, 8);
-    c.set(19, 1, 12);
-    c.set(18, 0, 12);
-    // Warm oak shingled lodge roof
-    c.gabled_roof(3, 10, 3, 12, 1, 2, 3, 4);
-    // Half-timbered Tudor facade
-    c.rect(2, 11, 20, 12, 1);
-    c.rect(3, 11, 18, 11, 5);
-    c.rect(3, 11, 18, 1, 6);
-    c.rect(3, 16, 18, 1, 6);
-    c.rect(3, 11, 1, 11, 6);
-    c.rect(20, 11, 1, 11, 6);
-    c.rect(11, 11, 2, 5, 6);
-    // Warm lit upper windows
-    c.rect(5, 12, 4, 3, 1);
-    c.rect(6, 13, 2, 1, 9);
-    c.rect(15, 12, 4, 3, 1);
-    c.rect(16, 13, 2, 1, 9);
-    // Stone base & heavy tavern oak door
-    c.rect(3, 20, 18, 2, 7);
-    c.rect(9, 17, 6, 6, 1);
-    c.rect(10, 18, 4, 4, 11);
-    c.set(13, 20, 10);
-    // Hanging warm Inn lantern by door
-    c.rect(6, 18, 2, 2, 10);
-    c.rect(16, 18, 2, 2, 10);
+
+    // Tall cobbled stone chimney on right with curling white smoke puffs
+    c.rect(35, 5, 7, 18, 1);
+    c.rect(36, 6, 5, 16, 10);
+    for y in (7..21).step_by(3) {
+        c.hline(36, 40, y, 9);
+        c.set(37 + ((y / 3) % 2) * 2, y + 1, 9);
+    }
+    c.rect(34, 5, 9, 2, 1);
+    c.hline(35, 41, 5, 10);
+    c.circle(39.0, 3.2, 1.8, 1.3, 13);
+    c.circle(41.5, 1.6, 1.4, 1.1, 13);
+
+    // Sweeping chestnut-shingled Tudor lodge roof
+    c.shingled_roof(23, 7, 22, 6, 20, 1, 2, 3, 4, 7);
+
+    // Front cross-gable dormer peak in center of roof
+    for dy in 0..8isize {
+        let half = 2 + dy;
+        let y = 10 + dy;
+        let x0 = 23 - half;
+        let x1 = 23 + half;
+        c.hline(x0, x1, y, 1);
+        if dy > 0 {
+            c.hline(x0 + 1, x1 - 1, y, 5);
+        }
+        c.set(x0, y, 7);
+        c.set(x1, y, 7);
+        if dy > 1 {
+            c.set(x0 + 1, y, 4);
+            c.set(x1 - 1, y, 2);
+        }
+    }
+    c.draw_window(20, 13, 7, 5, 1, 7, 11, 12, 6);
+
+    // Half-timbered Tudor two-story lodge facade (x: 4..42, y: 21..44)
+    c.rect(4, 21, 39, 24, 1);
+    c.rect(5, 22, 37, 18, 5);
+    c.rect(5, 22, 37, 2, 6);
+    c.rect(39, 22, 3, 18, 6);
+    // Heavy oak half-timber framing
+    c.hline(5, 41, 22, 7);
+    c.hline(5, 41, 30, 7);
+    c.hline(5, 41, 39, 7);
+    for px in [5, 16, 30, 41] {
+        c.vline(px, 22, 40, 7);
+    }
+    // Center second-story ornate Inn crest & carved balcony flowerbox (fills center bay richly!)
+    for k in 0..5isize {
+        c.set(17 + k, 23 + k, 7);
+        c.set(29 - k, 23 + k, 7);
+    }
+    c.rect(19, 23, 9, 6, 1);
+    c.rect(20, 24, 7, 4, 3);
+    c.stroke_rect(20, 24, 7, 4, 8);
+    // Golden Inn star/crown crest emblem inside wooden plaque
+    c.set(23, 25, 11);
+    c.hline(22, 24, 26, 11);
+    c.set(21, 26, 12);
+    c.set(25, 26, 12);
+    // Decorative timber gable overhang above front door
+    c.hline(17, 29, 30, 1);
+    c.hline(18, 28, 31, 4);
+
+    // Cobblestone ground floor foundation (y: 40..44)
+    c.rect(5, 40, 37, 4, 9);
+    for y in [40, 42] {
+        for x in (6..40).step_by(4) {
+            c.rect(x + ((y - 40) % 2), y, 3, 1, 10);
+        }
+    }
+
+    // Warm glowing upper & lower mullioned tavern windows
+    c.draw_window(8, 24, 7, 5, 1, 7, 11, 12, 6);
+    c.draw_window(32, 24, 7, 5, 1, 7, 11, 12, 6);
+    c.draw_window(8, 32, 7, 6, 1, 7, 11, 12, 6);
+    c.draw_window(32, 32, 7, 6, 1, 7, 11, 12, 6);
+
+    // Grand arched iron-banded oak Inn doorway (x: 18..28, y: 32..44)
+    c.rect(18, 32, 11, 12, 1);
+    c.rect(19, 33, 9, 10, 8);
+    c.hline(19, 27, 35, 9);
+    c.hline(19, 27, 40, 9);
+    c.vline(23, 33, 42, 7);
+    c.set(26, 38, 11);
+    // Glowing twin brass wall lanterns flanking Inn door
+    for lx in [15isize, 30] {
+        c.rect(lx, 34, 2, 3, 1);
+        c.set(lx, 35, 11);
+        c.set(lx + 1, 35, 12);
+    }
+    // Grounded stone entry steps
+    c.rect(17, 43, 13, 3, 1);
+    c.hline(18, 28, 44, 10);
+
+    // Hanging wrought-iron Inn tavern sign on left + stacked firewood & evergreen shrubs
+    c.hline(1, 4, 28, 1);
+    c.rect(1, 29, 3, 5, 1);
+    c.rect(2, 30, 1, 3, 12);
+    c.rect(5, 41, 7, 3, 1);
+    for x in [6, 8, 10] {
+        c.set(x, 42, 4);
+        c.set(x + 1, 43, 3);
+    }
+    c.circle(43.5, 41.5, 3.0, 3.0, 14);
+    c.circle(43.0, 40.2, 1.8, 1.8, 15);
+    c.circle(3.2, 42.0, 2.2, 2.0, 14);
+    c.circle(3.0, 41.1, 1.2, 1.2, 15);
     c.encode()
 }
 
 fn village_inn_interior() -> String {
-    // 1:wall_dark 2:wall_mid 3:floor_a 4:floor_b 5:stone_dark 6:fire_orange
-    // 7:fire_gold 8:bed_red 9:pillow_white a:wood_dark b:wood_mid c:rug_amber
-    let mut c = make_interior_shell(
+    // 1:#221712 wall_dark  2:#e3d0b1 plaster    3:#6e4427 wainscot   4:#cca16c floor_a
+    // 5:#bf945f floor_b    6:#5c6069 stone_dk   7:#8b909c stone_hi   8:#e85822 fire_or
+    // 9:#ffd954 fire_gold  a:#b83535 quilt_red  b:#f7f4ed pillow_wh  c:#4a2b17 oak_dark
+    // d:#7d4e2b oak_mid    e:#a85d28 rug_amber  f:#3e8048 plant_grn
+    let mut c = make_interior_shell_48(
         &[
-            "#241914", "#4f3626", "#cca06b", "#b88a55", "#5a5e66", "#e85d24", "#ffd54f",
-            "#b83838", "#f7f5f0", "#4a2c18", "#7d4f2c", "#a66329",
+            "#221712", "#e3d0b1", "#6e4427", "#cca16c", "#bf945f", "#5c6069", "#8b909c",
+            "#e85822", "#ffd954", "#b83535", "#f7f4ed", "#4a2b17", "#7d4e2b", "#a85d28",
+            "#3e8048",
         ],
         1,
         2,
         3,
         4,
-        12,
+        5,
+        14,
     );
-    // Glowing stone hearth / fireplace along north wall
-    c.rect(8, 2, 8, 4, 5);
-    c.rect(10, 4, 4, 2, 6);
-    c.rect(11, 4, 2, 1, 7);
-    // Two snug guest beds on east side
-    c.rect(17, 5, 5, 6, 10);
-    c.rect(18, 6, 3, 1, 9); // pillow
-    c.rect(18, 7, 3, 3, 8); // red quilt
-    c.rect(17, 13, 5, 6, 10);
-    c.rect(18, 14, 3, 1, 9);
-    c.rect(18, 15, 3, 3, 8);
-    // Tavern counter & communal table on west side
-    c.rect(2, 6, 4, 6, 10);
-    c.rect(3, 7, 2, 4, 11);
-    c.set(4, 9, 7); // golden mug
-    c.rect(3, 14, 5, 4, 10);
-    c.rect(4, 15, 3, 2, 11);
-    c.set(5, 16, 7);
+    // Grand river-stone hearth & crackling fireplace along north center
+    c.rect(16, 1, 16, 9, 1);
+    c.rect(17, 2, 14, 7, 6);
+    for x in (18..30).step_by(3) {
+        c.rect(x, 3, 2, 2, 7);
+    }
+    c.rect(20, 5, 8, 4, 1);
+    c.rect(21, 6, 6, 3, 8);
+    c.rect(22, 7, 4, 2, 9);
+    c.set(23, 6, 9);
+    c.set(25, 6, 9);
+    c.rect(18, 9, 12, 2, 7);
+    // Warm amber hearth rug glowing softly in front of fireplace
+    c.rect(17, 13, 14, 7, 14);
+    c.stroke_rect(18, 14, 12, 5, 9);
+    c.rect(21, 15, 6, 3, 8);
+
+    // Rustic Tavern Tap Bar + round stools on west side
+    c.rect(3, 10, 8, 13, 1);
+    c.rect(4, 11, 6, 11, 13);
+    c.rect(5, 12, 4, 9, 12);
+    c.rect(5, 13, 3, 2, 9);
+    c.rect(5, 18, 3, 2, 11);
+    for sy in [13isize, 18] {
+        c.rect(12, sy, 2, 3, 12);
+        c.set(12, sy + 1, 13);
+    }
+    // Communal oak banquet table with benches on south-west
+    c.rect(5, 28, 12, 9, 1);
+    c.rect(6, 29, 10, 7, 13);
+    c.rect(7, 30, 8, 5, 3);
+    c.set(9, 32, 9);
+    c.set(13, 32, 11);
+    c.rect(7, 26, 8, 2, 12);
+    c.rect(7, 37, 8, 2, 12);
+
+    // Two cozy timber-frame guest beds on east side with plump pillows, quilts & glowing bedside lamps
+    for by in [11isize, 26] {
+        c.rect(34, by, 10, 12, 1);
+        c.rect(35, by + 1, 8, 10, 12);
+        c.rect(36, by + 2, 6, 3, 11);
+        c.rect(36, by + 5, 6, 5, 10);
+        c.hline(36, 41, by + 6, 9);
+        c.rect(29, by + 1, 4, 4, 1);
+        c.rect(30, by + 2, 2, 2, 13);
+        c.set(31, by + 2, 9);
+    }
+    c.circle(6.5, 42.0, 2.5, 2.2, 15);
     c.encode()
 }
 
 // ---------------------------------------------------------------------------
-// 5. Boatwright & Dock Shop (coastal)
+// 5. Boatwright & Dock Shop (48x48 Coastal Harbor Boathouse & Timber Pier)
 // ---------------------------------------------------------------------------
 fn boatwright_exterior() -> String {
-    // 1:outline 2:navy_dark 3:navy_mid 4:navy_hi 5:cedar_light 6:cedar_mid
-    // 7:cedar_dark 8:buoy_red 9:buoy_white a:window_sky b:rope_gold c:plank_deck
+    // 1:#131a24 outline/shadow  2:#1a3152 navy_dark   3:#284d7d navy_mid   4:#4476b0 navy_hi
+    // 5:#deb98a cedar_light     6:#bd905e cedar_mid   7:#6e492a cedar_dark 8:#d94136 buoy_red
+    // 9:#f7fafc crisp_white     a:#8cd8ff port_glass  b:#edd072 rope_gold  c:#377ba8 water_mid
+    // d:#69b8e3 water_foam      e:#8794a3 steel_iron  f:#ffe785 lamp_glow
     let mut c = Canvas::new(
-        24,
-        24,
+        48,
+        48,
         &[
-            "#151b24", "#1d3557", "#2b5080", "#4574ab", "#d9b486", "#b88d5c", "#6e4c2e",
-            "#d9453b", "#f7f9fc", "#9ae0ff", "#e8c468", "#8f6944",
+            "#131a24", "#1a3152", "#284d7d", "#4476b0", "#deb98a", "#bd905e", "#6e492a",
+            "#d94136", "#f7fafc", "#8cd8ff", "#edd072", "#377ba8", "#69b8e3", "#8794a3",
+            "#ffe785",
         ],
     );
-    // Maritime navy roof
-    c.gabled_roof(2, 10, 2, 12, 1, 2, 3, 4);
-    // Round porthole window in gable
-    c.rect(10, 6, 4, 3, 1);
-    c.rect(11, 7, 2, 1, 10);
-    // Weathered cedar boathouse walls
-    c.rect(2, 11, 20, 11, 1);
-    c.rect(3, 11, 18, 10, 5);
-    for y in [13, 16, 19] {
-        c.rect(3, y, 18, 1, 6);
+
+    // Steep maritime-navy shingled boathouse roof with warm cedar eaves trim
+    c.shingled_roof(24, 5, 21, 4, 19, 1, 2, 3, 4, 5);
+
+    // Dramatic protruding boat-hoist gable beam & pulley hook at roof peak
+    c.rect(21, 7, 6, 3, 1);
+    c.rect(22, 8, 4, 1, 7);
+    c.vline(24, 10, 12, 11);
+    c.set(24, 12, 14);
+
+    // Brass-rimmed round nautical porthole window in upper gable
+    c.circle(24.0, 15.5, 3.4, 3.2, 1);
+    c.circle(24.0, 15.5, 2.6, 2.4, 11);
+    c.circle(24.0, 15.5, 1.8, 1.7, 10);
+    c.set(23, 14, 9);
+
+    // Weathered cedar clapboard boathouse walls (x: 5..42, y: 20..39)
+    c.rect(5, 20, 38, 20, 1);
+    c.rect(6, 21, 36, 18, 5);
+    for y in [23, 26, 29, 32, 35, 38] {
+        c.hline(6, 41, y, 6);
     }
-    // Wide boathouse double doors
-    c.rect(8, 14, 8, 8, 1);
-    c.rect(9, 15, 6, 6, 7);
-    c.rect(11, 15, 2, 6, 1);
-    // Red & white lifebuoy ring on left wall
-    c.rect(4, 14, 3, 3, 8);
-    c.set(5, 15, 9);
-    // Coiled rope on right wall
-    c.rect(17, 16, 3, 3, 11);
-    c.set(18, 17, 7);
-    // Wooden dock pier deck along bottom
-    c.rect(1, 21, 22, 3, 1);
-    c.rect(2, 22, 20, 1, 12);
+    c.rect(6, 21, 36, 2, 6);
+    c.vline(6, 21, 38, 7);
+    c.vline(41, 21, 38, 7);
+
+    // Wide braced double boathouse barn doors + glowing harbor lantern
+    c.rect(16, 25, 16, 14, 1);
+    c.rect(17, 26, 14, 12, 7);
+    c.vline(24, 26, 37, 1);
+    c.stroke_rect(17, 26, 7, 12, 6);
+    c.stroke_rect(24, 26, 7, 12, 6);
+    for k in 0..5isize {
+        c.set(18 + k, 27 + k * 2, 6);
+        c.set(29 - k, 27 + k * 2, 6);
+    }
+    c.rect(22, 22, 4, 3, 1);
+    c.rect(23, 23, 2, 1, 15);
+
+    // Iconic red-and-white lifebuoy ring on left wall
+    c.circle(11.0, 30.0, 3.2, 3.2, 1);
+    c.circle(11.0, 30.0, 2.5, 2.5, 9);
+    c.rect(10, 27, 2, 2, 8);
+    c.rect(10, 32, 2, 2, 8);
+    c.rect(8, 29, 2, 2, 8);
+    c.rect(13, 29, 2, 2, 8);
+    c.circle(11.0, 30.0, 1.0, 1.0, 5);
+
+    // Warm workshop window + coiled golden hemp rope on right wall
+    c.draw_window(34, 25, 6, 6, 1, 9, 15, 10, 6);
+    c.circle(37.0, 35.5, 2.6, 2.0, 1);
+    c.circle(37.0, 35.5, 1.9, 1.4, 11);
+    c.set(37, 35, 7);
+
+    // Timber harbor dock pier deck + sturdy mooring pilings
+    c.rect(2, 39, 44, 4, 1);
+    c.rect(3, 40, 42, 2, 6);
+    for x in (5..44).step_by(4) {
+        c.vline(x, 40, 41, 7);
+    }
+    for px in [3isize, 14, 33, 43] {
+        c.rect(px, 37, 3, 8, 1);
+        c.rect(px + 1, 38, 1, 6, 7);
+        c.set(px + 1, 38, 11);
+    }
+    // Organic curved water ripples & foam glints right beneath pier pilings (no flat bar!)
+    c.hline(4, 43, 43, 12);
+    c.hline(6, 41, 44, 12);
+    c.hline(10, 37, 45, 12);
+    for x in [7, 8, 17, 18, 19, 27, 28, 36, 37] {
+        c.set(x, 44, 13);
+    }
     c.encode()
 }
 
 fn boatwright_interior() -> String {
-    // 1:wall_dark 2:wall_mid 3:floor_a 4:floor_b 5:hull_dark 6:hull_wood
-    // 7:rope_gold 8:bench_wood 9:buoy_red a:buoy_white b:water_blue c:steel
-    let mut c = make_interior_shell(
+    // 1:#19212e wall_dark  2:#ccd6e0 wall_slate 3:#4a607a wainscot   4:#d4ba96 floor_a
+    // 5:#c7ad89 floor_b    6:#59371e hull_dark  7:#a36e3e hull_wood  8:#e6c263 rope_gold
+    // 9:#d64338 buoy_red   a:#f5f8fc buoy_white b:#3e82b5 map_blue   c:#9aa7b5 steel
+    // d:#784d2a bench_md   e:#ffe680 lamp_glow  f:#2b5080 navy_rug
+    let mut c = make_interior_shell_48(
         &[
-            "#1c2430", "#354963", "#d4ba96", "#c2a57e", "#59381f", "#9e6b3f", "#e6c367",
-            "#754b28", "#d6453a", "#f5f7fa", "#4689b8", "#9ea9b5",
+            "#19212e", "#ccd6e0", "#4a607a", "#d4ba96", "#c7ad89", "#59371e", "#a36e3e",
+            "#e6c263", "#d64338", "#f5f8fc", "#3e82b5", "#9aa7b5", "#784d2a", "#ffe680",
+            "#2b5080",
         ],
         1,
         2,
         3,
         4,
-        11,
+        5,
+        15,
     );
-    // Half-built wooden boat hull on trestles (top-left)
-    c.rect(3, 5, 9, 4, 5);
-    c.rect(4, 6, 7, 2, 6);
-    c.set(3, 5, 3);
-    c.set(11, 5, 3);
-    c.set(3, 8, 3);
-    c.set(11, 8, 3);
-    // Workbench + tools on north-east wall
-    c.rect(15, 4, 6, 3, 5);
-    c.rect(16, 5, 4, 1, 8);
-    c.set(18, 5, 12);
-    // Stacked timber planks + rope coil on east side
-    c.rect(17, 11, 4, 5, 5);
-    c.rect(18, 12, 2, 3, 6);
-    c.rect(3, 13, 3, 3, 7);
-    // Lifebuoy hung on south-west wall
-    c.rect(3, 18, 3, 3, 9);
-    c.set(4, 19, 10);
+    // Nautical chart map + brass ship's wheel + framed harbor painting on north wall
+    c.rect(5, 2, 14, 5, 1);
+    c.rect(6, 3, 12, 3, 11);
+    c.rect(8, 4, 3, 2, 8);
+    c.rect(14, 3, 3, 2, 10);
+    c.circle(24.0, 4.5, 2.5, 2.2, 1);
+    c.circle(24.0, 4.5, 1.8, 1.5, 8);
+    c.set(24, 4, 6);
+    c.rect(32, 2, 10, 5, 1);
+    c.rect(33, 3, 8, 3, 10);
+    c.hline(34, 39, 5, 11);
+    c.set(36, 4, 9);
+    // Dramatic half-built clinker wooden sailboat hull resting on trestles
+    c.rect(5, 13, 18, 10, 1);
+    c.rect(6, 14, 16, 8, 7);
+    c.rect(8, 16, 12, 4, 6);
+    for x in [10, 13, 16, 19] {
+        c.vline(x, 15, 20, 13);
+    }
+    c.rect(22, 15, 3, 6, 1);
+    c.rect(22, 16, 2, 4, 7);
+    c.set(24, 17, 1);
+    c.set(24, 18, 1);
+    c.set(5, 13, 4);
+    c.set(5, 22, 4);
+    c.set(22, 13, 4);
+    c.set(22, 22, 4);
+
+    // Carpenter's workbench with tools & glowing lamp
+    c.rect(30, 10, 14, 8, 1);
+    c.rect(31, 11, 12, 6, 13);
+    c.rect(32, 12, 3, 2, 12);
+    c.rect(37, 12, 2, 4, 6);
+    c.rect(40, 12, 2, 2, 14);
+    // Stacked cedar timber planks on east wall
+    c.rect(33, 24, 11, 11, 1);
+    c.rect(34, 25, 9, 9, 7);
+    for y in [27, 29, 31, 33] {
+        c.hline(34, 42, y, 6);
+    }
+    // Coiled golden hemp ropes + mounted red/white lifebuoy on south-west
+    c.circle(8.0, 31.0, 3.4, 3.0, 1);
+    c.circle(8.0, 31.0, 2.5, 2.2, 8);
+    c.set(8, 31, 6);
+    c.circle(8.5, 39.5, 3.2, 3.0, 1);
+    c.circle(8.5, 39.5, 2.4, 2.2, 10);
+    c.rect(8, 37, 2, 2, 9);
+    c.rect(8, 41, 2, 2, 9);
+    c.circle(8.5, 39.5, 0.9, 0.9, 4);
     c.encode()
 }
 
 // ---------------------------------------------------------------------------
-// Pre-stocked Starter Shop Items (12x12 crisp pixel art)
+// Pre-stocked Starter Shop Items (16x16 crisp high-detail pixel art)
 // ---------------------------------------------------------------------------
 fn item_coffee_art() -> String {
-    "12x12|#1a1820,#f5efe6,#d6cbb8,#6b3e26,#ffffff|0*4 5 0 5 0*5/0*5 5 0*6/0*3 1*6 0*3/0*2 1 4*5 1 0*3/0*2 1 2*5 1 1 0*2/0*2 1 2 3 2*3 1 0 1 0/0*2 1 2*5 1 1 0*2/0*2 1 2 3*3 2 1 0*3/0*3 1 3*4 1 0*3/0*2 1*8 0*2/0*3 1*6 0*3/0*12"
-        .to_string()
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1e161b", "#faf4eb", "#dfd3c1", "#6b3e24", "#b57445", "#ffffff"],
+    );
+    c.set(6, 2, 6);
+    c.set(7, 1, 6);
+    c.set(10, 2, 6);
+    c.set(9, 1, 6);
+    c.rect(3, 4, 9, 9, 1);
+    c.rect(4, 5, 7, 2, 4);
+    c.hline(5, 8, 5, 5);
+    c.rect(4, 7, 7, 5, 2);
+    c.rect(9, 7, 2, 5, 3);
+    c.rect(12, 6, 3, 5, 1);
+    c.rect(12, 7, 2, 3, 2);
+    c.set(12, 8, 0);
+    c.rect(2, 13, 11, 2, 1);
+    c.hline(3, 11, 13, 2);
+    c.encode()
 }
 
 fn item_croissant_art() -> String {
-    "12x12|#2b1b12,#c97a2b,#eba346,#ffd27d|0*12/0*12/0*4 1*4 0*4/0*3 1 3 4 3 1 0*4/0*2 1 2 4 4 3 2 1 0*3/0 1 2 3 3 2 3 3 2 1 0*2/0 1 2 2 1*2 2 2 2 1 0*2/0*2 1*2 0*2 1*2 0*4/0*12/0*12/0*12/0*12"
-        .to_string()
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#291910", "#a85f1f", "#de8d35", "#f7ba5c", "#ffe29c"],
+    );
+    c.circle(8.0, 8.5, 5.5, 3.6, 3);
+    c.circle(8.0, 7.6, 4.2, 2.3, 4);
+    c.circle(7.6, 7.0, 2.3, 1.3, 5);
+    c.rect(2, 9, 3, 3, 2);
+    c.rect(11, 9, 3, 3, 2);
+    c.vline(6, 6, 10, 2);
+    c.vline(10, 6, 10, 2);
+    c.rect(6, 11, 4, 2, 0);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
 }
 
 fn item_lantern_art() -> String {
-    "12x12|#1c1d24,#b8862d,#f2c14e,#fff4a3|symx:0*5 1/0*4 1 2/0*3 1*3/0*2 1 2*3/0*3 1 3 4/0*3 1 4 4/0*3 1 3 4/0*3 1 3 3/0*2 1 2*3/0*2 1*4/0*6/0*6"
-        .to_string()
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1a1b22", "#8f621e", "#d6a038", "#ffdf6b", "#fff9cc"],
+    );
+    c.stroke_rect(6, 1, 4, 3, 1);
+    c.rect(5, 3, 6, 2, 2);
+    c.rect(4, 4, 8, 2, 3);
+    c.rect(5, 6, 6, 6, 4);
+    c.rect(6, 7, 4, 4, 5);
+    c.vline(4, 6, 11, 2);
+    c.vline(11, 6, 11, 2);
+    c.rect(4, 12, 8, 2, 2);
+    c.hline(5, 10, 12, 3);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
 }
 
 fn item_compass_art() -> String {
-    "12x12|#1c1d24,#c99438,#f5f0e1,#d94038,#3c78c8|symx:0*4 1*2/0*3 1 2*2/0*2 1 2 3*2/0 1 2 3*2 4/0 1 2 3 4 4/0 1 2 3 5 5/0 1 2 3*2 5/0*2 1 2 3*2/0*3 1 2*2/0*4 1*2/0*6/0*6"
-        .to_string()
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1a1b22", "#9e6f24", "#e0b14a", "#f7f3e4", "#d93d36", "#3a76c7"],
+    );
+    c.rect(6, 1, 4, 2, 2);
+    c.circle(8.0, 9.0, 5.5, 5.5, 2);
+    c.circle(8.0, 9.0, 4.6, 4.6, 3);
+    c.circle(8.0, 9.0, 3.6, 3.6, 4);
+    c.vline(8, 6, 8, 5);
+    c.set(9, 7, 5);
+    c.vline(8, 10, 12, 6);
+    c.set(7, 11, 6);
+    c.set(8, 9, 2);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
 }
 
 fn item_sketchbook_art() -> String {
-    "12x12|#1b1b24,#3b5b92,#5a84c7,#f7f3e6,#e05252,#f5c842|0*2 1*8 0*2/0 1 2*7 3 1 0/0 1 2 3*5 2 3 1 0/0 1 2 3 5 5 6 3 2 1 0/0 1 2 3 5 6 6 3 2 1 0/0 1 2 3*5 2 3 1 0/0 1 2*7 3 1 0/0 1 3*7 4 1 0/0 1 4*8 1 0/0*2 1*8 0*2/0*12/0*12"
-        .to_string()
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#191a24", "#2c4978", "#4d78ba", "#f7f3e6", "#e05252", "#f5c842"],
+    );
+    c.rect(3, 2, 10, 12, 2);
+    c.rect(4, 3, 8, 10, 3);
+    c.rect(5, 4, 6, 6, 4);
+    c.rect(6, 5, 2, 2, 5);
+    c.rect(8, 6, 2, 2, 6);
+    c.hline(4, 11, 12, 4);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
 }
 
 fn item_pie_art() -> String {
-    "12x12|#2b1b12,#b86a28,#e69c45,#ffd57a,#f7f0e1|symx:0*6/0*5 5/0*4 5 0/0*3 1*3/0*2 1 3 4 3/0 1 3 2 3 4/0 1 2 3 4 2/0 1 2*4/0*2 1 2*3/0*3 1*3/0*6/0*6"
-        .to_string()
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#291910", "#a65b20", "#de8d3a", "#ffcf6e", "#f7f3e8"],
+    );
+    c.set(6, 2, 5);
+    c.set(9, 3, 5);
+    c.circle(8.0, 10.0, 6.0, 3.6, 5);
+    c.circle(8.0, 9.4, 5.2, 3.0, 2);
+    c.circle(8.0, 8.8, 4.5, 2.3, 3);
+    for (x, y) in [(6, 8), (8, 8), (10, 8), (7, 9), (9, 9)] {
+        c.set(x, y, 4);
+    }
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
 }
 
 fn item_oar_art() -> String {
-    "12x12|#291c12,#7d4f2c,#b87d48,#e0ad72|0*8 1*2 0*2/0*7 1 3 4 1 0/0*7 1 2 3 1 0/0*6 1 2 1 0*3/0*5 1 2 1 0*4/0*4 1 2 1 0*5/0*3 1 2 1 0*6/0*2 1 2 1 0*7/0 1 3 2 1 0*7/0 1 4 3 1 0*7/0 1 3 1 0*8/0*2 1 0*9"
-        .to_string()
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#241810", "#6e4424", "#a8703f", "#deb078"],
+    );
+    for k in 0..10isize {
+        c.set(13 - k, 2 + k, 2);
+        c.set(12 - k, 2 + k, 3);
+    }
+    c.rect(2, 10, 4, 4, 3);
+    c.rect(3, 11, 2, 2, 4);
+    c.set(13, 2, 4);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
 }
 
 /// Picks the best central dry-land spot near a coastline for the Classic Village Square.
@@ -622,7 +1378,6 @@ fn pick_village_square(world: &World) -> (usize, usize) {
             if !world.tile(x, y).is_land_walkable() {
                 continue;
             }
-            // Count dry land in a 13-tile radius (ensures generous village clearing + room to build)
             let mut land = 0i32;
             let mut water = 0i32;
             for dy in -12isize..=12 {
@@ -641,13 +1396,22 @@ fn pick_village_square(world: &World) -> (usize, usize) {
             if land < 105 {
                 continue;
             }
-            // Bonus for having a scenic coastline nearby (within 13..28 tiles) for the Boatwright Shop
             let mut has_coast = false;
             'coast: for r in 13..=26isize {
-                for &(dx, dy) in &[(r, 0), (-r, 0), (0, r), (0, -r), (r, r), (-r, r), (r, -r), (-r, -r)] {
+                for &(dx, dy) in &[
+                    (r, 0),
+                    (-r, 0),
+                    (0, r),
+                    (0, -r),
+                    (r, r),
+                    (-r, r),
+                    (r, -r),
+                    (-r, -r),
+                ] {
                     let nx = x as isize + dx;
                     let ny = y as isize + dy;
-                    if nx > 4 && ny > 4 && nx < (WORLD_W - 5) as isize && ny < (WORLD_H - 5) as isize {
+                    if nx > 4 && ny > 4 && nx < (WORLD_W - 5) as isize && ny < (WORLD_H - 5) as isize
+                    {
                         if world.tile(nx as usize, ny as usize).is_water() {
                             has_coast = true;
                             break 'coast;
@@ -699,6 +1463,7 @@ fn find_coastal_dock_spot(world: &World, origin: (usize, usize)) -> Option<(usiz
     best.map(|(p, _)| p)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn place_shop_item(
     world: &mut World,
     hx: usize,
@@ -738,16 +1503,24 @@ fn place_shop_item(
     });
 }
 
+fn paint_path_tile(world: &mut World, x: isize, y: isize) {
+    if x >= 2 && y >= 2 && (x as usize) < WORLD_W - 2 && (y as usize) < WORLD_H - 2 {
+        let idx = y as usize * WORLD_W + x as usize;
+        if world.tiles[idx] == TileKind::Plains {
+            world.tiles[idx] = TileKind::Sand;
+        }
+    }
+}
+
 /// Seeds the Classic Village onto an empty Classic World:
-/// - Carves a flat green clearing & warm village footpaths around the central square
-/// - Places 5 enterable shops (Village Cafe, General Store, Library & Studio, Village Inn, Boatwright Shop)
-/// - Stocks interactive starter items cleanly on Ground cells inside each shop
+/// - Carves a flat green clearing & warm village courtyard with footpaths leading straight to every shop door
+/// - Places 5 studio-grade 48x48 enterable shops (Village Cafe, General Store, Library & Studio, Village Inn, Boatwright Shop)
+/// - Stocks 16x16 interactive starter items cleanly on Ground cells inside each shop
 /// - Keeps Population = 0 (zero NPCs; 100% AI-agent controlled)
 pub fn seed_classic_village(world: &mut World) {
     let (vx, vy) = pick_village_square(world);
 
-    // 1. Gently clear a flat lush meadow around the village square so all 4 main shops
-    //    and future player-built homes sit cleanly on Ground tiles without trees blocking doors.
+    // 1. Gently clear a flat lush meadow around the village square
     for dy in -11isize..=11 {
         for dx in -13isize..=13 {
             if dx * dx * 2 + dy * dy * 3 > 13 * 13 * 2 {
@@ -763,55 +1536,57 @@ pub fn seed_classic_village(world: &mut World) {
         }
     }
 
-    // 2. Lay warm sandy village footpaths (crossroads + central village plaza)
-    for dy in -1isize..=1 {
-        for dx in -8isize..=8 {
-            let nx = (vx as isize + dx).clamp(2, WORLD_W as isize - 3) as usize;
-            let ny = (vy as isize + dy).clamp(2, WORLD_H as isize - 3) as usize;
-            let idx = ny * WORLD_W + nx;
-            if world.tiles[idx] == TileKind::Plains {
-                world.tiles[idx] = TileKind::Sand;
-            }
-        }
-    }
-    for dy in -6isize..=6 {
-        for dx in -1isize..=1 {
-            let nx = (vx as isize + dx).clamp(2, WORLD_W as isize - 3) as usize;
-            let ny = (vy as isize + dy).clamp(2, WORLD_H as isize - 3) as usize;
-            let idx = ny * WORLD_W + nx;
-            if world.tiles[idx] == TileKind::Plains {
-                world.tiles[idx] = TileKind::Sand;
-            }
-        }
-    }
-    // Small 5x5 central square plaza
+    // 2. Cozy village courtyard + neat footpaths leading right up to all 4 shop entrances!
+    let vxi = vx as isize;
+    let vyi = vy as isize;
+    // Rounded central courtyard plaza (radius ~2.5)
     for dy in -2isize..=2 {
         for dx in -2isize..=2 {
-            let nx = (vx as isize + dx).clamp(2, WORLD_W as isize - 3) as usize;
-            let ny = (vy as isize + dy).clamp(2, WORLD_H as isize - 3) as usize;
-            let idx = ny * WORLD_W + nx;
-            if world.tiles[idx] == TileKind::Plains {
-                world.tiles[idx] = TileKind::Sand;
+            if dx.abs() == 2 && dy.abs() == 2 {
+                continue;
             }
+            paint_path_tile(world, vxi + dx, vyi + dy);
         }
     }
+    // Horizontal main promenade (y = vy..=vy+1) linking east & west village lanes
+    for dx in -7isize..=7 {
+        paint_path_tile(world, vxi + dx, vyi);
+        paint_path_tile(world, vxi + dx, vyi + 1);
+    }
+    // Connecting doorway walkways straight to Cafe (-7,-5), Store (+7,-5), Library (-7,+5), Inn (+7,+5)
+    for sx in [-7isize, 7] {
+        for dy in -3isize..=0 {
+            paint_path_tile(world, vxi + sx, vyi + dy);
+        }
+        // Step right in front of the lower two shops' front doors (y = vy + 7)
+        for dx in -1isize..=1 {
+            paint_path_tile(world, vxi + sx + dx, vyi + 7);
+        }
+    }
+    // Tidy south garden lane linking the Village Square plaza to the front doors of Library & Inn
+    for dy in 2isize..=7 {
+        paint_path_tile(world, vxi, vyi + dy);
+    }
+    for dx in -7isize..=7 {
+        paint_path_tile(world, vxi + dx, vyi + 7);
+    }
 
-    // 3. Place the 4 central village buildings around the square (zero overlap on Ground/Occupied plane!)
+    // 3. Place the 4 central village buildings around the courtyard (zero overlap!)
     let cafe_pos = (
-        (vx as isize - 7).clamp(4, WORLD_W as isize - 5) as usize,
-        (vy as isize - 5).clamp(4, WORLD_H as isize - 5) as usize,
+        (vxi - 7).clamp(4, WORLD_W as isize - 5) as usize,
+        (vyi - 5).clamp(4, WORLD_H as isize - 5) as usize,
     );
     let store_pos = (
-        (vx as isize + 7).clamp(4, WORLD_W as isize - 5) as usize,
-        (vy as isize - 5).clamp(4, WORLD_H as isize - 5) as usize,
+        (vxi + 7).clamp(4, WORLD_W as isize - 5) as usize,
+        (vyi - 5).clamp(4, WORLD_H as isize - 5) as usize,
     );
     let lib_pos = (
-        (vx as isize - 7).clamp(4, WORLD_W as isize - 5) as usize,
-        (vy as isize + 5).clamp(4, WORLD_H as isize - 5) as usize,
+        (vxi - 7).clamp(4, WORLD_W as isize - 5) as usize,
+        (vyi + 5).clamp(4, WORLD_H as isize - 5) as usize,
     );
     let inn_pos = (
-        (vx as isize + 7).clamp(4, WORLD_W as isize - 5) as usize,
-        (vy as isize + 5).clamp(4, WORLD_H as isize - 5) as usize,
+        (vxi + 7).clamp(4, WORLD_W as isize - 5) as usize,
+        (vyi + 5).clamp(4, WORLD_H as isize - 5) as usize,
     );
 
     let place_one = |world: &mut World,
@@ -854,7 +1629,7 @@ pub fn seed_classic_village(world: &mut World) {
             world,
             hx,
             hy,
-            0.38,
+            0.35,
             0.40,
             "Hot Coffee",
             "food",
@@ -867,7 +1642,7 @@ pub fn seed_classic_village(world: &mut World) {
             world,
             hx,
             hy,
-            0.62,
+            0.65,
             0.40,
             "Warm Croissant",
             "food",
@@ -890,8 +1665,8 @@ pub fn seed_classic_village(world: &mut World) {
             world,
             hx,
             hy,
+            0.44,
             0.45,
-            0.46,
             "Village Lantern",
             "tool",
             "Warm brass lantern for evening strolls",
@@ -903,8 +1678,8 @@ pub fn seed_classic_village(world: &mut World) {
             world,
             hx,
             hy,
-            0.60,
-            0.46,
+            0.58,
+            0.45,
             "Field Compass",
             "tool",
             "Brass explorer compass from the General Store",
@@ -926,8 +1701,8 @@ pub fn seed_classic_village(world: &mut World) {
             world,
             hx,
             hy,
-            0.55,
-            0.65,
+            0.52,
+            0.68,
             "Art Sketchbook",
             "tool",
             "Leather sketchbook and brush from the Studio",
@@ -950,7 +1725,7 @@ pub fn seed_classic_village(world: &mut World) {
             hx,
             hy,
             0.46,
-            0.60,
+            0.52,
             "Honey Pie",
             "food",
             "Warm honey lattice pie fresh from the Inn hearth",
@@ -963,9 +1738,8 @@ pub fn seed_classic_village(world: &mut World) {
     // 4. Place the Boatwright Shop right along the nearest scenic shore (or south edge fallback)
     let dock_spot = find_coastal_dock_spot(world, (vx, vy)).unwrap_or((
         vx,
-        (vy as isize + 10).clamp(4, WORLD_H as isize - 5) as usize,
+        (vyi + 10).clamp(4, WORLD_H as isize - 5) as usize,
     ));
-    // Clear trees directly under the coastal boathouse footprint if needed
     if let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(dock_spot.0, dock_spot.1, 2) {
         for y in y0..=y1 {
             for x in x0..=x1 {
@@ -990,7 +1764,7 @@ pub fn seed_classic_village(world: &mut World) {
             world,
             hx,
             hy,
-            0.52,
+            0.50,
             0.62,
             "Wooden Oar",
             "tool",
@@ -1001,7 +1775,6 @@ pub fn seed_classic_village(world: &mut World) {
         );
     }
 
-    // Clear initial seed events & replace with a clean village arrival banner
     world.events.clear();
     world.push_event(
         "* Classic Village founded — Cafe, General Store, Library & Studio, Village Inn & Boatwright Shop open!"
