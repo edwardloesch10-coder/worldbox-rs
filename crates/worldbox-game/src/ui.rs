@@ -74,6 +74,12 @@ pub struct MinecraftInvCaption;
 #[derive(Component)]
 pub struct DragCursorIcon;
 
+#[derive(Component)]
+pub struct InteriorBannerNode;
+
+#[derive(Component)]
+pub struct InteriorBannerText;
+
 #[derive(Resource)]
 pub struct InventoryUiRes {
     pub unit_id: Option<u32>,
@@ -747,6 +753,43 @@ pub fn setup_ui(mut commands: Commands) {
                         ));
                         spawn_btn(card, "Play New World", UiAction::NewWorld);
                     });
+            });
+
+            // Floating top-center Interior Room Banner (shown only while inside a building)
+            root.spawn((
+                InteriorBannerNode,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: Val::Px(56.0),
+                    left: Val::Percent(50.0),
+                    margin: UiRect::left(Val::Px(-185.0)),
+                    width: Val::Px(370.0),
+                    padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(12.0),
+                    border: UiRect::all(Val::Px(1.5)),
+                    display: Display::None,
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.08, 0.07, 0.10, 0.94)),
+                BorderColor(Color::srgb(0.95, 0.82, 0.45)),
+                BorderRadius::all(Val::Px(8.0)),
+                Visibility::Hidden,
+                ZIndex(18),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    InteriorBannerText,
+                    Text::new("INSIDE ROOM"),
+                    TextFont {
+                        font_size: 13.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.99, 0.90, 0.62)),
+                ));
+                spawn_btn(bar, "<- Exit to Village (Esc)", UiAction::CloseHomeCutaway);
             });
         });
 }
@@ -1553,11 +1596,32 @@ pub fn sync_hud(
 
 pub fn sync_zoom_label(
     sandbox: Res<SandboxRes>,
-    mut q: Query<&mut Text, With<ZoomPercentText>>,
+    mut q: Query<&mut Text, (With<ZoomPercentText>, Without<InteriorBannerText>)>,
+    mut banner_q: Query<(&mut Visibility, &mut Node), With<InteriorBannerNode>>,
+    mut banner_txt_q: Query<&mut Text, (With<InteriorBannerText>, Without<ZoomPercentText>)>,
 ) {
     if let Ok(mut t) = q.get_single_mut() {
         let pct = (100.0 / sandbox.zoom_scale.max(0.05)).round() as u32;
         **t = format!("{}%", pct);
+    }
+    if let Ok((mut vis, mut node)) = banner_q.get_single_mut() {
+        if let Some((hx, hy)) = crate::buildings::active_expanded_home(&sandbox) {
+            *vis = Visibility::Visible;
+            node.display = Display::Flex;
+            if let Ok(mut btxt) = banner_txt_q.get_single_mut() {
+                let label = if let Some(cs) = sandbox.world.custom_house_at(hx, hy) {
+                    cs.name.to_uppercase()
+                } else {
+                    sandbox.world.buildings[hy * worldbox_core::WORLD_W + hx]
+                        .name()
+                        .to_uppercase()
+                };
+                **btxt = format!("INSIDE: {}", label);
+            }
+        } else {
+            *vis = Visibility::Hidden;
+            node.display = Display::None;
+        }
     }
 }
 

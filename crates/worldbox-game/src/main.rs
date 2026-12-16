@@ -89,6 +89,8 @@ pub struct SandboxRes {
     pub left_drag_origin: Option<Vec2>,
     pub left_drag_panning: bool,
     pub space_used_for_pan: bool,
+    pub saved_outdoor_cam: Option<(f32, f32, f32)>,
+    pub active_interior_home: Option<(usize, usize)>,
 }
 
 impl Default for SandboxRes {
@@ -125,6 +127,8 @@ impl Default for SandboxRes {
             left_drag_origin: None,
             left_drag_panning: false,
             space_used_for_pan: false,
+            saved_outdoor_cam: None,
+            active_interior_home: None,
         }
     }
 }
@@ -152,6 +156,7 @@ fn main() {
         .init_resource::<buildings::CustomStructurePool>()
         .init_resource::<buildings::WorldItemPool>()
         .init_resource::<buildings::TreeVisualPool>()
+        .init_resource::<buildings::ExpandedInteriorRes>()
         .init_resource::<ui::InventoryUiRes>()
         .add_systems(
             Startup,
@@ -187,6 +192,7 @@ fn main() {
                     buildings::sync_building_sprites,
                     buildings::sync_tree_sprites,
                     buildings::sync_custom_structures,
+                    buildings::sync_expanded_interior,
                     buildings::sync_world_items,
                     sprites::sync_unit_sprites,
                     dragons::sync_dragon_sprites,

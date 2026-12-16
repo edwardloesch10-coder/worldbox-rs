@@ -3,6 +3,7 @@ pub mod pixel_art;
 pub mod rng;
 pub mod snapshot;
 pub mod village;
+pub mod village_interiors;
 pub mod world;
 
 pub use agent::{
@@ -20,6 +21,7 @@ pub use pixel_art::{
     MAX_ANIM_FPS, MAX_AVATAR_ART_DIM, MAX_EXTRA_ANIM_FRAMES, MAX_ITEM_ART_DIM, MAX_PALETTE_COLORS,
     MAX_STRUCT_ART_DIM,
 };
+pub use village_interiors::{render_village_interior, INTERIOR_H, INTERIOR_W};
 pub use snapshot::{
     b64_decode, b64_encode, count_routine_work_minutes, OfflineAdhocSpec, OfflineAgentSpec,
     OfflineCatchupReport,

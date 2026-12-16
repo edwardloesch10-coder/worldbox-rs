@@ -603,6 +603,115 @@ pub fn render_world_selfie_png(
 
     let mut canvas = Canvas::new(IMG_W, IMG_H);
 
+    // If the target character is indoors, render the full-frame Expanded Interior Room!
+    if let Some((hx, hy)) = open_home {
+        if let Some(cs) = world.custom_house_at(hx, hy) {
+            canvas.fill_rect(0, 0, IMG_W as i32, VIEW_H as i32, [14, 12, 18, 255]);
+            let (rx0, ry0, rw, rh) = if cs.creator.eq_ignore_ascii_case("Village") {
+                if let Some((iw, ih, px, _)) = worldbox_core::render_village_interior(&cs.name) {
+                    let dw = IMG_W as i32;
+                    let dh = (IMG_W * ih / iw.max(1)).min(VIEW_H) as i32;
+                    let dy = (VIEW_H as i32 - dh) / 2;
+                    canvas.blit_nearest(&px, iw, ih, 0, dy, dw, dh, VIEW_H as i32);
+                    (0, dy, dw, dh)
+                } else {
+                    (110, 10, 420, 420)
+                }
+            } else if let Ok(art) = parse_pixel_art(&cs.interior_art, MAX_STRUCT_ART_DIM) {
+                let d = (VIEW_H as i32 - 20).min(IMG_W as i32 - 20);
+                let dx = (IMG_W as i32 - d) / 2;
+                let dy = (VIEW_H as i32 - d) / 2;
+                canvas.blit_nearest(&art.pixels, art.width, art.height, dx, dy, d, d, VIEW_H as i32);
+                (dx, dy, d, d)
+            } else {
+                (110, 10, 420, 420)
+            };
+            canvas.stroke_rect(rx0, ry0, rw, rh, 2, [242, 212, 122, 255]);
+
+            // Draw stocked/placed indoor items
+            for wi in &world.world_items {
+                if let Some((ihx, ihy, rx, ry)) = wi.inside_home {
+                    if (ihx, ihy) == (hx, hy) {
+                        if let Ok(art) = parse_pixel_art(&wi.item.art, MAX_ITEM_ART_DIM) {
+                            let sx = rx0 + (rx * rw as f32).round() as i32;
+                            let sy = ry0 + (ry * rh as f32).round() as i32;
+                            canvas.blit_nearest(&art.pixels, art.width, art.height, sx - 12, sy - 12, 24, 24, VIEW_H as i32);
+                        }
+                    }
+                }
+            }
+
+            // Draw characters inside this room
+            for u in &world.units {
+                if u.inside_home != Some((hx, hy)) {
+                    continue;
+                }
+                let sx = rx0 + (u.home_room_x * rw as f32).round() as i32;
+                let sy = ry0 + (u.home_room_y * rh as f32).round() as i32;
+                let (uw, uh) = if let Some(ref av_expr) = u.avatar_art {
+                    if let Ok(art) = parse_pixel_art(av_expr, worldbox_core::MAX_AVATAR_ART_DIM) {
+                        let aspect = art.width as f32 / art.height.max(1) as f32;
+                        let h_px = 42i32;
+                        let w_px = (h_px as f32 * aspect).round().max(18.0) as i32;
+                        canvas.blit_nearest(&art.pixels, art.width, art.height, sx - w_px / 2, sy - h_px * 3 / 4, w_px, h_px, VIEW_H as i32);
+                        (w_px, h_px)
+                    } else {
+                        let u_px = build_unit_24x32(u);
+                        canvas.blit_nearest(&u_px, 24, 32, sx - 15, sy - 30, 30, 40, VIEW_H as i32);
+                        (30, 40)
+                    }
+                } else {
+                    let u_px = build_unit_24x32(u);
+                    canvas.blit_nearest(&u_px, 24, 32, sx - 15, sy - 30, 30, 40, VIEW_H as i32);
+                    (30, 40)
+                };
+                if let Some(hid) = u.held_item_id {
+                    if let Some(it) = u.custom_items.iter().find(|it| it.id == hid) {
+                        if let Ok(art) = parse_pixel_art(&it.art, MAX_ITEM_ART_DIM) {
+                            canvas.blit_nearest(&art.pixels, art.width, art.height, sx + uw / 4, sy - uh / 2, 22, 22, VIEW_H as i32);
+                        }
+                    }
+                }
+                let badge_px = build_emote_badge_rgba(&u.emotion);
+                canvas.blit_nearest(&badge_px, 10, 10, sx + uw / 3, sy - uh - 6, 18, 18, VIEW_H as i32);
+                if !u.name.is_empty() {
+                    let label = u.name.to_uppercase();
+                    let pill_w = label.chars().count() as i32 * 6 + 10;
+                    let px0 = sx - pill_w / 2;
+                    let py0 = (sy - uh - 18).max(4);
+                    canvas.fill_rect(px0, py0, pill_w, 13, [20, 22, 28, 220]);
+                    canvas.draw_text(&label, px0 + 5, py0 + 3, 1, [252, 244, 218, 255]);
+                }
+            }
+
+            // Bottom Polaroid caption bar
+            canvas.fill_rect(0, VIEW_H as i32, IMG_W as i32, CAPTION_H as i32, [22, 24, 32, 255]);
+            canvas.fill_rect(0, VIEW_H as i32, IMG_W as i32, 2, [255, 198, 72, 255]);
+            if let Some(u) = target_unit {
+                let emo_label = if u.emotion.is_empty() || u.emotion == "happy" {
+                    "MILDLY HAPPY".to_string()
+                } else {
+                    u.emotion.to_uppercase()
+                };
+                canvas.draw_text(
+                    &format!("{}  -  FEELING {}", u.name.to_uppercase(), emo_label),
+                    14,
+                    VIEW_H as i32 + 8,
+                    2,
+                    [255, 228, 128, 255],
+                );
+                canvas.draw_text(
+                    &format!("INSIDE {}  -  {}", cs.name.to_uppercase(), clock_hhmm),
+                    14,
+                    VIEW_H as i32 + 27,
+                    1,
+                    [214, 222, 236, 255],
+                );
+            }
+            return canvas.encode_png();
+        }
+    }
+
     // 1. Terrain tiles
     let gx0 = (view_x0.floor() as isize - 1).max(0) as usize;
     let gy0 = (view_y0.floor() as isize - 1).max(0) as usize;

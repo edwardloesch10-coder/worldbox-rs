@@ -283,8 +283,8 @@ pub fn position_floating_bubble(
 
     let world_anchor = if let Some((hx, hy)) = unit.inside_home {
         if crate::buildings::is_home_open(&sandbox, hx, hy) {
-            crate::buildings::indoor_unit_world_pos_for_world(
-                &sandbox.world,
+            crate::buildings::indoor_unit_world_pos_for_sandbox(
+                &sandbox,
                 hx,
                 hy,
                 unit.home_room_x,

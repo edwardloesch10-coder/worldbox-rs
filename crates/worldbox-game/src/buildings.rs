@@ -131,6 +131,57 @@ pub fn custom_structure_world_bounds(
     (center, Vec2::splat(dim))
 }
 
+/// Full-map expanded interior plane dimensions (nearly as big as the 1600x1000 outdoor world!).
+pub const INTERIOR_ROOM_W: f32 = 1440.0;
+pub const INTERIOR_ROOM_H: f32 = 900.0;
+pub const INTERIOR_SQUARE_DIM: f32 = 900.0;
+pub const INTERIOR_BACKDROP_Z: f32 = 18.0;
+pub const INTERIOR_ROOM_Z: f32 = 19.0;
+
+/// Returns `Some((hx, hy))` when the user is currently viewing a building in full-map Expanded Interior Mode.
+#[inline]
+pub fn active_expanded_home(sandbox: &SandboxRes) -> Option<(usize, usize)> {
+    let (hx, hy) = sandbox.selected_home?;
+    if sandbox.world.custom_house_at(hx, hy).is_some() {
+        return Some((hx, hy));
+    }
+    if hx < WORLD_W && hy < WORLD_H && sandbox.world.buildings[hy * WORLD_W + hx].is_enterable() {
+        return Some((hx, hy));
+    }
+    None
+}
+
+/// Dimensions of the expanded interior plane room centered at `(0, 0)`:
+/// `1440x900` widescreen for the 5 Classic Village buildings, `900x900` crisp square for AI custom houses.
+#[inline]
+pub fn expanded_room_size(world: &worldbox_core::World, hx: usize, hy: usize) -> Vec2 {
+    if let Some(cs) = world.custom_house_at(hx, hy) {
+        if cs.creator.eq_ignore_ascii_case("Village")
+            && worldbox_core::render_village_interior(&cs.name).is_some()
+        {
+            return Vec2::new(INTERIOR_ROOM_W, INTERIOR_ROOM_H);
+        }
+    }
+    Vec2::splat(INTERIOR_SQUARE_DIM)
+}
+
+/// Maps normalized room coordinates `(room_x, room_y)` into world space, automatically using the
+/// full-map `(0, 0)` expanded interior plane whenever that building is open in Expanded Interior Mode.
+#[inline]
+pub fn indoor_unit_world_pos_for_sandbox(
+    sandbox: &SandboxRes,
+    hx: usize,
+    hy: usize,
+    room_x: f32,
+    room_y: f32,
+) -> Vec2 {
+    if active_expanded_home(sandbox) == Some((hx, hy)) {
+        let sz = expanded_room_size(&sandbox.world, hx, hy);
+        return Vec2::new((room_x - 0.5) * sz.x, (0.5 - room_y) * sz.y);
+    }
+    indoor_unit_world_pos_for_world(&sandbox.world, hx, hy, room_x, room_y)
+}
+
 /// Maps normalized room coordinates `(room_x, room_y)` into world space for either a custom house or built-in home.
 #[inline]
 pub fn indoor_unit_world_pos_for_world(
@@ -1172,6 +1223,118 @@ pub fn sync_custom_structures(
 }
 
 #[derive(Resource, Default)]
+pub struct ExpandedInteriorRes {
+    pub backdrop_entity: Option<Entity>,
+    pub room_entity: Option<Entity>,
+    pub village_cache: HashMap<String, Handle<Image>>,
+    pub custom_cache: HashMap<String, Handle<Image>>,
+}
+
+/// Renders the full-map Expanded Interior Plane (`1440x900` widescreen for Classic Village shops,
+/// `900x900` crisp square for AI custom houses) centered at `(0, 0)` over a cozy dark backdrop
+/// whenever the player clicks/enters any building.
+pub fn sync_expanded_interior(
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    bank: Res<BuildingSpriteBank>,
+    mut images: ResMut<Assets<Image>>,
+    mut res: ResMut<ExpandedInteriorRes>,
+    mut sp_q: Query<&mut Sprite>,
+    mut vis_q: Query<&mut Visibility>,
+) {
+    let active = active_expanded_home(&sandbox);
+
+    // Lazily spawn the backdrop + room floor entities once
+    if res.backdrop_entity.is_none() {
+        let bg = commands
+            .spawn((
+                Sprite {
+                    color: Color::srgb(0.055, 0.045, 0.068),
+                    custom_size: Some(Vec2::new(3600.0, 2400.0)),
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 0.0, INTERIOR_BACKDROP_Z),
+                Visibility::Hidden,
+            ))
+            .id();
+        let room = commands
+            .spawn((
+                Sprite {
+                    image: bank.house_int.clone(),
+                    custom_size: Some(Vec2::new(INTERIOR_ROOM_W, INTERIOR_ROOM_H)),
+                    ..default()
+                },
+                Transform::from_xyz(0.0, 0.0, INTERIOR_ROOM_Z),
+                Visibility::Hidden,
+            ))
+            .id();
+        res.backdrop_entity = Some(bg);
+        res.room_entity = Some(room);
+    }
+
+    let (Some(bg_e), Some(room_e)) = (res.backdrop_entity, res.room_entity) else {
+        return;
+    };
+
+    let Some((hx, hy)) = active else {
+        if let Ok(mut v) = vis_q.get_mut(bg_e) {
+            *v = Visibility::Hidden;
+        }
+        if let Ok(mut v) = vis_q.get_mut(room_e) {
+            *v = Visibility::Hidden;
+        }
+        return;
+    };
+
+    let room_size = expanded_room_size(&sandbox.world, hx, hy);
+    let room_img: Handle<Image> = if let Some(cs) = sandbox.world.custom_house_at(hx, hy) {
+        if cs.creator.eq_ignore_ascii_case("Village") {
+            let key = cs.name.trim().to_ascii_lowercase();
+            if let Some(h) = res.village_cache.get(&key) {
+                h.clone()
+            } else if let Some((w, h_px, pixels, _)) =
+                worldbox_core::render_village_interior(&cs.name)
+            {
+                let handle = make_rgba_image(&mut images, w, h_px, pixels);
+                res.village_cache.insert(key, handle.clone());
+                handle
+            } else {
+                bank.house_int.clone()
+            }
+        } else if let Some(h) = res.custom_cache.get(&cs.interior_art) {
+            h.clone()
+        } else if let Some(h) = pixel_art_to_image(
+            &mut images,
+            &cs.interior_art,
+            worldbox_core::MAX_STRUCT_ART_DIM,
+        ) {
+            res.custom_cache.insert(cs.interior_art.clone(), h.clone());
+            h
+        } else {
+            bank.house_int.clone()
+        }
+    } else {
+        let bkind = sandbox.world.buildings[hy * WORLD_W + hx];
+        if bkind == BuildingKind::TownHall {
+            bank.hall_int.clone()
+        } else {
+            bank.house_int.clone()
+        }
+    };
+
+    if let Ok(mut sp) = sp_q.get_mut(room_e) {
+        sp.image = room_img;
+        sp.custom_size = Some(room_size);
+    }
+    if let Ok(mut v) = vis_q.get_mut(bg_e) {
+        *v = Visibility::Visible;
+    }
+    if let Ok(mut v) = vis_q.get_mut(room_e) {
+        *v = Visibility::Visible;
+    }
+}
+
+#[derive(Resource, Default)]
 pub struct WorldItemPool {
     /// world_item.id -> (root_entity, sprite_entity)
     pub map: HashMap<u32, (Entity, Entity)>,
@@ -1179,7 +1342,7 @@ pub struct WorldItemPool {
     pub image_cache: HashMap<String, Handle<Image>>,
 }
 
-/// Renders all dropped/placed items both outdoors on the ground AND inside open cutaway houses,
+/// Renders all dropped/placed items both outdoors on the ground AND inside open cutaway / expanded houses,
 /// with full 60 FPS multi-frame keyframe and procedural `anim_motion` playback.
 pub fn sync_world_items(
     time: Res<Time>,
@@ -1193,6 +1356,7 @@ pub fn sync_world_items(
 ) {
     let world = &sandbox.world;
     let elapsed = time.elapsed_secs();
+    let expanded_home = active_expanded_home(&sandbox);
     let alive_ids: HashSet<u32> = world.world_items.iter().map(|w| w.id).collect();
 
     let mut to_remove = Vec::new();
@@ -1208,9 +1372,20 @@ pub fn sync_world_items(
 
     for wi in &world.world_items {
         let (pos, z, size, visible) = if let Some((hx, hy, rx, ry)) = wi.inside_home {
-            let open = is_home_open(&sandbox, hx, hy);
-            let p = indoor_unit_world_pos_for_world(world, hx, hy, rx, ry);
-            (p, 2.62, Vec2::splat(10.5), open)
+            if let Some((ehx, ehy)) = expanded_home {
+                if (hx, hy) == (ehx, ehy) {
+                    let p = indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, rx, ry);
+                    (p, 20.4, Vec2::splat(32.0), true)
+                } else {
+                    (Vec2::ZERO, 2.62, Vec2::splat(10.5), false)
+                }
+            } else {
+                let open = is_home_open(&sandbox, hx, hy);
+                let p = indoor_unit_world_pos_for_world(world, hx, hy, rx, ry);
+                (p, 2.62, Vec2::splat(10.5), open)
+            }
+        } else if expanded_home.is_some() {
+            (Vec2::ZERO, 1.85, Vec2::splat(12.0), false)
         } else {
             let p = tile_to_world_pos(wi.x, wi.y);
             let wz = 1.85 + (wi.y / WORLD_H as f32) * 0.45;

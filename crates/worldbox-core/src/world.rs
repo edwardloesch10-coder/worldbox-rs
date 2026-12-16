@@ -3134,6 +3134,11 @@ impl World {
     /// only the dominant interior floor (and bottom-center doorway/mat) is `Ground`.
     pub fn interior_plane(&self, hx: usize, hy: usize) -> Option<PlaneGrid> {
         let cs = self.custom_house_at(hx, hy)?;
+        if cs.creator.eq_ignore_ascii_case("Village") {
+            if let Some((_, _, _, plane)) = crate::village_interiors::render_village_interior(&cs.name) {
+                return Some(plane);
+            }
+        }
         let art = crate::pixel_art::parse_pixel_art(
             &cs.interior_art,
             crate::pixel_art::MAX_STRUCT_ART_DIM,

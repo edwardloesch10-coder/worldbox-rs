@@ -806,29 +806,54 @@ pub fn sync_unit_sprites(
         } else {
             0.0
         };
-        let (target_wx, base_wy, target_wz, root_visible, anim_x, anim_y) =
+        let expanded_home = crate::buildings::active_expanded_home(&sandbox);
+        let (target_wx, base_wy, target_wz, root_visible, root_scale, anim_x, anim_y) =
             if let Some((hx, hy)) = u.inside_home {
-                let open = crate::buildings::is_home_open(&sandbox, hx, hy);
-                let pos = crate::buildings::indoor_unit_world_pos_for_world(
-                    world,
-                    hx,
-                    hy,
-                    u.home_room_x,
-                    u.home_room_y,
-                );
-                (
-                    pos.x,
-                    pos.y,
-                    2.65 + u.home_room_y * 0.2,
-                    open,
-                    u.home_room_x * 10.0,
-                    u.home_room_y * 10.0,
-                )
+                if let Some((ehx, ehy)) = expanded_home {
+                    if (hx, hy) == (ehx, ehy) {
+                        let pos = crate::buildings::indoor_unit_world_pos_for_sandbox(
+                            &sandbox,
+                            hx,
+                            hy,
+                            u.home_room_x,
+                            u.home_room_y,
+                        );
+                        (
+                            pos.x,
+                            pos.y,
+                            21.0 + u.home_room_y * 0.6,
+                            true,
+                            2.6f32,
+                            u.home_room_x * 160.0,
+                            u.home_room_y * 100.0,
+                        )
+                    } else {
+                        (0.0, 0.0, 2.65, false, 1.0f32, u.home_room_x * 10.0, u.home_room_y * 10.0)
+                    }
+                } else {
+                    let open = crate::buildings::is_home_open(&sandbox, hx, hy);
+                    let pos = crate::buildings::indoor_unit_world_pos_for_world(
+                        world,
+                        hx,
+                        hy,
+                        u.home_room_x,
+                        u.home_room_y,
+                    );
+                    (
+                        pos.x,
+                        pos.y,
+                        2.65 + u.home_room_y * 0.2,
+                        open,
+                        1.0f32,
+                        u.home_room_x * 10.0,
+                        u.home_room_y * 10.0,
+                    )
+                }
             } else {
                 let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
                 let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
                 let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
-                (wx, wy + 2.0, wz, true, u.x, u.y)
+                (wx, wy + 2.0, wz, expanded_home.is_none(), 1.0f32, u.x, u.y)
             };
         let target_wy = base_wy + wave_bob;
         let r_idx = match u.race {
@@ -1103,6 +1128,7 @@ pub fn sync_unit_sprites(
                     vis.vis_wy + wave_bob + emote_dy + av_walk_dy,
                     target_wz,
                 );
+                tf.scale = Vec3::splat(root_scale);
             }
             if let Ok(mut tf) = tf_q.get_mut(vis.body) {
                 tf.rotation = emote_rot * av_walk_rot;
