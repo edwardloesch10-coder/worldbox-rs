@@ -931,10 +931,9 @@ pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, us
         "cafe" | "bakery" | "coffee" | "village_cafe" => {
             find_struct(&["cafe", "bakery", "coffee"]).unwrap_or_else(|| world.village_square_tile())
         }
-        "shop" | "store" | "general_store" | "market" => {
-            find_struct(&["general store", "store", "shop", "market"])
-                .unwrap_or_else(|| world.village_square_tile())
-        }
+        "shop" | "store" | "general_store" | "market" => find_struct(&["general store"])
+            .or_else(|| find_struct(&["store", "shop", "market"]))
+            .unwrap_or_else(|| world.village_square_tile()),
         "library" | "studio" | "art_studio" | "books" | "library_studio" => {
             find_struct(&["library", "studio", "book"])
                 .unwrap_or_else(|| world.village_square_tile())

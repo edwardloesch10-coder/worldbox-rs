@@ -14,11 +14,37 @@
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
+  // Served from a local worldbox-server (localhost / 127.0.0.1): talk to that server, not the hosted one.
+  const IS_LOCAL_SERVER = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
   const AUTH_SERVER_HTTP = (
     params.get("api") ||
-    "https://worldbox-server.onrender.com"
+    (IS_LOCAL_SERVER ? window.location.origin : "https://worldbox-server.onrender.com")
   ).replace(/\/$/, "");
   const AUTH_SERVER_WS = AUTH_SERVER_HTTP.replace(/^http/, "ws");
+
+  // Hosted as a plain static page (GitHub Pages) with no ?api= server: the town runs right here
+  // in the browser. No game server and no database, so nothing is sent anywhere and AI agents
+  // can't join (they need the local worldbox-server). ?standalone forces this mode on localhost.
+  const STANDALONE = !params.get("api") && (params.has("standalone") || !IS_LOCAL_SERVER);
+  if (STANDALONE) {
+    window.__wbRestoreQueue = window.__wbRestoreQueue || [];
+    window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
+    window.__wbAgentPersonalities = window.__wbAgentPersonalities || {};
+    window.__wbFlushSnapshotRequested = false;
+    window.__wbAuthoritativeMode = false;
+    window.__wbLatestAuthFrame = "";
+    window.__wbLatestUnitDeltas = "";
+    window.__wbRestorePending = false;
+    window.__wbOnWorldSnapshot = () => {};
+    window.__wbLoadPersistentWorld = async () => {
+      window.__wbRestorePending = false;
+    };
+    window.__wbSetWorldServer = async (serverId) => {
+      window.__wbCurrentServerId = String(serverId || "");
+    };
+    return;
+  }
+
   let apiBase = AUTH_SERVER_HTTP;
 
   window.__wbRestoreQueue = window.__wbRestoreQueue || [];

@@ -49,6 +49,8 @@ pub enum TileKind {
     Clay = 17,
     Netherrack = 18,
     Glowstone = 19,
+    /// Paved asphalt street (Main Street, the highway, the harbor road).
+    Road = 20,
 }
 
 impl TileKind {
@@ -74,6 +76,7 @@ impl TileKind {
             Self::Clay => "Clay",
             Self::Netherrack => "Netherrack",
             Self::Glowstone => "Glowstone",
+            Self::Road => "Road",
         }
     }
 
@@ -1716,8 +1719,10 @@ impl World {
         world
     }
 
-    /// Generate a fresh Classic Village world with Population 0 (no NPCs) and 5 handcrafted
-    /// enterable village shops (Cafe, General Store, Library & Studio, Village Inn, Boatwright Shop).
+    /// Generate a fresh Classic Village world with Population 0 (no NPCs): a small inland
+    /// Northern California town of 16 handcrafted enterable buildings (downtown shops, bar,
+    /// antique shop, trailer, car dealership, water tower, park, school, church, ball field and
+    /// three houses) among redwoods and golden grass: no mountains, no ore, no ocean.
     pub fn generate_empty_with_config(seed: u64, _cfg: &WorldGenConfig) -> Self {
         let mut world = Self::generate_with_config(seed, &WorldGenConfig::classic());
         world.units.clear();
@@ -1727,25 +1732,29 @@ impl World {
         world.building_hp.fill(0);
         world.building_lock.fill(0);
         world.owner.fill(0);
+        crate::norcal::make_town_terrain(&mut world);
         crate::village::seed_classic_village(&mut world);
         world
     }
 
-    /// Returns the central tile of the Classic Village Square (averaged from the starter inland shops),
-    /// guaranteed walkable dry land, falling back to the map center.
+    /// Returns the Classic Village Square: the gate of the Town Park (the path in front of it),
+    /// or, in a world without the park, the average of the village buildings; guaranteed walkable
+    /// dry land, falling back to the map center.
     pub fn village_square_tile(&self) -> (usize, usize) {
-        let inland: Vec<&CustomStructure> = self
+        let village: Vec<&CustomStructure> = self
             .custom_structures
             .iter()
-            .filter(|s| {
-                s.creator.eq_ignore_ascii_case("Village")
-                    && !s.name.eq_ignore_ascii_case("Boatwright Shop")
-            })
+            .filter(|s| s.creator.eq_ignore_ascii_case("Village"))
             .collect();
-        let target = if !inland.is_empty() {
-            let sx: usize = inland.iter().map(|s| s.x).sum();
-            let sy: usize = inland.iter().map(|s| s.y).sum();
-            (sx / inland.len(), sy / inland.len())
+        let target = if let Some(park) = village
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case("Town Park"))
+        {
+            (park.x, (park.y + 1).min(WORLD_H - 1))
+        } else if !village.is_empty() {
+            let sx: usize = village.iter().map(|s| s.x).sum();
+            let sy: usize = village.iter().map(|s| s.y).sum();
+            (sx / village.len(), sy / village.len())
         } else if !self.custom_structures.is_empty() {
             let sx: usize = self.custom_structures.iter().map(|s| s.x).sum();
             let sy: usize = self.custom_structures.iter().map(|s| s.y).sum();
@@ -4709,8 +4718,8 @@ impl World {
                     let idx = y * WORLD_W + x;
                     let can_spawn_ore = self.buildings[idx] == BuildingKind::None
                         && self.fire[idx] == 0
-                        && ((self.tiles[idx] == TileKind::Hills && self.rng.chance(0.045))
-                            || (self.tiles[idx] == TileKind::Plains && self.rng.chance(0.012)));
+                        && self.tiles[idx] == TileKind::Hills
+                        && self.rng.chance(0.045);
                     if can_spawn_ore {
                         let r = self.rng.next_f32();
                         if r < 0.28 {
@@ -8269,7 +8278,7 @@ fn value_noise(x: f32, y: f32, seed: u64) -> f32 {
     x1 + (x2 - x1) * v
 }
 
-fn fbm(mut x: f32, mut y: f32, seed: u64) -> f32 {
+pub(crate) fn fbm(mut x: f32, mut y: f32, seed: u64) -> f32 {
     let mut total = 0.0;
     let mut amp = 0.5;
     let mut norm = 0.0;
@@ -8978,7 +8987,7 @@ mod tests {
         );
         assert_eq!(world.resource_hp[ore_idx], 0);
 
-        // 3. World auto-spawns fresh ore veins naturally on Plains and Hills
+        // 3. World auto-spawns fresh ore veins naturally in hill country (never on open grass)
         let mut world2 = World::generate(1717);
         world2.units.clear();
         world2.kingdoms.clear();
@@ -8987,7 +8996,7 @@ mod tests {
         for y in 1..(WORLD_H - 1) {
             for x in 1..(WORLD_W - 1) {
                 let idx = world2.idx(x, y);
-                world2.tiles[idx] = TileKind::Plains;
+                world2.tiles[idx] = TileKind::Hills;
             }
         }
         for _ in 0..600 {
@@ -10180,27 +10189,38 @@ mod tests {
     }
 
     #[test]
-    fn classic_village_seeds_five_enterable_shops_without_overlap_or_npcs() {
+    fn classic_village_seeds_sixteen_enterable_buildings_without_overlap_or_npcs() {
         let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
         // Zero NPCs — 100% AI-agent controlled
         assert!(world.units.is_empty());
         assert!(world.kingdoms.is_empty());
 
-        // All 5 Classic Village starter buildings present
+        // Every building in the town plan is present, enterable, with a walkable floor
         let expected = [
-            "Village Cafe",
+            "Old Trailer",
+            "Loggers Bar",
+            "Redwood Coffee",
+            "Water Tower",
             "General Store",
+            "Antique Shop",
+            "Car Dealership",
+            "Community Church",
             "Library & Studio",
-            "Village Inn",
-            "Boatwright Shop",
+            "Town Park",
+            "Victorian Inn",
+            "Elementary School",
+            "Craftsman House",
+            "Yellow Cottage",
+            "Ranch House",
+            "Baseball Field",
         ];
-        assert_eq!(world.custom_structures.len(), 5);
+        assert_eq!(world.custom_structures.len(), expected.len());
         for name in expected {
             let cs = world
                 .custom_structures
                 .iter()
                 .find(|s| s.name == name)
-                .unwrap_or_else(|| panic!("missing starter shop: {}", name));
+                .unwrap_or_else(|| panic!("missing town building: {}", name));
             assert!(
                 !cs.interior_art.is_empty(),
                 "{} must have a clickable cutaway interior",
@@ -10215,6 +10235,31 @@ mod tests {
                 "{} interior must have walkable Ground floor",
                 name
             );
+            // A paved drive or street just below every door
+            let drive = (cs.y + 1..=cs.y + 2).any(|y| {
+                (cs.x - 1..=cs.x).any(|x| world.tile(x, y) == TileKind::Road)
+            });
+            assert!(drive, "{} at ({}, {}) needs a driveway", name, cs.x, cs.y);
+        }
+
+        // Main, 2nd and 3rd Streets are two full lanes their whole length
+        let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize - 2);
+        for (row, x0, x1) in [
+            (vy - 3, vx - 32, vx + 32),
+            (vy + 8, vx - 22, vx + 23),
+            (vy + 19, vx - 22, vx + 23),
+        ] {
+            for x in x0..=x1 {
+                for y in [row, row + 1] {
+                    assert_eq!(
+                        world.tile(x as usize, y as usize),
+                        TileKind::Road,
+                        "street gap at ({}, {})",
+                        x,
+                        y
+                    );
+                }
+            }
         }
 
         // No two village shops overlap on the Ground/Occupied world plane
@@ -10233,8 +10278,8 @@ mod tests {
             }
         }
 
-        // All 7 stocked shop items sit on Ground inside their shop
-        assert_eq!(world.world_items.len(), 7);
+        // All 6 stocked shop items sit on Ground inside their shop
+        assert_eq!(world.world_items.len(), 6);
         for wi in &world.world_items {
             let (hx, hy, rx, ry) = wi.inside_home.expect("shop item must be placed indoors");
             let plane = world.interior_plane(hx, hy).expect("shop interior plane");
@@ -10250,11 +10295,20 @@ mod tests {
         // Semantic POIs resolve directly to each starter shop
         let sq = world.village_square_tile();
         for (poi, expected_name) in [
-            ("cafe", "Village Cafe"),
+            ("cafe", "Redwood Coffee"),
             ("shop", "General Store"),
             ("library", "Library & Studio"),
-            ("inn", "Village Inn"),
-            ("dock", "Boatwright Shop"),
+            ("inn", "Victorian Inn"),
+            ("store", "General Store"),
+            ("bar", "Loggers Bar"),
+            ("church", "Community Church"),
+            ("school", "Elementary School"),
+            ("park", "Town Park"),
+            ("dealership", "Car Dealership"),
+            ("trailer", "Old Trailer"),
+            ("antique", "Antique Shop"),
+            ("baseball", "Baseball Field"),
+            ("water tower", "Water Tower"),
         ] {
             let p = crate::agent::resolve_poi(&world, poi, sq);
             let cs = world

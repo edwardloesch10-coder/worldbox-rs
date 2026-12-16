@@ -29,6 +29,8 @@ pub struct TileSig {
     pub on_fire: bool,
     pub border_mask: u8,
     pub wall_mask: u8,
+    /// Road markings, see `road_mask_at`.
+    pub road_mask: u8,
 }
 
 impl TileSig {
@@ -41,8 +43,55 @@ impl TileSig {
             on_fire: false,
             border_mask: 0,
             wall_mask: 0,
+            road_mask: 0,
         }
     }
+}
+
+/// Lane markings for a road tile:
+/// bits 0-3 = double yellow centre line on this tile's bottom / top / right / left edge (the tile is
+/// one lane of a road exactly two tiles wide, in a straight run);
+/// bits 4-7 = shoulder + white edge line on the top / bottom / left / right (no road beyond).
+fn road_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    let road = |dx: isize, dy: isize| -> bool {
+        let nx = x as isize + dx;
+        let ny = y as isize + dy;
+        nx >= 0
+            && ny >= 0
+            && (nx as usize) < WORLD_W
+            && (ny as usize) < WORLD_H
+            && world.tiles[ny as usize * WORLD_W + nx as usize] == TileKind::Road
+    };
+    let mut m = 0u8;
+    // Horizontal two-lane road: I'm the top lane (line at my bottom) or the bottom lane.
+    let run_h = |oy: isize| (road(-1, 0) && road(-1, oy)) || (road(1, 0) && road(1, oy));
+    if road(0, 1) && !road(0, -1) && !road(0, 2) && run_h(1) {
+        m |= 1;
+    }
+    if road(0, -1) && !road(0, 1) && !road(0, -2) && run_h(-1) {
+        m |= 2;
+    }
+    // Vertical two-lane road: I'm the left lane (line at my right) or the right lane.
+    let run_v = |ox: isize| (road(0, -1) && road(ox, -1)) || (road(0, 1) && road(ox, 1));
+    if road(1, 0) && !road(-1, 0) && !road(2, 0) && run_v(1) {
+        m |= 4;
+    }
+    if road(-1, 0) && !road(1, 0) && !road(-2, 0) && run_v(-1) {
+        m |= 8;
+    }
+    if !road(0, -1) {
+        m |= 16;
+    }
+    if !road(0, 1) {
+        m |= 32;
+    }
+    if !road(-1, 0) {
+        m |= 64;
+    }
+    if !road(1, 0) {
+        m |= 128;
+    }
+    m
 }
 
 #[derive(Resource)]
@@ -188,6 +237,11 @@ fn compute_tile_sig(
     } else {
         0
     };
+    let road_mask = if tile == TileKind::Road {
+        road_mask_at(world, x, y)
+    } else {
+        0
+    };
     TileSig {
         tile,
         building,
@@ -196,6 +250,7 @@ fn compute_tile_sig(
         on_fire: fire > 0,
         border_mask,
         wall_mask,
+        road_mask,
     }
 }
 
@@ -303,6 +358,7 @@ pub fn update_world_texture(
                             border_col,
                             sig.border_mask,
                             sig.wall_mask,
+                            sig.road_mask,
                             fire,
                             x,
                             y,

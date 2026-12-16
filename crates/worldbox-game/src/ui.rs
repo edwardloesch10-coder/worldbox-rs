@@ -650,10 +650,7 @@ pub fn setup_ui(mut commands: Commands) {
                     PowerTab::World,
                     &[
                         GodPower::RaiseLand,
-                        GodPower::LowerOcean,
-                        GodPower::Sand,
                         GodPower::ForestSeeds,
-                        GodPower::Mountain,
                     ],
                 );
                 spawn_power_row(

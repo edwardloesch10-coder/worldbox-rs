@@ -29,11 +29,13 @@ impl WorldTheme {
     pub fn classic() -> Self {
         Self {
             config: WorldGenConfig::classic(),
-            deep_water: [20, 68, 118],
-            shallow_water: [44, 128, 184],
-            sand: [232, 208, 136],
-            plains: [94, 168, 68],
-            forest: [54, 126, 52],
+            // Northern California coast: cool Pacific blues, grey-tan beach sand,
+            // muted coastal grass (golden in summer patches), deep redwood green
+            deep_water: [22, 60, 96],
+            shallow_water: [46, 106, 140],
+            sand: [204, 192, 160],
+            plains: [104, 152, 72],
+            forest: [40, 92, 50],
             hills: [134, 128, 116],
             mountain: [108, 102, 98],
             accent: [240, 246, 252],

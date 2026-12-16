@@ -1305,10 +1305,10 @@ pub fn sync_world_items(
     }
 }
 
-/// Towering 3x-human-height tree sprite bank (32x44 crisp pixel art -> 28x38 world units, vs human 9.5x12.6).
+/// Towering coast redwood sprite bank (24x64 crisp pixel art -> 21x56 world units, ~4.4x a 9.5x12.6 human).
 #[derive(Resource)]
 pub struct TreeSpriteBank {
-    pub variants: [Handle<Image>; 3],
+    pub variants: Vec<Handle<Image>>,
 }
 
 #[derive(Resource, Default)]
@@ -1317,148 +1317,17 @@ pub struct TreeVisualPool {
     pub last_tick: u64,
 }
 
-fn build_tall_tree_image(images: &mut Assets<Image>, variant: usize) -> Handle<Image> {
-    const W: usize = 32;
-    const H: usize = 44;
-    let mut px = vec![[0u8, 0, 0, 0]; W * H];
-
-    fn set_px(px: &mut [[u8; 4]], x: i32, y: i32, col: [u8; 4]) {
-        if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H {
-            px[y as usize * W + x as usize] = col;
-        }
-    }
-    fn fill_circle(px: &mut [[u8; 4]], cx: f32, cy: f32, rx: f32, ry: f32, col: [u8; 4]) {
-        for y in 0..H as i32 {
-            for x in 0..W as i32 {
-                let dx = (x as f32 - cx) / rx;
-                let dy = (y as f32 - cy) / ry;
-                if dx * dx + dy * dy <= 1.0 {
-                    px[y as usize * W + x as usize] = col;
-                }
-            }
-        }
-    }
-
-    let outline = [20, 32, 18, 255];
-    let shadow_ground = [18, 34, 16, 110];
-    let bark_dark = [74, 46, 26, 255];
-    let bark_mid = [110, 68, 38, 255];
-    let bark_hi = [142, 92, 54, 255];
-
-    let (leaf_deep, leaf_mid, leaf_hi, leaf_sun) = match variant {
-        0 => (
-            [28, 78, 34, 255],
-            [48, 122, 46, 255],
-            [78, 158, 62, 255],
-            [118, 192, 82, 255],
-        ),
-        1 => (
-            [22, 68, 40, 255],
-            [36, 104, 58, 255],
-            [58, 138, 76, 255],
-            [92, 170, 96, 255],
-        ),
-        _ => (
-            [34, 84, 30, 255],
-            [62, 132, 48, 255],
-            [96, 168, 64, 255],
-            [138, 202, 86, 255],
-        ),
-    };
-
-    // Soft elliptical ground shadow under the trunk
-    fill_circle(&mut px, 16.0, 41.0, 9.5, 2.6, shadow_ground);
-
-    // Sturdy shaded trunk with flared roots (y = 22..=41)
-    for y in 22..=40 {
-        let half_w = if y >= 38 { 4 } else if y >= 35 { 3 } else { 2 };
-        for x in (16 - half_w)..=(16 + half_w) {
-            let col = if x == 16 - half_w || x == 16 + half_w {
-                bark_dark
-            } else if x < 16 {
-                bark_hi
-            } else {
-                bark_mid
-            };
-            set_px(&mut px, x, y, col);
-        }
-    }
-    // Root detail
-    set_px(&mut px, 12, 41, bark_dark);
-    set_px(&mut px, 13, 40, bark_mid);
-    set_px(&mut px, 19, 40, bark_mid);
-    set_px(&mut px, 20, 41, bark_dark);
-
-    if variant == 1 {
-        // Tall layered woodland pine (4 lush conifer tiers)
-        let tiers: [(f32, f32, f32); 4] = [
-            (25.0, 12.5, 5.2),
-            (19.0, 10.5, 4.8),
-            (13.0, 8.2, 4.4),
-            (7.5, 5.2, 4.0),
-        ];
-        for &(cy, rx, ry) in &tiers {
-            fill_circle(&mut px, 16.0, cy + 1.2, rx, ry, leaf_deep);
-            fill_circle(&mut px, 16.0, cy, rx - 0.8, ry - 0.5, leaf_mid);
-            fill_circle(&mut px, 14.5, cy - 1.2, rx * 0.65, ry * 0.55, leaf_hi);
-            fill_circle(&mut px, 13.8, cy - 1.8, rx * 0.35, ry * 0.35, leaf_sun);
-        }
-    } else {
-        // Broad towering oak / forest canopy with organic clustered leaf lobes
-        let off_x = if variant == 2 { 1.0 } else { 0.0 };
-        fill_circle(&mut px, 16.0, 21.0, 13.0, 8.5, leaf_deep);
-        fill_circle(&mut px, 10.0 + off_x, 19.0, 7.5, 6.5, leaf_deep);
-        fill_circle(&mut px, 22.0 - off_x, 19.5, 7.5, 6.5, leaf_deep);
-        fill_circle(&mut px, 16.0, 12.0, 10.5, 8.0, leaf_deep);
-
-        fill_circle(&mut px, 16.0, 19.2, 12.0, 7.5, leaf_mid);
-        fill_circle(&mut px, 10.2 + off_x, 17.5, 6.8, 5.8, leaf_mid);
-        fill_circle(&mut px, 21.8 - off_x, 18.0, 6.8, 5.8, leaf_mid);
-        fill_circle(&mut px, 16.0, 11.2, 9.6, 7.2, leaf_mid);
-
-        fill_circle(&mut px, 13.5, 14.5, 7.2, 5.2, leaf_hi);
-        fill_circle(&mut px, 19.0, 13.5, 5.8, 4.4, leaf_hi);
-        fill_circle(&mut px, 15.0, 8.2, 6.8, 4.6, leaf_hi);
-
-        fill_circle(&mut px, 13.0, 7.2, 4.2, 2.8, leaf_sun);
-        fill_circle(&mut px, 10.5, 13.5, 3.2, 2.2, leaf_sun);
-        fill_circle(&mut px, 18.5, 10.0, 2.8, 2.0, leaf_sun);
-    }
-
-    // Crisp 1px dark outline around non-shadow tree silhouette
-    let orig = px.clone();
-    for y in 0..H {
-        for x in 0..W {
-            if orig[y * W + x][3] == 255 {
-                continue;
-            }
-            let mut touches_opaque = false;
-            for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
-                let nx = x as isize + dx;
-                let ny = y as isize + dy;
-                if nx >= 0 && ny >= 0 && (nx as usize) < W && (ny as usize) < H {
-                    if orig[ny as usize * W + nx as usize][3] == 255 {
-                        touches_opaque = true;
-                        break;
-                    }
-                }
-            }
-            if touches_opaque {
-                px[y * W + x] = outline;
-            }
-        }
-    }
-
-    make_rgba_image(images, W, H, px)
-}
-
 pub fn setup_tree_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let oak = build_tall_tree_image(&mut images, 0);
-    let variants = [oak.clone(), oak.clone(), oak];
+    let variants = (0..worldbox_core::redwood::REDWOOD_VARIANTS)
+        .map(|v| {
+            let (w, h, px) = worldbox_core::redwood::redwood_rgba(v);
+            make_rgba_image(&mut images, w, h, px)
+        })
+        .collect();
     commands.insert_resource(TreeSpriteBank { variants });
 }
 
-/// Renders towering 3x-human-height trees (28x38 world units) across `TileKind::Forest` tiles
+/// Renders towering redwoods (21x56 world units) across `TileKind::Forest` tiles
 /// with Y-sorted depth so humans walk naturally in front of and behind canopies.
 pub fn sync_tree_sprites(
     mut commands: Commands,
@@ -1518,19 +1387,19 @@ pub fn sync_tree_sprites(
         pool.map.remove(&pos);
     }
 
-    // Spawn new 3x-human-tall trees
-    const TREE_W: f32 = 28.0;
-    const TREE_H: f32 = 38.0; // 3.0x human height (12.6 world units)
+    // Spawn new redwoods, ~4.4x human height (12.6 world units)
+    const TREE_W: f32 = 21.0;
+    const TREE_H: f32 = 56.0;
     for (gx, gy) in desired {
         if pool.map.contains_key(&(gx, gy)) {
             continue;
         }
         let hash = (gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263));
-        let variant = hash % bank.variants.len();
+        let variant = worldbox_core::redwood::redwood_variant_for_tile(gx, gy) % bank.variants.len();
         let jitter_x = ((hash >> 4) % 5) as f32 - 2.0;
         let jitter_y = ((hash >> 8) % 5) as f32 - 2.0;
         let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
-        let center = base + Vec2::new(jitter_x, TREE_H * 0.40 + jitter_y);
+        let center = base + Vec2::new(jitter_x, TREE_H * 0.43 + jitter_y);
         // Same Y-sort Z band as human units so characters walk naturally in front of & behind trees
         let z = 2.0 + (gy as f32 / WORLD_H as f32) * 0.5;
         let e = commands

@@ -1,5 +1,7 @@
 pub mod agent;
+pub mod norcal;
 pub mod pixel_art;
+pub mod redwood;
 pub mod rng;
 pub mod snapshot;
 pub mod village;
