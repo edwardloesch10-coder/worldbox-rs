@@ -1472,39 +1472,8 @@ pub fn sync_tree_sprites(
     }
     pool.last_tick = world.tick_count;
 
-    // Collect desired tree anchor tiles (spaced cleanly on 2x2 grid + isolated forest tiles,
-    // skipping tiles occupied by buildings or custom structures so trees never clip through houses).
-    let mut desired: HashSet<(usize, usize)> = HashSet::new();
-    for gy in 0..WORLD_H {
-        for gx in 0..WORLD_W {
-            let idx = gy * WORLD_W + gx;
-            if world.tiles[idx] != worldbox_core::TileKind::Forest {
-                continue;
-            }
-            if world.buildings[idx] != BuildingKind::None {
-                continue;
-            }
-            let is_primary = (gx % 2 == 0) && (gy % 2 == 0);
-            if !is_primary {
-                // Only place on non-primary tile if no primary forest neighbor exists in this 2x2 cell
-                let px = gx & !1;
-                let py = gy & !1;
-                if world.tiles[py * WORLD_W + px] == worldbox_core::TileKind::Forest {
-                    continue;
-                }
-            }
-            // Keep clear of custom structures so trees don't block house doorways/roofs
-            let near_custom = world.custom_structures.iter().any(|cs| {
-                let rad = (cs.footprint as isize).max(2);
-                (cs.x as isize - gx as isize).abs() <= rad
-                    && (cs.y as isize - gy as isize).abs() <= rad
-            });
-            if near_custom {
-                continue;
-            }
-            desired.insert((gx, gy));
-        }
-    }
+    // Collect strictly non-overlapping tree anchor tiles (well clear of the town & buildings)
+    let desired: HashSet<(usize, usize)> = world.tree_anchor_positions().into_iter().collect();
 
     // Despawn chopped / removed trees
     let mut to_remove = Vec::new();
@@ -1527,8 +1496,9 @@ pub fn sync_tree_sprites(
         }
         let hash = (gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263));
         let variant = hash % bank.variants.len();
-        let jitter_x = ((hash >> 4) % 5) as f32 - 2.0;
-        let jitter_y = ((hash >> 8) % 5) as f32 - 2.0;
+        // Gentle sub-pixel jitter (<= 0.5 world units) so trees stay organic yet never overlap
+        let jitter_x = (((hash >> 4) % 3) as f32 - 1.0) * 0.5;
+        let jitter_y = (((hash >> 8) % 3) as f32 - 1.0) * 0.5;
         let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
         let center = base + Vec2::new(jitter_x, TREE_H * 0.40 + jitter_y);
         // Same Y-sort Z band as human units so characters walk naturally in front of & behind trees

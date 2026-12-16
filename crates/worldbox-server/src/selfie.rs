@@ -692,29 +692,13 @@ pub fn render_world_selfie_png(
         }
     }
 
-    // 4. Towering 3x-human trees (Y-sorted, single unified lush oak kind) + Characters
+    // 4. Towering 3x-human trees (Y-sorted, single unified lush oak kind, strictly non-overlapping & clear of town)
     let (tree_w, tree_h, tree_pixels) = build_tall_tree_rgba(0);
-    let mut draw_trees: Vec<(usize, usize)> = Vec::new();
-    for gy in gy0..gy1 {
-        for gx in gx0..gx1 {
-            if world.tile(gx, gy) != TileKind::Forest {
-                continue;
-            }
-            if (gx % 2 != 0 || gy % 2 != 0)
-                && world.tile(gx & !1, gy & !1) == TileKind::Forest
-            {
-                continue;
-            }
-            let near_custom = world.custom_structures.iter().any(|cs| {
-                let rad = (cs.footprint as isize).max(2);
-                (cs.x as isize - gx as isize).abs() <= rad
-                    && (cs.y as isize - gy as isize).abs() <= rad
-            });
-            if !near_custom {
-                draw_trees.push((gx, gy));
-            }
-        }
-    }
+    let draw_trees: Vec<(usize, usize)> = world
+        .tree_anchor_positions()
+        .into_iter()
+        .filter(|&(gx, gy)| gx >= gx0 && gx < gx1 && gy >= gy0 && gy < gy1)
+        .collect();
 
     // Draw trees behind units, then units, then trees in front of units
     let draw_tree = |canvas: &mut Canvas, gx: usize, gy: usize| {

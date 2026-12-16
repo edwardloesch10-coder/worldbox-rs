@@ -1520,16 +1520,17 @@ fn paint_path_tile(world: &mut World, x: isize, y: isize) {
 pub fn seed_classic_village(world: &mut World) {
     let (vx, vy) = pick_village_square(world);
 
-    // 1. Gently clear a flat lush meadow around the village square
-    for dy in -11isize..=11 {
-        for dx in -13isize..=13 {
-            if dx * dx * 2 + dy * dy * 3 > 13 * 13 * 2 {
+    // 1. Carve a generous panoramic green meadow around the village so forests frame the valley
+    //    comfortably far back from town buildings (never crowding or shadowing shops).
+    for dy in -17isize..=17 {
+        for dx in -21isize..=21 {
+            if dx * dx * 17 * 17 + dy * dy * 21 * 21 > 21 * 21 * 17 * 17 {
                 continue;
             }
             let nx = (vx as isize + dx).clamp(2, WORLD_W as isize - 3) as usize;
             let ny = (vy as isize + dy).clamp(2, WORLD_H as isize - 3) as usize;
             let idx = ny * WORLD_W + nx;
-            if !world.tiles[idx].is_water() {
+            if !world.tiles[idx].is_water() && world.tiles[idx] != TileKind::Sand {
                 world.tiles[idx] = TileKind::Plains;
                 world.resource_hp[idx] = 0;
             }
@@ -1740,6 +1741,21 @@ pub fn seed_classic_village(world: &mut World) {
         vx,
         (vyi + 10).clamp(4, WORLD_H as isize - 5) as usize,
     ));
+    // Clear forest within a scenic 6-tile radius around the coastal Boatwright Shop
+    for dy in -6isize..=6 {
+        for dx in -6isize..=6 {
+            if dx * dx + dy * dy > 36 {
+                continue;
+            }
+            let nx = (dock_spot.0 as isize + dx).clamp(2, WORLD_W as isize - 3) as usize;
+            let ny = (dock_spot.1 as isize + dy).clamp(2, WORLD_H as isize - 3) as usize;
+            let idx = ny * WORLD_W + nx;
+            if world.tiles[idx] == TileKind::Forest {
+                world.tiles[idx] = TileKind::Plains;
+                world.resource_hp[idx] = 0;
+            }
+        }
+    }
     if let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(dock_spot.0, dock_spot.1, 2) {
         for y in y0..=y1 {
             for x in x0..=x1 {

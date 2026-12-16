@@ -2979,6 +2979,69 @@ impl World {
             .find(|s| s.x == x && s.y == y && !s.interior_art.is_empty())
     }
 
+    /// Computes deterministic, strictly non-overlapping anchor tiles for towering 3x-human oak trees
+    /// (sprite bounds 2.8 x 3.8 tiles):
+    /// - Keeps trees well clear of the Classic Village town meadow and every building (especially south
+    ///   of buildings so tall canopies never overlap roofs or doorways).
+    /// - Enforces strict minimum separation (`|dx| >= 3` OR `|dy| >= 4` tiles) between every pair of
+    ///   tree anchors so no two trees ever overlay each other.
+    pub fn tree_anchor_positions(&self) -> Vec<(usize, usize)> {
+        let has_village = self
+            .custom_structures
+            .iter()
+            .any(|s| s.creator.eq_ignore_ascii_case("Village"));
+        let village_center = if has_village {
+            Some(self.village_square_tile())
+        } else {
+            None
+        };
+
+        let mut anchors: Vec<(usize, usize)> = Vec::new();
+        for gy in 0..WORLD_H {
+            // Subtle natural woodland stagger across 4-tile bands
+            let x_shift = ((gy / 4) % 2) * 2;
+            for step in 0..WORLD_W {
+                let gx = (step + x_shift) % WORLD_W;
+                let idx = gy * WORLD_W + gx;
+                if self.tiles[idx] != TileKind::Forest || self.buildings[idx] != BuildingKind::None
+                {
+                    continue;
+                }
+                // Keep forest well back from the Classic Village town clearing
+                if let Some((vx, vy)) = village_center {
+                    let dx = gx as isize - vx as isize;
+                    let dy = gy as isize - vy as isize;
+                    // Generous elliptical meadow buffer (rx=19, ry=16) around Village Square
+                    if dx * dx * 256 + dy * dy * 361 <= 19 * 19 * 256 {
+                        continue;
+                    }
+                }
+                // Keep clear of every custom structure (extra south clearance for 3.8-tile tall canopies!)
+                let near_custom = self.custom_structures.iter().any(|cs| {
+                    let fp = (cs.footprint as isize).max(2);
+                    let rx = fp + 4;
+                    let ry_north = fp + 3;
+                    let ry_south = fp + 6;
+                    let dx = gx as isize - cs.x as isize;
+                    let dy = gy as isize - cs.y as isize;
+                    dx.abs() <= rx && dy >= -ry_north && dy <= ry_south
+                });
+                if near_custom {
+                    continue;
+                }
+                // Strict non-overlap bounding check: tree sprite is 2.8 x 3.8 tiles -> require dx>=3 or dy>=4
+                let overlaps_existing = anchors.iter().any(|&(tx, ty)| {
+                    gx.abs_diff(tx) < 3 && gy.abs_diff(ty) < 4
+                });
+                if overlaps_existing {
+                    continue;
+                }
+                anchors.push((gx, gy));
+            }
+        }
+        anchors
+    }
+
     /// Unified 2-state occupancy check on the World Plane (Plane 0):
     /// `Ground` = dry land with no built-in building and no custom structure footprint.
     /// `Occupied` = water/mountain/lava, built-in building/lock, or another custom structure's footprint.
@@ -10263,6 +10326,37 @@ mod tests {
                 .find(|s| s.name == expected_name)
                 .unwrap();
             assert_eq!(p, (cs.x, cs.y), "POI '{}' should resolve to {}", poi, expected_name);
+        }
+
+        // Tall trees never overlay each other and stay well clear of the village & every shop
+        let trees = world.tree_anchor_positions();
+        assert!(!trees.is_empty(), "outer forests should still have oak trees");
+        for i in 0..trees.len() {
+            let (ax, ay) = trees[i];
+            for &(bx, by) in &trees[(i + 1)..] {
+                assert!(
+                    ax.abs_diff(bx) >= 3 || ay.abs_diff(by) >= 4,
+                    "Trees ({}, {}) and ({}, {}) must never overlay each other",
+                    ax,
+                    ay,
+                    bx,
+                    by
+                );
+            }
+            for cs in &world.custom_structures {
+                let fp = (cs.footprint as isize).max(2);
+                let dx = (ax as isize - cs.x as isize).abs();
+                let dy = ay as isize - cs.y as isize;
+                assert!(
+                    !(dx <= fp + 4 && dy >= -(fp + 3) && dy <= fp + 6),
+                    "Tree ({}, {}) is too close to shop '{}' at ({}, {})",
+                    ax,
+                    ay,
+                    cs.name,
+                    cs.x,
+                    cs.y
+                );
+            }
         }
     }
 }
