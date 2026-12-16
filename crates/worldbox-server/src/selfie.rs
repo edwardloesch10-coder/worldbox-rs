@@ -740,7 +740,19 @@ pub fn render_world_selfie_png(
         let (cx, cy) = to_screen(cs.x as f32 + 0.5, cs.y as f32 + 0.5 - base_tiles * 0.28);
         let dx = cx - dim_px / 2;
         let dy = cy - dim_px / 2;
-        let expr = if is_open { &cs.interior_art } else { &cs.art };
+        let total_frames = 1 + cs.anim_frames.len();
+        let expr: &str = if is_open {
+            &cs.interior_art
+        } else if total_frames > 1 && cs.anim_fps > 0 {
+            let fi = (world.tick_count as usize + cs.id as usize) % total_frames;
+            if fi == 0 {
+                &cs.art
+            } else {
+                &cs.anim_frames[fi - 1]
+            }
+        } else {
+            &cs.art
+        };
         if let Ok(art) = parse_pixel_art(expr, MAX_STRUCT_ART_DIM) {
             canvas.blit_nearest(
                 &art.pixels,

@@ -928,6 +928,9 @@ pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, us
                     .unwrap_or(home)
             }
         }
+        "fountain" | "well" | "village_fountain" => {
+            find_struct(&["fountain", "well"]).unwrap_or_else(|| world.village_square_tile())
+        }
         "cafe" | "bakery" | "coffee" | "village_cafe" => {
             find_struct(&["cafe", "bakery", "coffee"]).unwrap_or_else(|| world.village_square_tile())
         }

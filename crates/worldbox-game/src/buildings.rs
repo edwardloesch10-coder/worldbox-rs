@@ -1088,7 +1088,8 @@ pub fn sync_custom_structures(
         let frame_expr: &str = if is_open {
             &cs.interior_art
         } else if total_frames > 1 && cs.anim_fps > 0 {
-            let frame_idx = ((elapsed * cs.anim_fps as f32) as usize) % total_frames;
+            let frame_idx =
+                ((elapsed * cs.anim_fps as f32) as usize + cs.id as usize) % total_frames;
             if frame_idx == 0 {
                 &cs.art
             } else {

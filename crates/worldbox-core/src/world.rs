@@ -1731,32 +1731,66 @@ impl World {
         world
     }
 
-    /// Returns the central tile of the Classic Village Square (averaged from the starter inland shops),
-    /// guaranteed walkable dry land, falling back to the map center.
+    /// Returns a walkable Ground tile on the Classic Village Square right beside the centerpiece
+    /// Village Fountain (or averaged from the starter inland shops), falling back to map center.
     pub fn village_square_tile(&self) -> (usize, usize) {
-        let inland: Vec<&CustomStructure> = self
+        let fountain = self
             .custom_structures
             .iter()
-            .filter(|s| {
-                s.creator.eq_ignore_ascii_case("Village")
-                    && !s.name.eq_ignore_ascii_case("Boatwright Shop")
-            })
-            .collect();
-        let target = if !inland.is_empty() {
-            let sx: usize = inland.iter().map(|s| s.x).sum();
-            let sy: usize = inland.iter().map(|s| s.y).sum();
-            (sx / inland.len(), sy / inland.len())
-        } else if !self.custom_structures.is_empty() {
-            let sx: usize = self.custom_structures.iter().map(|s| s.x).sum();
-            let sy: usize = self.custom_structures.iter().map(|s| s.y).sum();
-            (
-                sx / self.custom_structures.len(),
-                sy / self.custom_structures.len(),
-            )
+            .find(|s| s.name.eq_ignore_ascii_case("Village Fountain"));
+        let preferred = if let Some(f) = fountain {
+            // Stand neatly in front of the fountain on the sunlit courtyard promenade (y = f.y + 2)
+            (f.x, (f.y + 2).min(WORLD_H - 3))
         } else {
-            (WORLD_W / 2, WORLD_H / 2)
+            let inland: Vec<&CustomStructure> = self
+                .custom_structures
+                .iter()
+                .filter(|s| {
+                    s.creator.eq_ignore_ascii_case("Village")
+                        && !s.name.eq_ignore_ascii_case("Boatwright Shop")
+                        && !s.name.eq_ignore_ascii_case("Village Fountain")
+                })
+                .collect();
+            if !inland.is_empty() {
+                let sx: usize = inland.iter().map(|s| s.x).sum();
+                let sy: usize = inland.iter().map(|s| s.y).sum();
+                (sx / inland.len(), sy / inland.len())
+            } else if !self.custom_structures.is_empty() {
+                let sx: usize = self.custom_structures.iter().map(|s| s.x).sum();
+                let sy: usize = self.custom_structures.iter().map(|s| s.y).sum();
+                (
+                    sx / self.custom_structures.len(),
+                    sy / self.custom_structures.len(),
+                )
+            } else {
+                (WORLD_W / 2, WORLD_H / 2)
+            }
         };
-        crate::agent::find_walkable_tile(self, target).unwrap_or(target)
+        if self.world_plane_cell(preferred.0, preferred.1, None) == CellState::Ground {
+            return preferred;
+        }
+        // Spiral outward to the closest unobstructed Ground tile right around the square/fountain
+        for r in 1..=8isize {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let nx = preferred.0 as isize + dx;
+                    let ny = preferred.1 as isize + dy;
+                    if nx >= 2
+                        && ny >= 2
+                        && (nx as usize) < WORLD_W - 2
+                        && (ny as usize) < WORLD_H - 2
+                        && self.world_plane_cell(nx as usize, ny as usize, None)
+                            == CellState::Ground
+                    {
+                        return (nx as usize, ny as usize);
+                    }
+                }
+            }
+        }
+        crate::agent::find_walkable_tile(self, preferred).unwrap_or(preferred)
     }
 
     /// Current in-game minute of day (0..1440), matching the YY/MM/DD HH:MM clock (starts at 08:00).
@@ -10254,7 +10288,7 @@ mod tests {
         assert!(world.units.is_empty());
         assert!(world.kingdoms.is_empty());
 
-        // All 5 Classic Village starter buildings present
+        // All 5 animated Classic Village starter buildings + centerpiece animated Village Fountain
         let expected = [
             "Village Cafe",
             "General Store",
@@ -10262,13 +10296,20 @@ mod tests {
             "Village Inn",
             "Boatwright Shop",
         ];
-        assert_eq!(world.custom_structures.len(), 5);
+        assert_eq!(world.custom_structures.len(), 6);
         for name in expected {
             let cs = world
                 .custom_structures
                 .iter()
                 .find(|s| s.name == name)
                 .unwrap_or_else(|| panic!("missing starter shop: {}", name));
+            assert_eq!(
+                cs.anim_frames.len(),
+                2,
+                "{} must include 2 extra exterior animation frames (3-frame loop)",
+                name
+            );
+            assert_eq!(cs.anim_fps, 3, "{} must animate at 3 FPS", name);
             assert!(
                 !cs.interior_art.is_empty(),
                 "{} must have a clickable cutaway interior",
@@ -10285,7 +10326,38 @@ mod tests {
             );
         }
 
-        // No two village shops overlap on the Ground/Occupied world plane
+        // Centerpiece 4-frame animated Village Fountain right in the middle of the four buildings
+        let fountain = world
+            .custom_structures
+            .iter()
+            .find(|s| s.name == "Village Fountain")
+            .expect("missing centerpiece Village Fountain");
+        assert_eq!(
+            fountain.anim_frames.len(),
+            3,
+            "Village Fountain must have 3 extra animation frames (4-frame water loop)"
+        );
+        assert_eq!(fountain.anim_fps, 4, "Village Fountain must animate at 4 FPS");
+        assert!(
+            fountain.interior_art.is_empty(),
+            "Village Fountain is an outdoor landmark without an indoor room"
+        );
+        let cafe = world.custom_structures.iter().find(|s| s.name == "Village Cafe").unwrap();
+        let store = world.custom_structures.iter().find(|s| s.name == "General Store").unwrap();
+        let lib = world.custom_structures.iter().find(|s| s.name == "Library & Studio").unwrap();
+        let inn = world.custom_structures.iter().find(|s| s.name == "Village Inn").unwrap();
+        assert!(
+            cafe.x < fountain.x && fountain.x < store.x,
+            "Village Fountain x={} should sit horizontally between Cafe ({}) and Store ({})",
+            fountain.x, cafe.x, store.x
+        );
+        assert!(
+            cafe.y < fountain.y && fountain.y < lib.y && store.y < fountain.y && fountain.y < inn.y,
+            "Village Fountain y={} should sit vertically between the top and bottom village shops",
+            fountain.y
+        );
+
+        // No two village structures overlap on the Ground/Occupied world plane
         for i in 0..world.custom_structures.len() {
             let a = &world.custom_structures[i];
             let ra = custom_structure_tile_rect(a.x, a.y, a.footprint).unwrap();
@@ -10295,7 +10367,7 @@ mod tests {
                 let overlap = ra.0 <= rb.2 && rb.0 <= ra.2 && ra.1 <= rb.3 && rb.1 <= ra.3;
                 assert!(
                     !overlap,
-                    "Starter shops '{}' {:?} and '{}' {:?} must not overlap",
+                    "Starter structures '{}' {:?} and '{}' {:?} must not overlap",
                     a.name, ra, b.name, rb
                 );
             }
@@ -10315,14 +10387,30 @@ mod tests {
             );
         }
 
-        // Semantic POIs resolve directly to each starter shop
+        // Village square spawn tile must be walkable Ground right beside the fountain
         let sq = world.village_square_tile();
+        assert_eq!(
+            world.world_plane_cell(sq.0, sq.1, None),
+            CellState::Ground,
+            "village_square_tile {:?} must be unobstructed Ground beside the fountain",
+            sq
+        );
+        assert!(
+            sq.0.abs_diff(fountain.x) <= 3 && sq.1.abs_diff(fountain.y) <= 3,
+            "village_square_tile {:?} should sit right next to the fountain ({}, {})",
+            sq,
+            fountain.x,
+            fountain.y
+        );
+
+        // Semantic POIs resolve directly to each starter shop & the Village Fountain
         for (poi, expected_name) in [
             ("cafe", "Village Cafe"),
             ("shop", "General Store"),
             ("library", "Library & Studio"),
             ("inn", "Village Inn"),
             ("dock", "Boatwright Shop"),
+            ("fountain", "Village Fountain"),
         ] {
             let p = crate::agent::resolve_poi(&world, poi, sq);
             let cs = world
