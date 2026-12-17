@@ -8,12 +8,12 @@ use crate::agent::{
 use crate::rng::Rng;
 use crate::world::{
     BlastEffect, BuildingKind, ChatMessage, CustomItem, CustomStructure, Dragon, DragonScale,
-    DragonState, Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit, UnitAnim,
-    VictoryInfo, World, WorldEvent, WorldItem, TICKS_PER_YEAR, WORLD_H, WORLD_W,
+    DragonState, InteractionEvent, Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit,
+    UnitAnim, VictoryInfo, World, WorldEvent, WorldFx, WorldItem, TICKS_PER_YEAR, WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
-const SNAPSHOT_VERSION: u8 = 13;
+const SNAPSHOT_VERSION: u8 = 14;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -182,6 +182,8 @@ impl World {
                     w.u8(a.amp_y);
                     w.u8(a.tilt_deg);
                     w.u8(a.squash);
+                    w.u8(a.lunge_x);
+                    w.u32(a.target_unit_id.unwrap_or(0));
                     w.u16(a.remaining_ticks);
                 }
                 None => w.u8(0),
@@ -308,6 +310,51 @@ impl World {
             w.str(&cm.text);
             w.str(&cm.clock_hhmm);
             w.u64(cm.created_tick);
+        }
+
+        // Ephemeral on-the-spot interaction VFX animations (v14)
+        let fx_len = self.world_fx.len().min(u8::MAX as usize) as u8;
+        w.u8(fx_len);
+        for fx in self.world_fx.iter().take(fx_len as usize) {
+            w.u32(fx.id);
+            w.u32(fx.actor_id);
+            w.u32(fx.target_id.unwrap_or(0));
+            w.f32(fx.x);
+            w.f32(fx.y);
+            w.f32(fx.to_x);
+            w.f32(fx.to_y);
+            match fx.inside_home {
+                Some((hx, hy)) => {
+                    w.u8(1);
+                    w.u16(hx as u16);
+                    w.u16(hy as u16);
+                }
+                None => w.u8(0),
+            }
+            w.str(&fx.placement);
+            w.str(&fx.motion);
+            w.str(&fx.art);
+            let af_len = fx.anim_frames.len().min(u8::MAX as usize) as u8;
+            w.u8(af_len);
+            for f in fx.anim_frames.iter().take(af_len as usize) {
+                w.str(f);
+            }
+            w.u8(fx.anim_fps);
+            w.u16(fx.total_ticks);
+            w.u16(fx.remaining_ticks);
+        }
+
+        // Persisted multi-agent social interaction log (v14)
+        let ix_len = self.interactions.len().min(u8::MAX as usize) as u8;
+        w.u8(ix_len);
+        for ix in self.interactions.iter().take(ix_len as usize) {
+            w.u32(ix.id);
+            w.u64(ix.created_tick);
+            w.str(&ix.from_name);
+            w.str(&ix.to_name);
+            w.str(&ix.action);
+            w.str(&ix.text);
+            w.str(&ix.gave_item);
         }
 
         w.into_bytes()
@@ -543,14 +590,30 @@ impl World {
                 None
             };
             let active_anim = if ver >= 8 && r.u8()? != 0 {
+                let name = r.str()?;
+                let style = r.str()?;
+                let speed = r.u8()?;
+                let amp_y = r.u8()?;
+                let tilt_deg = r.u8()?;
+                let squash = r.u8()?;
+                let (lunge_x, target_unit_id) = if ver >= 14 {
+                    let lx = r.u8()?;
+                    let tid = r.u32()?;
+                    (lx, if tid == 0 { None } else { Some(tid) })
+                } else {
+                    (0, None)
+                };
+                let remaining_ticks = r.u16()?;
                 Some(UnitAnim {
-                    name: r.str()?,
-                    style: r.str()?,
-                    speed: r.u8()?,
-                    amp_y: r.u8()?,
-                    tilt_deg: r.u8()?,
-                    squash: r.u8()?,
-                    remaining_ticks: r.u16()?,
+                    name,
+                    style,
+                    speed,
+                    amp_y,
+                    tilt_deg,
+                    squash,
+                    lunge_x,
+                    target_unit_id,
+                    remaining_ticks,
                 })
             } else {
                 None
@@ -805,6 +868,78 @@ impl World {
             Vec::new()
         };
 
+        // Ephemeral on-the-spot interaction VFX animations (v14)
+        let world_fx = if ver >= 14 {
+            let fx_count = r.u8()? as usize;
+            let mut fxs = Vec::with_capacity(fx_count);
+            for _ in 0..fx_count {
+                let id = r.u32()?;
+                let actor_id = r.u32()?;
+                let raw_tid = r.u32()?;
+                let target_id = if raw_tid == 0 { None } else { Some(raw_tid) };
+                let x = r.f32()?;
+                let y = r.f32()?;
+                let to_x = r.f32()?;
+                let to_y = r.f32()?;
+                let inside_home = if r.u8()? != 0 {
+                    Some((r.u16()? as usize, r.u16()? as usize))
+                } else {
+                    None
+                };
+                let placement = r.str()?;
+                let motion = r.str()?;
+                let art = r.str()?;
+                let fcount = r.u8()? as usize;
+                let mut anim_frames = Vec::with_capacity(fcount);
+                for _ in 0..fcount {
+                    anim_frames.push(r.str()?);
+                }
+                let anim_fps = r.u8()?;
+                let total_ticks = r.u16()?;
+                let remaining_ticks = r.u16()?;
+                fxs.push(WorldFx {
+                    id,
+                    actor_id,
+                    target_id,
+                    x,
+                    y,
+                    to_x,
+                    to_y,
+                    inside_home,
+                    placement,
+                    motion,
+                    art,
+                    anim_frames,
+                    anim_fps,
+                    total_ticks,
+                    remaining_ticks,
+                });
+            }
+            fxs
+        } else {
+            Vec::new()
+        };
+
+        // Persisted multi-agent social interaction log (v14)
+        let interactions = if ver >= 14 {
+            let ix_count = r.u8()? as usize;
+            let mut list = Vec::with_capacity(ix_count);
+            for _ in 0..ix_count {
+                list.push(InteractionEvent {
+                    id: r.u32()?,
+                    created_tick: r.u64()?,
+                    from_name: r.str()?,
+                    to_name: r.str()?,
+                    action: r.str()?,
+                    text: r.str()?,
+                    gave_item: r.str()?,
+                });
+            }
+            list
+        } else {
+            Vec::new()
+        };
+
         let mut world = Self {
             width,
             height,
@@ -825,6 +960,8 @@ impl World {
             custom_structures,
             world_items,
             chat_messages,
+            world_fx,
+            interactions,
             victory,
             tick_count,
             next_unit_id,

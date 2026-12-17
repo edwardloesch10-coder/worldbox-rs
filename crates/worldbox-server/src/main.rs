@@ -163,6 +163,7 @@ fn build_router(state: AppState) -> Router {
         )
         .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
         .route("/api/worlds/:world_id/chat", get(list_chat_handler))
+        .route("/api/worlds/:world_id/social", get(social_handler))
         .route("/ws/worlds/:world_id", get(ws_world_handler))
         .route("/api/chat", post(chat_proxy_handler))
         .route("/api/build_decision", post(build_decision_proxy_handler))
@@ -634,9 +635,11 @@ struct CreateCreationReq {
     amp_y: Option<u8>,
     /// For kind="animate": max tilt/sway degrees 0..=45
     tilt_deg: Option<u8>,
-    /// For kind="animate": squash & stretch percentage 0..=30
+    /// For kind="animate"|"interact": squash & stretch percentage 0..=30
     squash: Option<u8>,
-    /// For kind="animate": duration in seconds (1..=120, default 10)
+    /// For kind="animate"|"interact": forward lunge/lean amplitude 0..=12 px toward facing/partner
+    lunge_x: Option<u8>,
+    /// For kind="animate"|"interact": duration in seconds (1..=120, default 10 for animate / 4 for interact)
     duration_secs: Option<u16>,
     /// For kind="animate": loop until stopped
     #[serde(rename = "loop", default)]
@@ -646,12 +649,63 @@ struct CreateCreationReq {
     /// For kind="drop_item"|"place_item" inside a house: normalized room coords 0.15..=0.85 (default 0.5, 0.55)
     room_x: Option<f32>,
     room_y: Option<f32>,
-    /// For kind="emotion" or optional on kind="chat": happy|excited|chill|love|proud|sleepy|focused|surprised|sad|angry
+    /// For kind="emotion" or optional on kind="chat"|"interact": happy|excited|chill|love|proud|sleepy|focused|surprised|sad|angry
     emotion: Option<String>,
-    /// For kind="chat"|"say": optional recipient character name (empty = broadcast to world)
+    /// For kind="chat"|"say"|"interact": optional recipient character name (empty = broadcast to world)
     to: Option<String>,
-    /// For kind="chat"|"say": message text (up to 140 chars)
+    /// For kind="chat"|"say"|"interact": message text (up to 140 chars)
     text: Option<String>,
+    /// For kind="interact"|"give_item": target character name to interact with
+    target_character: Option<String>,
+    /// For kind="interact": short free-form action name (e.g. "high_five", "toast", "hug", "play_catch", "spar")
+    action: Option<String>,
+    /// For kind="interact": whether to walk closer if >2.2 tiles away (default true, false for throw_to_target)
+    approach: Option<bool>,
+    /// For kind="interact"|"give_item": optional item name to hand directly to target_character
+    give_item: Option<String>,
+    /// For kind="interact": optional nested on-the-spot character choreography block
+    anim: Option<InteractAnimReq>,
+    /// For kind="interact": optional ephemeral on-the-spot pixel-art VFX (`8x8`–`16x16`, 1..=15s)
+    fx: Option<InteractFxReq>,
+}
+
+#[derive(Deserialize, Default)]
+struct InteractAnimReq {
+    style: Option<String>,
+    name: Option<String>,
+    speed: Option<u8>,
+    amp_y: Option<u8>,
+    lunge_x: Option<u8>,
+    tilt_deg: Option<u8>,
+    squash: Option<u8>,
+    duration_secs: Option<u16>,
+    #[serde(rename = "loop", default)]
+    loop_forever: bool,
+}
+
+#[derive(Deserialize)]
+struct InteractFxReq {
+    /// "between" | "above_me" | "above_target" | "throw_to_target" | "on_me" | "on_target"
+    #[serde(default)]
+    placement: String,
+    /// "none" | "burst" | "float_up" | "bob" | "flicker" | "sway" | "spin"
+    #[serde(default)]
+    motion: String,
+    /// Compact pixel-art expression (`8x8`–`16x16` recommended)
+    art: String,
+    /// Optional 1..=3 extra keyframes (accepts `frames` or `anim_frames`)
+    #[serde(default, alias = "anim_frames")]
+    frames: Vec<String>,
+    /// Keyframe playback rate 1..=8 FPS (accepts `fps` or `anim_fps`)
+    #[serde(default, alias = "anim_fps")]
+    fps: u8,
+    /// Duration in seconds (1..=15, default 4)
+    duration_secs: Option<u16>,
+}
+
+#[derive(Deserialize)]
+struct SocialQuery {
+    character: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -715,6 +769,178 @@ async fn list_chat_handler(
     Ok(Json(json!({
         "world_id": rt.world_id,
         "messages": messages,
+    })))
+}
+
+async fn social_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Query(q): Query<SocialQuery>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let world = rt.world.read().await;
+    let me_name = q.character.as_deref().map(str::trim).unwrap_or("");
+    let me_unit = if me_name.is_empty() {
+        None
+    } else {
+        world
+            .units
+            .iter()
+            .find(|u| u.name.eq_ignore_ascii_case(me_name))
+    };
+    let (ref_x, ref_y) = me_unit
+        .map(|u| (u.x, u.y))
+        .unwrap_or((worldbox_core::WORLD_W as f32 / 2.0, worldbox_core::WORLD_H as f32 / 2.0));
+
+    let held_name = |u: &worldbox_core::Unit| -> Option<String> {
+        let hid = u.held_item_id?;
+        u.custom_items
+            .iter()
+            .find(|it| it.id == hid)
+            .map(|it| it.name.clone())
+    };
+    let anim_json = |u: &worldbox_core::Unit| -> Value {
+        match &u.active_anim {
+            Some(a) => json!({
+                "name": a.name,
+                "style": a.style,
+                "speed": a.speed,
+                "amp_y": a.amp_y,
+                "lunge_x": a.lunge_x,
+                "tilt_deg": a.tilt_deg,
+                "squash": a.squash,
+                "target_unit_id": a.target_unit_id,
+                "remaining_ticks": a.remaining_ticks,
+            }),
+            None => Value::Null,
+        }
+    };
+    let home_name = |pos: Option<(usize, usize)>| -> Option<String> {
+        let (hx, hy) = pos?;
+        world
+            .custom_house_at(hx, hy)
+            .map(|cs| cs.name.clone())
+            .or_else(|| Some(format!("house ({},{})", hx, hy)))
+    };
+
+    let me_json = me_unit.map(|u| {
+        json!({
+            "id": u.id,
+            "name": u.name,
+            "race": u.race.name(),
+            "x": (u.x * 10.0).round() / 10.0,
+            "y": (u.y * 10.0).round() / 10.0,
+            "inside_home": home_name(u.inside_home),
+            "emotion": u.emotion,
+            "held_item": held_name(u),
+            "inventory": u.custom_items.iter().map(|it| json!({"name": it.name, "qty": it.qty})).collect::<Vec<_>>(),
+            "active_anim": anim_json(u),
+        })
+    });
+
+    let mut nearby: Vec<(f32, Value)> = world
+        .units
+        .iter()
+        .filter(|u| me_unit.map(|m| m.id != u.id).unwrap_or(true))
+        .map(|u| {
+            let dist = ((u.x - ref_x).powi(2) + (u.y - ref_y).powi(2)).sqrt();
+            let same_room = me_unit
+                .map(|m| m.inside_home.is_some() && m.inside_home == u.inside_home)
+                .unwrap_or(false);
+            (
+                dist,
+                json!({
+                    "id": u.id,
+                    "name": u.name,
+                    "race": u.race.name(),
+                    "x": (u.x * 10.0).round() / 10.0,
+                    "y": (u.y * 10.0).round() / 10.0,
+                    "distance": (dist * 10.0).round() / 10.0,
+                    "same_room": same_room,
+                    "inside_home": home_name(u.inside_home),
+                    "emotion": u.emotion,
+                    "held_item": held_name(u),
+                    "active_anim": anim_json(u),
+                }),
+            )
+        })
+        .collect();
+    nearby.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let nearby_agents: Vec<Value> = nearby.into_iter().map(|(_, v)| v).collect();
+
+    let recent_chat: Vec<Value> = world
+        .chat_messages
+        .iter()
+        .rev()
+        .take(15)
+        .map(|m| {
+            let mentions_me = !me_name.is_empty()
+                && (m.target_name.eq_ignore_ascii_case(me_name)
+                    || m.text
+                        .to_ascii_lowercase()
+                        .contains(&me_name.to_ascii_lowercase()));
+            json!({
+                "id": m.id,
+                "from": m.speaker_name,
+                "to": m.target_name,
+                "text": m.text,
+                "clock_hhmm": m.clock_hhmm,
+                "created_tick": m.created_tick,
+                "mentions_me": mentions_me,
+            })
+        })
+        .collect();
+
+    let recent_interactions: Vec<Value> = world
+        .interactions
+        .iter()
+        .rev()
+        .take(15)
+        .map(|ix| {
+            let directed_at_me = !me_name.is_empty() && ix.to_name.eq_ignore_ascii_case(me_name);
+            json!({
+                "id": ix.id,
+                "from": ix.from_name,
+                "to": ix.to_name,
+                "action": ix.action,
+                "text": ix.text,
+                "gave_item": ix.gave_item,
+                "created_tick": ix.created_tick,
+                "directed_at_me": directed_at_me,
+            })
+        })
+        .collect();
+
+    let active_fx: Vec<Value> = world
+        .world_fx
+        .iter()
+        .map(|fx| {
+            json!({
+                "id": fx.id,
+                "actor_id": fx.actor_id,
+                "target_id": fx.target_id,
+                "placement": fx.placement,
+                "motion": fx.motion,
+                "frames": 1 + fx.anim_frames.len(),
+                "remaining_ticks": fx.remaining_ticks,
+            })
+        })
+        .collect();
+
+    let clock_hhmm = worldbox_core::format_hhmm(((world.tick_count / 20) % 1440) as u16);
+    Ok(Json(json!({
+        "world_id": rt.world_id,
+        "tick": world.tick_count,
+        "clock_hhmm": clock_hhmm,
+        "me": me_json,
+        "nearby_agents": nearby_agents,
+        "recent_chat": recent_chat,
+        "recent_interactions": recent_interactions,
+        "active_fx": active_fx,
     })))
 }
 
@@ -960,8 +1186,21 @@ async fn create_creation_handler(
                     } else {
                         body.name.as_str()
                     });
+                let target_uid = body
+                    .target_character
+                    .as_deref()
+                    .or(body.to.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .and_then(|tname| {
+                        world
+                            .units
+                            .iter()
+                            .find(|u| u.name.eq_ignore_ascii_case(tname))
+                            .map(|u| u.id)
+                    });
                 let anim = world
-                    .set_unit_animation(
+                    .set_unit_animation_ex(
                         ui,
                         style_str,
                         if body.name.trim().is_empty() {
@@ -973,6 +1212,8 @@ async fn create_creation_handler(
                         body.amp_y,
                         body.tilt_deg,
                         body.squash,
+                        body.lunge_x,
+                        target_uid,
                         body.duration_secs,
                         body.loop_forever,
                     )
@@ -986,8 +1227,10 @@ async fn create_creation_handler(
                         "style": a.style,
                         "speed": a.speed,
                         "amp_y": a.amp_y,
+                        "lunge_x": a.lunge_x,
                         "tilt_deg": a.tilt_deg,
                         "squash": a.squash,
+                        "target_unit_id": a.target_unit_id,
                         "remaining_ticks": a.remaining_ticks,
                     })),
                 })
@@ -1392,11 +1635,371 @@ async fn create_creation_handler(
                     ),
                 })
             }
+            "interact" | "give_item" | "gift" => {
+                let actor_idx = world
+                    .units
+                    .iter()
+                    .position(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            format!(
+                                "Character '{}' not found in world '{}'",
+                                body.character_name, rt.world_id
+                            ),
+                        )
+                    })?;
+
+                let raw_target = body
+                    .target_character
+                    .as_deref()
+                    .or(body.to.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let target_idx = if let Some(tname) = raw_target {
+                    let ti = world
+                        .units
+                        .iter()
+                        .position(|u| u.name.eq_ignore_ascii_case(tname))
+                        .ok_or_else(|| {
+                            (
+                                StatusCode::NOT_FOUND,
+                                format!(
+                                    "Target character '{}' not found in world '{}'",
+                                    tname, rt.world_id
+                                ),
+                            )
+                        })?;
+                    Some(ti)
+                } else {
+                    None
+                };
+                if kind_norm != "interact" && target_idx.is_none() {
+                    return Err((
+                        StatusCode::BAD_REQUEST,
+                        "give_item/gift requires 'target_character' (the recipient character's name)"
+                            .to_string(),
+                    ));
+                }
+
+                let action_label = body
+                    .action
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        let n = body.name.trim();
+                        if !n.is_empty() && kind_norm == "interact" {
+                            Some(n)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(if kind_norm == "interact" { "interact" } else { "gift" })
+                    .to_string();
+
+                let fx_is_throw = body
+                    .fx
+                    .as_ref()
+                    .map(|f| f.placement.trim().eq_ignore_ascii_case("throw_to_target"))
+                    .unwrap_or(false);
+                let should_approach = body.approach.unwrap_or(!fx_is_throw);
+
+                // Optional smooth approach when interacting up close
+                let mut approaching = false;
+                if should_approach {
+                    if let Some(ti) = target_idx {
+                        if ti != actor_idx {
+                            let actor_home = world.units[actor_idx].inside_home;
+                            let target_home = world.units[ti].inside_home;
+                            if actor_home.is_none() && target_home.is_none() {
+                                let (ax, ay) = (world.units[actor_idx].x, world.units[actor_idx].y);
+                                let (tx, ty) = (world.units[ti].x, world.units[ti].y);
+                                let dx = tx - ax;
+                                let dy = ty - ay;
+                                let dist = (dx * dx + dy * dy).sqrt();
+                                if dist > 2.2 {
+                                    let ux = dx / dist;
+                                    let uy = dy / dist;
+                                    let goal_x = (tx - ux * 1.15)
+                                        .clamp(2.5, worldbox_core::WORLD_W as f32 - 2.5);
+                                    let goal_y = (ty - uy * 1.15)
+                                        .clamp(2.5, worldbox_core::WORLD_H as f32 - 2.5);
+                                    world.units[actor_idx].hold_ticks = 0;
+                                    world.units[actor_idx].target_x = goal_x;
+                                    world.units[actor_idx].target_y = goal_y;
+                                    approaching = true;
+                                }
+                            } else if actor_home.is_some() && actor_home == target_home {
+                                let (ax, ay) = (
+                                    world.units[actor_idx].home_room_x,
+                                    world.units[actor_idx].home_room_y,
+                                );
+                                let (tx, ty) = (
+                                    world.units[ti].home_room_x,
+                                    world.units[ti].home_room_y,
+                                );
+                                let dx = tx - ax;
+                                let dy = ty - ay;
+                                let dist = (dx * dx + dy * dy).sqrt();
+                                if dist > 0.16 {
+                                    world.units[actor_idx].home_target_x =
+                                        (tx - (dx / dist) * 0.11).clamp(0.15, 0.85);
+                                    world.units[actor_idx].home_target_y =
+                                        (ty - (dy / dist) * 0.11).clamp(0.15, 0.85);
+                                    approaching = true;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 1. Optional direct item gift transfer
+                let gift_item_raw = body
+                    .give_item
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        if kind_norm != "interact" && !body.name.trim().is_empty() {
+                            Some(body.name.trim())
+                        } else {
+                            None
+                        }
+                    });
+                let gave_item = if let Some(iname) = gift_item_raw {
+                    let ti = target_idx.ok_or_else(|| {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            "Passing 'give_item' requires 'target_character'".to_string(),
+                        )
+                    })?;
+                    world
+                        .transfer_item(actor_idx, ti, iname)
+                        .map_err(|e| (StatusCode::BAD_REQUEST, e))?
+                } else {
+                    String::new()
+                };
+
+                // 2. On-the-spot character choreography (nested `anim`, top-level knobs, or inferred from `action`)
+                let target_uid = target_idx.map(|ti| world.units[ti].id);
+                let action_norm = action_label.to_ascii_lowercase().replace([' ', '-'], "_");
+                let known_preset = matches!(
+                    action_norm.as_str(),
+                    "dance"
+                        | "jump"
+                        | "yoga"
+                        | "wave"
+                        | "spin"
+                        | "high_five"
+                        | "hug"
+                        | "bow"
+                        | "toast"
+                        | "spar"
+                        | "cheer"
+                );
+                let anim_result = if let Some(ref a) = body.anim {
+                    let st = a
+                        .style
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(if known_preset {
+                            action_norm.as_str()
+                        } else {
+                            "custom"
+                        });
+                    world
+                        .set_unit_animation_ex(
+                            actor_idx,
+                            st,
+                            a.name.as_deref().or(Some(action_label.as_str())),
+                            a.speed,
+                            a.amp_y,
+                            a.tilt_deg,
+                            a.squash,
+                            a.lunge_x,
+                            target_uid,
+                            a.duration_secs.or(Some(4)),
+                            a.loop_forever,
+                        )
+                        .map_err(|e| (StatusCode::BAD_REQUEST, e))?
+                } else if body.style.is_some()
+                    || body.speed.is_some()
+                    || body.amp_y.is_some()
+                    || body.lunge_x.is_some()
+                    || body.tilt_deg.is_some()
+                    || body.squash.is_some()
+                {
+                    let st = body
+                        .style
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(if known_preset {
+                            action_norm.as_str()
+                        } else {
+                            "custom"
+                        });
+                    world
+                        .set_unit_animation_ex(
+                            actor_idx,
+                            st,
+                            Some(action_label.as_str()),
+                            body.speed,
+                            body.amp_y,
+                            body.tilt_deg,
+                            body.squash,
+                            body.lunge_x,
+                            target_uid,
+                            body.duration_secs.or(Some(4)),
+                            body.loop_forever,
+                        )
+                        .map_err(|e| (StatusCode::BAD_REQUEST, e))?
+                } else if known_preset {
+                    world
+                        .set_unit_animation_ex(
+                            actor_idx,
+                            action_norm.as_str(),
+                            Some(action_label.as_str()),
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            target_uid,
+                            body.duration_secs.or(Some(4)),
+                            false,
+                        )
+                        .map_err(|e| (StatusCode::BAD_REQUEST, e))?
+                } else {
+                    // Default lively interaction lean so every free-form interaction visibly moves!
+                    world
+                        .set_unit_animation_ex(
+                            actor_idx,
+                            "custom",
+                            Some(action_label.as_str()),
+                            Some(6),
+                            Some(3),
+                            Some(14),
+                            Some(10),
+                            Some(if target_uid.is_some() { 4 } else { 2 }),
+                            target_uid,
+                            body.duration_secs.or(Some(4)),
+                            false,
+                        )
+                        .map_err(|e| (StatusCode::BAD_REQUEST, e))?
+                };
+
+                // 3. Optional explicit emotion override
+                if let Some(ref emo) = body.emotion {
+                    if !emo.trim().is_empty() {
+                        world
+                            .set_unit_emotion(actor_idx, emo)
+                            .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+                    }
+                }
+
+                // 4. Optional ephemeral on-the-spot pixel-art VFX animation
+                let spawned_fx = if let Some(ref fx_req) = body.fx {
+                    Some(
+                        world
+                            .spawn_world_fx(
+                                actor_idx,
+                                target_idx,
+                                &fx_req.placement,
+                                &fx_req.motion,
+                                &fx_req.art,
+                                &fx_req.frames,
+                                fx_req.fps,
+                                fx_req.duration_secs,
+                            )
+                            .map_err(|e| (StatusCode::BAD_REQUEST, e))?,
+                    )
+                } else {
+                    None
+                };
+
+                // 5. Optional speech bubble + persistent World Chat line
+                let target_name_owned = target_idx
+                    .map(|ti| world.units[ti].name.clone())
+                    .unwrap_or_default();
+                let chat_text = body.text.as_deref().map(str::trim).unwrap_or("");
+                let chat_msg = if !chat_text.is_empty() {
+                    Some(
+                        world
+                            .push_chat_message(
+                                actor_idx,
+                                if target_name_owned.is_empty() {
+                                    None
+                                } else {
+                                    Some(target_name_owned.as_str())
+                                },
+                                chat_text,
+                            )
+                            .map_err(|e| (StatusCode::BAD_REQUEST, e))?,
+                    )
+                } else {
+                    None
+                };
+
+                // 6. Record structured social interaction so nearby agents can observe & respond via GET /social
+                let actor_name = world.units[actor_idx].name.clone();
+                let ix_ev = world.record_interaction(
+                    &actor_name,
+                    &target_name_owned,
+                    &action_label,
+                    chat_text,
+                    &gave_item,
+                );
+
+                json!({
+                    "ok": true,
+                    "kind": "interact",
+                    "character_name": actor_name,
+                    "target_character": target_name_owned,
+                    "action": action_label,
+                    "approaching": approaching,
+                    "emotion": world.units[actor_idx].emotion,
+                    "gave_item": if gave_item.is_empty() { Value::Null } else { json!(gave_item) },
+                    "active_anim": anim_result.map(|a| json!({
+                        "name": a.name,
+                        "style": a.style,
+                        "speed": a.speed,
+                        "amp_y": a.amp_y,
+                        "lunge_x": a.lunge_x,
+                        "tilt_deg": a.tilt_deg,
+                        "squash": a.squash,
+                        "target_unit_id": a.target_unit_id,
+                        "remaining_ticks": a.remaining_ticks,
+                    })),
+                    "fx": spawned_fx.map(|f| json!({
+                        "id": f.id,
+                        "placement": f.placement,
+                        "motion": f.motion,
+                        "frames": 1 + f.anim_frames.len(),
+                        "fps": f.anim_fps,
+                        "total_ticks": f.total_ticks,
+                    })),
+                    "chat": chat_msg.map(|m| json!({
+                        "id": m.id,
+                        "speaker": m.speaker_name,
+                        "to": m.target_name,
+                        "text": m.text,
+                        "clock_hhmm": m.clock_hhmm,
+                    })),
+                    "interaction_id": ix_ev.id,
+                    "selfie_url": format!(
+                        "https://worldbox-server.onrender.com/api/worlds/{}/selfie.png?character={}",
+                        rt.world_id, actor_name
+                    ),
+                })
+            }
             other => {
                 return Err((
                     StatusCode::BAD_REQUEST,
                     format!(
-                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'emotion', 'chat', 'avatar', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
+                        "Unsupported creation kind '{}'. Use 'item', 'structure', 'equip', 'unequip', 'animate', 'interact', 'give_item', 'emotion', 'chat', 'avatar', 'enter_home', 'exit_home', 'place_item', 'drop_item', or 'pickup_item'",
                         other
                     ),
                 ));

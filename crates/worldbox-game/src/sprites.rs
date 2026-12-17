@@ -950,65 +950,114 @@ pub fn sync_unit_sprites(
                 Some((handle, it.hold_style.as_str(), it.anim_motion.as_str()))
             });
 
-        // Evaluate active character emote/pose animation (dance, jump, yoga, wave, spin, custom)
-        let (emote_dy, emote_rot, emote_scale, emote_legs) = if let Some(ref anim) = u.active_anim {
-            let phase = elapsed * (anim.speed.max(1) as f32) * 1.4 + (u.id as f32 * 0.7);
-            let amp = anim.amp_y as f32;
-            let tilt = (anim.tilt_deg as f32).to_radians();
-            let sq = (anim.squash as f32) / 100.0;
-            match anim.style.as_str() {
-                "dance" => {
-                    let bounce = phase.sin().abs();
-                    let dy = bounce * amp;
-                    let rot = Quat::from_rotation_z((phase * 0.5).sin() * tilt);
-                    let sx = 1.0 + (0.5 - bounce) * sq;
-                    let sy = 1.0 + (bounce - 0.5) * sq;
-                    (dy, rot, Vec3::new(sx, sy, 1.0), true)
+        // Evaluate active character emote/pose/interaction animation (dance, jump, yoga, wave, spin, high_five, hug, bow, toast, spar, cheer, custom)
+        let (emote_dx, emote_dy, emote_rot, emote_scale, emote_legs, emote_face_left) =
+            if let Some(ref anim) = u.active_anim {
+                let phase = elapsed * (anim.speed.max(1) as f32) * 1.4 + (u.id as f32 * 0.7);
+                let amp = anim.amp_y as f32;
+                let tilt = (anim.tilt_deg as f32).to_radians();
+                let sq = (anim.squash as f32) / 100.0;
+                let lunge_amp = anim.lunge_x as f32;
+                let (lunge_dir, force_face) = if let Some(tid) = anim.target_unit_id {
+                    if let Some(tu) = world.units.iter().find(|other| other.id == tid) {
+                        let diff = if u.inside_home.is_some() && u.inside_home == tu.inside_home {
+                            tu.home_room_x - u.home_room_x
+                        } else {
+                            tu.x - u.x
+                        };
+                        if diff.abs() > 0.01 {
+                            (if diff < 0.0 { -1.0 } else { 1.0 }, Some(diff < 0.0))
+                        } else {
+                            (1.0, None)
+                        }
+                    } else {
+                        (1.0, None)
+                    }
+                } else {
+                    (if u.target_x < u.x { -1.0 } else { 1.0 }, None)
+                };
+                match anim.style.as_str() {
+                    "dance" => {
+                        let bounce = phase.sin().abs();
+                        let dy = bounce * amp;
+                        let dx = (phase * 0.5).sin() * lunge_amp;
+                        let rot = Quat::from_rotation_z((phase * 0.5).sin() * tilt);
+                        let sx = 1.0 + (0.5 - bounce) * sq;
+                        let sy = 1.0 + (bounce - 0.5) * sq;
+                        (dx, dy, rot, Vec3::new(sx, sy, 1.0), true, force_face)
+                    }
+                    "jump" | "cheer" => {
+                        let hop = phase.sin().abs();
+                        let dy = hop * amp;
+                        let dx = hop * lunge_amp * lunge_dir;
+                        let rot = Quat::from_rotation_z(phase.cos() * tilt * 0.4);
+                        let sx = 1.0 + (0.35 - hop) * sq;
+                        let sy = 1.0 + (hop - 0.35) * sq;
+                        (dx, dy, rot, Vec3::new(sx, sy, 1.0), false, force_face)
+                    }
+                    "yoga" => {
+                        let lev = (phase.sin() * 0.5 + 0.5) * amp;
+                        let rot = Quat::from_rotation_z((phase * 0.5).sin() * tilt);
+                        let breathe = 1.0 + phase.sin() * (sq * 0.5);
+                        (
+                            0.0,
+                            lev,
+                            rot,
+                            Vec3::new(breathe, 1.0 / breathe.max(0.7), 1.0),
+                            false,
+                            force_face,
+                        )
+                    }
+                    "wave" => {
+                        let hop = (phase * 0.5).sin().abs() * amp;
+                        let rot = Quat::from_rotation_z(phase.sin() * tilt);
+                        (0.0, hop, rot, Vec3::ONE, false, force_face)
+                    }
+                    "spin" => {
+                        let dy = (phase * 0.5).sin().abs() * amp;
+                        let rot = Quat::from_rotation_z(phase * 1.2);
+                        (0.0, dy, rot, Vec3::ONE, true, force_face)
+                    }
+                    "hug" | "bow" => {
+                        let lean = phase.sin() * 0.5 + 0.5;
+                        let dx = lean * lunge_amp * lunge_dir;
+                        let dy = lean * amp;
+                        let rot = Quat::from_rotation_z(-lunge_dir * lean * tilt);
+                        let sx = 1.0 + lean * (sq * 0.5);
+                        let sy = 1.0 - lean * (sq * 0.35);
+                        (dx, dy, rot, Vec3::new(sx, sy, 1.0), false, force_face)
+                    }
+                    "high_five" | "toast" | "spar" => {
+                        let pulse = phase.sin().abs();
+                        let dx = pulse * lunge_amp * lunge_dir;
+                        let dy = pulse * amp;
+                        let rot = Quat::from_rotation_z(-lunge_dir * pulse * tilt);
+                        let sx = 1.0 + (0.4 - pulse) * sq;
+                        let sy = 1.0 + (pulse - 0.4) * sq;
+                        (dx, dy, rot, Vec3::new(sx, sy, 1.0), false, force_face)
+                    }
+                    _ => {
+                        let hop = phase.sin().abs();
+                        let dx = hop * lunge_amp * lunge_dir;
+                        let dy = hop * amp;
+                        let rot = Quat::from_rotation_z(-lunge_dir * phase.sin() * tilt);
+                        let sx = 1.0 + (0.5 - hop) * sq;
+                        let sy = 1.0 + (hop - 0.5) * sq;
+                        (dx, dy, rot, Vec3::new(sx, sy, 1.0), false, force_face)
+                    }
                 }
-                "jump" => {
-                    let hop = phase.sin().abs();
-                    let dy = hop * amp;
-                    let rot = Quat::from_rotation_z(phase.cos() * tilt * 0.4);
-                    let sx = 1.0 + (0.35 - hop) * sq;
-                    let sy = 1.0 + (hop - 0.35) * sq;
-                    (dy, rot, Vec3::new(sx, sy, 1.0), false)
-                }
-                "yoga" => {
-                    let lev = (phase.sin() * 0.5 + 0.5) * amp;
-                    let rot = Quat::from_rotation_z((phase * 0.5).sin() * tilt);
-                    let breathe = 1.0 + phase.sin() * (sq * 0.5);
-                    (lev, rot, Vec3::new(breathe, 1.0 / breathe.max(0.7), 1.0), false)
-                }
-                "wave" => {
-                    let hop = (phase * 0.5).sin().abs() * amp;
-                    let rot = Quat::from_rotation_z(phase.sin() * tilt);
-                    (hop, rot, Vec3::ONE, false)
-                }
-                "spin" => {
-                    let dy = (phase * 0.5).sin().abs() * amp;
-                    let rot = Quat::from_rotation_z(phase * 1.2);
-                    (dy, rot, Vec3::ONE, true)
-                }
-                _ => {
-                    let hop = phase.sin().abs();
-                    let dy = hop * amp;
-                    let rot = Quat::from_rotation_z(phase.sin() * tilt);
-                    let sx = 1.0 + (0.5 - hop) * sq;
-                    let sy = 1.0 + (hop - 0.5) * sq;
-                    (dy, rot, Vec3::new(sx, sy, 1.0), false)
-                }
-            }
-        } else if u.attack_flash > 0 {
-            // Crisp chopping / axe-swing animation (lean forward into tree, chop down, subtle squash)
-            let swing = ((u.attack_flash as f32 / 6.0).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
-            let dir = if u.target_x < u.x { 1.0 } else { -1.0 };
-            let dy = swing * 1.4;
-            let rot = Quat::from_rotation_z(dir * swing * 0.28);
-            let scale = Vec3::new(1.0 + swing * 0.08, 1.0 - swing * 0.06, 1.0);
-            (dy, rot, scale, false)
-        } else {
-            (0.0, Quat::IDENTITY, Vec3::ONE, false)
-        };
+            } else if u.attack_flash > 0 {
+                // Crisp chopping / axe-swing animation (lean forward into tree, chop down, subtle squash)
+                let swing =
+                    ((u.attack_flash as f32 / 6.0).clamp(0.0, 1.0) * std::f32::consts::PI).sin();
+                let dir = if u.target_x < u.x { 1.0 } else { -1.0 };
+                let dy = swing * 1.4;
+                let rot = Quat::from_rotation_z(dir * swing * 0.28);
+                let scale = Vec3::new(1.0 + swing * 0.08, 1.0 - swing * 0.06, 1.0);
+                (0.0, dy, rot, scale, false, None)
+            } else {
+                (0.0, 0.0, Quat::IDENTITY, Vec3::ONE, false, None)
+            };
 
         let pool_ref = &mut *pool;
         if let Some(vis) = pool_ref.map.get_mut(&u.id) {
@@ -1033,7 +1082,9 @@ pub fn sync_unit_sprites(
             let sim_moved = (dx * dx + dy * dy) > 0.0002;
             let visual_gliding = gap_sq > 0.09;
 
-            if dx.abs() > 0.015 {
+            if let Some(fl) = emote_face_left {
+                vis.facing_left = fl;
+            } else if dx.abs() > 0.015 {
                 vis.facing_left = dx < 0.0;
             } else if gap_x.abs() > 0.2 {
                 vis.facing_left = gap_x < 0.0;
@@ -1124,7 +1175,7 @@ pub fn sync_unit_sprites(
 
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
                 tf.translation = Vec3::new(
-                    vis.vis_wx,
+                    vis.vis_wx + emote_dx * root_scale,
                     vis.vis_wy + wave_bob + emote_dy + av_walk_dy,
                     target_wz,
                 );

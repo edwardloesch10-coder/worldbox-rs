@@ -155,6 +155,7 @@ fn main() {
         .init_resource::<persist::PersistRes>()
         .init_resource::<buildings::CustomStructurePool>()
         .init_resource::<buildings::WorldItemPool>()
+        .init_resource::<buildings::WorldFxPool>()
         .init_resource::<buildings::TreeVisualPool>()
         .init_resource::<buildings::ExpandedInteriorRes>()
         .init_resource::<ui::InventoryUiRes>()
@@ -195,6 +196,7 @@ fn main() {
                     buildings::sync_expanded_interior,
                     buildings::sync_world_items,
                     sprites::sync_unit_sprites,
+                    buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
                     render::draw_effects_and_gizmos,
                     chat::position_floating_bubble,

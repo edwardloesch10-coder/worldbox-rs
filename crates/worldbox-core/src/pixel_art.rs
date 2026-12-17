@@ -15,6 +15,7 @@
 //!   Spaces are ignored. Short rows auto-pad with transparent `0`; missing trailing rows auto-pad.
 
 pub const MAX_ITEM_ART_DIM: usize = 24;
+pub const MAX_VFX_ART_DIM: usize = 24;
 pub const MAX_AVATAR_ART_DIM: usize = 32;
 pub const MAX_STRUCT_ART_DIM: usize = 48;
 pub const MAX_PALETTE_COLORS: usize = 15;
@@ -469,6 +470,155 @@ pub fn validate_avatar_art(
     }
 
     Ok((base, cleaned, fps))
+}
+
+/// Validates ephemeral interaction VFX placement mode.
+pub fn validate_vfx_placement(raw: &str) -> Result<String, String> {
+    let p = raw.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+    if p.is_empty() {
+        return Ok("between".to_string());
+    }
+    match p.as_str() {
+        "between" | "above_me" | "above_target" | "throw_to_target" | "on_me" | "on_target" => {
+            Ok(p)
+        }
+        other => Err(format!(
+            "Invalid VFX placement '{}'. Allowed: between, above_me, above_target, throw_to_target, on_me, on_target",
+            other
+        )),
+    }
+}
+
+/// Validates ephemeral interaction VFX procedural motion curve.
+pub fn validate_vfx_motion(raw: &str, placement: &str) -> Result<String, String> {
+    let m = raw.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+    if m.is_empty() {
+        let def = match placement {
+            "throw_to_target" => "spin",
+            "above_me" | "above_target" => "float_up",
+            _ => "burst",
+        };
+        return Ok(def.to_string());
+    }
+    match m.as_str() {
+        "none" | "burst" | "float_up" | "bob" | "flicker" | "sway" | "spin" => Ok(m),
+        other => Err(format!(
+            "Invalid VFX motion '{}'. Allowed: none, burst, float_up, bob, flicker, sway, spin",
+            other
+        )),
+    }
+}
+
+/// Strict validator for on-the-spot ephemeral interaction VFX (`8x8`–`16x16` recommended, allowed `6..=24`):
+/// - `>= 8%` and `<= 95%` opaque coverage (airy sparks/stars/hearts allowed; blank frames or solid blocks rejected)
+/// - `>= 2` distinct visible colors
+/// - Optional `0..=3` extra frames of identical `WxH`, distinct from frame 0, with `>= 20%` overlap (or >= 2 shared pixels)
+/// - `fps` in `1..=8` when animated (`0` when static single-frame)
+pub fn validate_vfx_art(
+    base_expr: &str,
+    extra_frames: &[String],
+    fps: u8,
+) -> Result<(PixelArt, Vec<String>, u8), String> {
+    let check_single = |expr: &str| -> Result<PixelArt, String> {
+        let art = parse_pixel_art(expr, MAX_VFX_ART_DIM)?;
+        if art.width < 6 || art.height < 6 {
+            return Err(format!(
+                "VFX {}x{} is too small; minimum is 6x6 (recommended: 8x8 or 12x12)",
+                art.width, art.height
+            ));
+        }
+        let total = art.pixels.len().max(1);
+        let mut opaque = 0usize;
+        let mut unique_colors: Vec<[u8; 4]> = Vec::new();
+        for &px in &art.pixels {
+            if px[3] > 0 {
+                opaque += 1;
+                if !unique_colors.contains(&px) {
+                    unique_colors.push(px);
+                }
+            }
+        }
+        let coverage_pct = (opaque * 100) / total;
+        if coverage_pct < 8 {
+            return Err(format!(
+                "VFX sprite is too empty ({}% opaque pixels; need >=8%)",
+                coverage_pct
+            ));
+        }
+        if coverage_pct > 95 {
+            return Err(format!(
+                "VFX sprite fills {}% of the rectangle — leave transparent margins (`0`) so it pops cleanly",
+                coverage_pct
+            ));
+        }
+        if unique_colors.len() < 2 {
+            return Err(
+                "VFX sprite must use at least 2 distinct colors (e.g. outline/shadow + bright accent)"
+                    .to_string(),
+            );
+        }
+        Ok(art)
+    };
+
+    let base = check_single(base_expr.trim())?;
+    if extra_frames.is_empty() {
+        return Ok((base, Vec::new(), 0));
+    }
+    if extra_frames.len() > MAX_EXTRA_ANIM_FRAMES {
+        return Err(format!(
+            "Too many VFX frames: got {} extra frames (max {} extra = 4 total)",
+            extra_frames.len(),
+            MAX_EXTRA_ANIM_FRAMES
+        ));
+    }
+    let clean_fps = if fps == 0 { 5 } else { fps };
+    if clean_fps > MAX_ANIM_FPS {
+        return Err(format!(
+            "VFX fps {} is too fast; allowed range is 1..={} FPS",
+            clean_fps, MAX_ANIM_FPS
+        ));
+    }
+
+    let base_opaque: usize = base.pixels.iter().filter(|p| p[3] > 0).count().max(1);
+    let mut cleaned = Vec::with_capacity(extra_frames.len());
+    for (idx, raw_frame) in extra_frames.iter().enumerate() {
+        let f_str = raw_frame.trim().to_string();
+        let frame = check_single(&f_str)
+            .map_err(|e| format!("VFX frame {} invalid: {}", idx + 1, e))?;
+        if frame.width != base.width || frame.height != base.height {
+            return Err(format!(
+                "VFX frame {} dimensions {}x{} must match base frame {}x{}",
+                idx + 1,
+                frame.width,
+                frame.height,
+                base.width,
+                base.height
+            ));
+        }
+        if frame.pixels == base.pixels {
+            return Err(format!(
+                "VFX frame {} is identical to frame 0 — animate the spark/motion or omit duplicate frames",
+                idx + 1
+            ));
+        }
+        let overlap = base
+            .pixels
+            .iter()
+            .zip(frame.pixels.iter())
+            .filter(|(a, b)| a[3] > 0 && b[3] > 0)
+            .count();
+        let overlap_pct = (overlap * 100) / base_opaque;
+        if overlap_pct < 20 && overlap < 2 {
+            return Err(format!(
+                "VFX frame {} drifted too far ({}% overlap with frame 0; need >=20% or >=2 shared pixels)",
+                idx + 1,
+                overlap_pct
+            ));
+        }
+        cleaned.push(f_str);
+    }
+
+    Ok((base, cleaned, clean_fps))
 }
 
 #[cfg(test)]

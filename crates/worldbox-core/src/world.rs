@@ -801,6 +801,46 @@ pub struct ChatMessage {
     pub created_tick: u64,
 }
 
+pub const MAX_WORLD_FX: usize = 24;
+pub const MAX_INTERACTIONS: usize = 30;
+
+/// Ephemeral on-the-spot pixel-art VFX animation spawned during an agent interaction
+/// (e.g. high-five spark burst, clinking coffee mugs, floating hearts, sword clash, or tossed orb).
+/// Automatically despawns after `remaining_ticks` reaches 0.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldFx {
+    pub id: u32,
+    pub actor_id: u32,
+    pub target_id: Option<u32>,
+    pub x: f32,
+    pub y: f32,
+    pub to_x: f32,
+    pub to_y: f32,
+    /// Present when the interaction happened inside an enterable house
+    pub inside_home: Option<(usize, usize)>,
+    /// "between" | "above_me" | "above_target" | "throw_to_target" | "on_me" | "on_target"
+    pub placement: String,
+    /// "none" | "burst" | "float_up" | "bob" | "flicker" | "sway" | "spin"
+    pub motion: String,
+    pub art: String,
+    pub anim_frames: Vec<String>,
+    pub anim_fps: u8,
+    pub total_ticks: u16,
+    pub remaining_ticks: u16,
+}
+
+/// Persisted social interaction log entry so nearby AI agents can see who interacted with them and respond freely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InteractionEvent {
+    pub id: u32,
+    pub created_tick: u64,
+    pub from_name: String,
+    pub to_name: String,
+    pub action: String,
+    pub text: String,
+    pub gave_item: String,
+}
+
 /// Unified 2-state spatial cell used on BOTH the World Plane (outdoors)
 /// and every House Interior Plane (indoors).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -912,11 +952,12 @@ pub fn custom_structure_tile_rect(
     Some((x0 as usize, y0 as usize, x1 as usize, y1 as usize))
 }
 
-/// Active procedural emote/pose animation on a character (dance, jump, yoga, wave, spin, or custom).
+/// Active procedural emote/pose/interaction animation on a character
+/// (dance, jump, yoga, wave, spin, high_five, hug, bow, toast, spar, cheer, or custom).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitAnim {
     pub name: String,
-    /// "dance" | "jump" | "yoga" | "wave" | "spin" | "custom"
+    /// "dance" | "jump" | "yoga" | "wave" | "spin" | "high_five" | "hug" | "bow" | "toast" | "spar" | "cheer" | "custom"
     pub style: String,
     /// Cycle speed 1..=10
     pub speed: u8,
@@ -926,11 +967,16 @@ pub struct UnitAnim {
     pub tilt_deg: u8,
     /// Squash & stretch percentage (0..=30)
     pub squash: u8,
+    /// Forward horizontal lunge/lean toward facing/target in world px (0..=12)
+    pub lunge_x: u8,
+    /// Optional partner unit ID to face & lunge toward during paired interactions
+    pub target_unit_id: Option<u32>,
     /// Remaining simulation ticks (u16::MAX = loop until STOP)
     pub remaining_ticks: u16,
 }
 
 impl UnitAnim {
+    #[allow(clippy::too_many_arguments)]
     pub fn from_params(
         style_raw: &str,
         name_opt: Option<&str>,
@@ -941,20 +987,27 @@ impl UnitAnim {
         duration_secs: Option<u16>,
         loop_forever: bool,
     ) -> Result<Option<Self>, String> {
-        let style = style_raw.trim().to_ascii_lowercase();
+        let style = style_raw.trim().to_ascii_lowercase().replace([' ', '-'], "_");
         if style.is_empty() || style == "stop" || style == "none" || style == "idle" {
             return Ok(None);
         }
-        let (def_speed, def_amp, def_tilt, def_squash) = match style.as_str() {
-            "dance" => (6u8, 3u8, 16u8, 14u8),
-            "jump" => (5, 9, 6, 20),
-            "yoga" => (2, 4, 8, 6),
-            "wave" => (7, 2, 22, 8),
-            "spin" => (6, 3, 45, 10),
-            "custom" => (4, 4, 12, 10),
+        // (speed, amp_y, tilt_deg, squash, lunge_x)
+        let (def_speed, def_amp, def_tilt, def_squash, def_lunge) = match style.as_str() {
+            "dance" => (6u8, 3u8, 16u8, 14u8, 0u8),
+            "jump" => (5, 9, 6, 20, 0),
+            "yoga" => (2, 4, 8, 6, 0),
+            "wave" => (7, 2, 22, 8, 0),
+            "spin" => (6, 3, 45, 10, 0),
+            "high_five" => (7, 6, 15, 16, 5),
+            "hug" => (3, 2, 10, 12, 6),
+            "bow" => (3, 0, 28, 6, 3),
+            "toast" => (5, 3, 14, 8, 4),
+            "spar" => (9, 4, 24, 14, 8),
+            "cheer" => (8, 7, 14, 18, 1),
+            "custom" => (4, 4, 12, 10, 0),
             other => {
                 return Err(format!(
-                    "Invalid character animation style '{}'. Allowed: dance, jump, yoga, wave, spin, custom, stop",
+                    "Invalid character animation style '{}'. Allowed: dance, jump, yoga, wave, spin, high_five, hug, bow, toast, spar, cheer, custom, stop",
                     other
                 ));
             }
@@ -995,8 +1048,25 @@ impl UnitAnim {
             amp_y,
             tilt_deg,
             squash,
+            lunge_x: def_lunge,
+            target_unit_id: None,
             remaining_ticks,
         }))
+    }
+
+    pub fn with_lunge(
+        mut self,
+        lunge_x_opt: Option<u8>,
+        target_unit_id: Option<u32>,
+    ) -> Result<Self, String> {
+        if let Some(lx) = lunge_x_opt {
+            if lx > 12 {
+                return Err(format!("Animation lunge_x {} out of range 0..=12", lx));
+            }
+            self.lunge_x = lx;
+        }
+        self.target_unit_id = target_unit_id;
+        Ok(self)
     }
 }
 
@@ -1516,6 +1586,8 @@ pub struct World {
     pub custom_structures: Vec<CustomStructure>,
     pub world_items: Vec<WorldItem>,
     pub chat_messages: Vec<ChatMessage>,
+    pub world_fx: Vec<WorldFx>,
+    pub interactions: Vec<InteractionEvent>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
     pub(crate) next_unit_id: u32,
@@ -1692,6 +1764,8 @@ impl World {
             custom_structures: Vec::new(),
             world_items: Vec::new(),
             chat_messages: Vec::new(),
+            world_fx: Vec::new(),
+            interactions: Vec::new(),
             victory: None,
             tick_count: 0,
             next_unit_id: 1,
@@ -2837,7 +2911,7 @@ impl World {
         Ok(Some(found))
     }
 
-    /// Sets or stops a character's active emote/pose animation (`dance`, `jump`, `yoga`, `wave`, `spin`, `custom`, `stop`).
+    /// Sets or stops a character's active emote/pose animation (`dance`, `jump`, `yoga`, `wave`, `spin`, `high_five`, `hug`, `bow`, `toast`, `spar`, `cheer`, `custom`, `stop`).
     #[allow(clippy::too_many_arguments)]
     pub fn set_unit_animation(
         &mut self,
@@ -2851,10 +2925,42 @@ impl World {
         duration_secs: Option<u16>,
         loop_forever: bool,
     ) -> Result<Option<UnitAnim>, String> {
+        self.set_unit_animation_ex(
+            unit_idx,
+            style,
+            name,
+            speed,
+            amp_y,
+            tilt_deg,
+            squash,
+            None,
+            None,
+            duration_secs,
+            loop_forever,
+        )
+    }
+
+    /// Extended animation setter supporting forward `lunge_x` (0..=12 px) and optional `target_unit_id`
+    /// so paired agent interactions lean/bump smoothly toward each other.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_unit_animation_ex(
+        &mut self,
+        unit_idx: usize,
+        style: &str,
+        name: Option<&str>,
+        speed: Option<u8>,
+        amp_y: Option<u8>,
+        tilt_deg: Option<u8>,
+        squash: Option<u8>,
+        lunge_x: Option<u8>,
+        target_unit_id: Option<u32>,
+        duration_secs: Option<u16>,
+        loop_forever: bool,
+    ) -> Result<Option<UnitAnim>, String> {
         if unit_idx >= self.units.len() {
             return Err("Unit not found".to_string());
         }
-        let anim = UnitAnim::from_params(
+        let anim = match UnitAnim::from_params(
             style,
             name,
             speed,
@@ -2863,13 +2969,18 @@ impl World {
             squash,
             duration_secs,
             loop_forever,
-        )?;
+        )? {
+            Some(a) => Some(a.with_lunge(lunge_x, target_unit_id)?),
+            None => None,
+        };
         self.units[unit_idx].active_anim = anim.clone();
         if let Some(ref a) = anim {
             self.units[unit_idx].emotion = match a.style.as_str() {
-                "dance" | "jump" | "spin" => "excited".to_string(),
+                "dance" | "jump" | "spin" | "high_five" | "cheer" | "toast" => "excited".to_string(),
+                "hug" => "love".to_string(),
                 "yoga" => "chill".to_string(),
-                "wave" => "happy".to_string(),
+                "wave" | "bow" => "happy".to_string(),
+                "spar" => "focused".to_string(),
                 _ => self.units[unit_idx].emotion.clone(),
             };
         }
@@ -3003,6 +3114,176 @@ impl World {
             ));
         }
         Ok(msg)
+    }
+
+    /// Transfers 1 unit of a custom item directly from `from_idx`'s inventory to `to_idx`'s 4x4 inventory.
+    pub fn transfer_item(
+        &mut self,
+        from_idx: usize,
+        to_idx: usize,
+        item_name: &str,
+    ) -> Result<String, String> {
+        if from_idx >= self.units.len() || to_idx >= self.units.len() {
+            return Err("Character not found".to_string());
+        }
+        if from_idx == to_idx {
+            return Err("Cannot give an item to yourself".to_string());
+        }
+        let wanted = item_name.trim();
+        if wanted.is_empty() {
+            return Err("Item name cannot be empty".to_string());
+        }
+        let pos = self.units[from_idx]
+            .custom_items
+            .iter()
+            .position(|it| it.name.eq_ignore_ascii_case(wanted))
+            .ok_or_else(|| format!("Item '{}' not found in sender's inventory", wanted))?;
+
+        let sample = self.units[from_idx].custom_items[pos].clone();
+        // Check recipient space before mutating sender
+        let target_existing = self.units[to_idx]
+            .custom_items
+            .iter()
+            .position(|it| it.name.eq_ignore_ascii_case(&sample.name));
+        if target_existing.is_none()
+            && self.units[to_idx].custom_items.len() >= MAX_CUSTOM_ITEMS_PER_UNIT
+        {
+            return Err(format!(
+                "{}'s 4x4 inventory is full (max {} slots)",
+                self.units[to_idx].name, MAX_CUSTOM_ITEMS_PER_UNIT
+            ));
+        }
+
+        // Decrement/remove from sender
+        let removed_id = sample.id;
+        if self.units[from_idx].custom_items[pos].qty > 1 {
+            self.units[from_idx].custom_items[pos].qty -= 1;
+        } else {
+            self.units[from_idx].custom_items.remove(pos);
+            if self.units[from_idx].held_item_id == Some(removed_id) {
+                self.units[from_idx].held_item_id = None;
+            }
+        }
+
+        // Stack or insert into recipient
+        if let Some(ti) = target_existing {
+            let slot = &mut self.units[to_idx].custom_items[ti];
+            slot.qty = slot.qty.saturating_add(1).min(64);
+        } else {
+            let new_id = self.next_custom_id;
+            self.next_custom_id = self.next_custom_id.saturating_add(1);
+            let mut copy = sample.clone();
+            copy.id = new_id;
+            copy.qty = 1;
+            self.units[to_idx].custom_items.push(copy);
+        }
+        Ok(sample.name)
+    }
+
+    /// Spawns an ephemeral on-the-spot animated pixel-art VFX (`8x8`–`16x16` recommended, 1..=15s).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_world_fx(
+        &mut self,
+        actor_idx: usize,
+        target_idx: Option<usize>,
+        placement_raw: &str,
+        motion_raw: &str,
+        art_expr: &str,
+        extra_frames: &[String],
+        fps: u8,
+        duration_secs: Option<u16>,
+    ) -> Result<WorldFx, String> {
+        if actor_idx >= self.units.len() {
+            return Err("Actor character not found".to_string());
+        }
+        let placement = crate::pixel_art::validate_vfx_placement(placement_raw)?;
+        let motion = crate::pixel_art::validate_vfx_motion(motion_raw, &placement)?;
+        let (_base, clean_frames, clean_fps) =
+            crate::pixel_art::validate_vfx_art(art_expr, extra_frames, fps)?;
+
+        let actor = &self.units[actor_idx];
+        let target = target_idx.and_then(|ti| self.units.get(ti));
+        let (x, y) = if actor.inside_home.is_some() {
+            (actor.home_room_x, actor.home_room_y)
+        } else {
+            (actor.x, actor.y)
+        };
+        let (to_x, to_y) = if let Some(t) = target {
+            if actor.inside_home.is_some() && t.inside_home == actor.inside_home {
+                (t.home_room_x, t.home_room_y)
+            } else if actor.inside_home.is_none() && t.inside_home.is_none() {
+                (t.x, t.y)
+            } else {
+                (x, y)
+            }
+        } else {
+            (x, y)
+        };
+
+        let secs = duration_secs.unwrap_or(4).clamp(1, 15);
+        let total_ticks = secs.saturating_mul(20); // 20 ticks/sec at 1x
+        let id = self.next_custom_id;
+        self.next_custom_id = self.next_custom_id.saturating_add(1);
+
+        let fx = WorldFx {
+            id,
+            actor_id: actor.id,
+            target_id: target.map(|t| t.id),
+            x,
+            y,
+            to_x,
+            to_y,
+            inside_home: actor.inside_home,
+            placement,
+            motion,
+            art: art_expr.trim().to_string(),
+            anim_frames: clean_frames,
+            anim_fps: clean_fps,
+            total_ticks,
+            remaining_ticks: total_ticks,
+        };
+        self.world_fx.push(fx.clone());
+        if self.world_fx.len() > MAX_WORLD_FX {
+            let excess = self.world_fx.len() - MAX_WORLD_FX;
+            self.world_fx.drain(0..excess);
+        }
+        Ok(fx)
+    }
+
+    /// Records a structured agent-to-agent interaction in the persistent social feed (`GET /social`).
+    pub fn record_interaction(
+        &mut self,
+        from_name: &str,
+        to_name: &str,
+        action: &str,
+        text: &str,
+        gave_item: &str,
+    ) -> InteractionEvent {
+        let id = self.next_custom_id;
+        self.next_custom_id = self.next_custom_id.saturating_add(1);
+        let ev = InteractionEvent {
+            id,
+            created_tick: self.tick_count,
+            from_name: from_name.trim().chars().take(32).collect(),
+            to_name: to_name.trim().chars().take(32).collect(),
+            action: action.trim().chars().take(32).collect(),
+            text: text.trim().chars().take(crate::agent::MAX_SAY_LENGTH).collect(),
+            gave_item: gave_item.trim().chars().take(32).collect(),
+        };
+        self.interactions.push(ev.clone());
+        if self.interactions.len() > MAX_INTERACTIONS {
+            let excess = self.interactions.len() - MAX_INTERACTIONS;
+            self.interactions.drain(0..excess);
+        }
+        let summary = if !ev.gave_item.is_empty() && !ev.to_name.is_empty() {
+            format!("{} gave {} to {} ({})", ev.from_name, ev.gave_item, ev.to_name, ev.action)
+        } else if !ev.to_name.is_empty() {
+            format!("{} did '{}' with {}", ev.from_name, ev.action, ev.to_name)
+        } else {
+            format!("{} performed '{}'", ev.from_name, ev.action)
+        };
+        self.push_event(summary);
+        ev
     }
 
     /// Returns the enterable custom house (with non-empty `interior_art`) at tile `(x, y)`, if any.
@@ -4571,6 +4852,13 @@ impl World {
         self.step_units();
         self.step_dragons();
         self.step_kingdoms();
+
+        if !self.world_fx.is_empty() {
+            for fx in &mut self.world_fx {
+                fx.remaining_ticks = fx.remaining_ticks.saturating_sub(1);
+            }
+            self.world_fx.retain(|fx| fx.remaining_ticks > 0);
+        }
     }
 
     fn detonate_tnt(&mut self, cx: usize, cy: usize) {
@@ -10451,6 +10739,127 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn multi_agent_interaction_vfx_gift_and_snapshot_v14_roundtrip() {
+        let mut world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
+        let (sx, sy) = world.village_square_tile();
+        let a_id = world
+            .spawn_unit(Race::Human, sx as f32 + 0.5, sy as f32 + 0.5, Traits::default())
+            .unwrap();
+        let b_id = world
+            .spawn_unit(Race::Elf, sx as f32 + 2.0, sy as f32 + 0.5, Traits::default())
+            .unwrap();
+        let ai = world.units.iter().position(|u| u.id == a_id).unwrap();
+        let bi = world.units.iter().position(|u| u.id == b_id).unwrap();
+        world.units[ai].name = "Muse".to_string();
+        world.units[bi].name = "Bob".to_string();
+
+        // Give Muse an item and transfer 1 unit to Bob
+        let cup_art = "8x8|#1a1c24,#ffffff,#8b5a2b|symx:0*4/01*3/0133/0133/0122/0122/0011/0*4";
+        world
+            .give_custom_item(
+                ai,
+                "Espresso".to_string(),
+                "food".to_string(),
+                "Hot village coffee".to_string(),
+                2,
+                cup_art.to_string(),
+                "mascot".to_string(),
+                true,
+                Vec::new(),
+                0,
+                "none".to_string(),
+            )
+            .unwrap();
+        let transferred = world.transfer_item(ai, bi, "Espresso").unwrap();
+        assert_eq!(transferred, "Espresso");
+        assert_eq!(world.units[ai].custom_items[0].qty, 1);
+        assert_eq!(world.units[bi].custom_items.len(), 1);
+        assert_eq!(world.units[bi].custom_items[0].name, "Espresso");
+
+        // On-the-spot high_five choreography with lunge_x + partner targeting
+        let anim = world
+            .set_unit_animation_ex(
+                ai,
+                "high_five",
+                Some("high_five"),
+                Some(7),
+                Some(6),
+                Some(15),
+                Some(16),
+                Some(5),
+                Some(b_id),
+                Some(3),
+                false,
+            )
+            .unwrap()
+            .expect("high_five anim");
+        assert_eq!(anim.lunge_x, 5);
+        assert_eq!(anim.target_unit_id, Some(b_id));
+        assert_eq!(world.units[ai].emotion, "excited");
+
+        // Reject out-of-range lunge_x
+        assert!(world
+            .set_unit_animation_ex(ai, "custom", None, None, None, None, None, Some(20), None, Some(3), false)
+            .is_err());
+
+        // Validate all 3 SKILL.md Step 13 VFX examples (spark burst, thrown orb, floating hearts)
+        let orb0 = "8x8|#1a1c24,#38bdf8,#e0f2fe|symx:0*2 1*2/0 1 2 3/1 2 3 3/1 2 2 3/1 2 2 2/1 2 2 2/0 1 2 2/0*2 1*2";
+        let orb1 = "8x8|#1a1c24,#38bdf8,#e0f2fe|symx:0*2 1*2/0 1 3 2/1 3 2 2/1 2 3 3/1 2 3 2/1 2 2 2/0 1 2 2/0*2 1*2";
+        crate::pixel_art::validate_vfx_art(orb0, &[orb1.to_string()], 6).expect("SKILL.md orb VFX");
+        let heart0 = "8x8|#1a1c24,#ff4d6d,#ffb3c1|symx:0*4/0 1*2 0/1 2 3 1/1 2 2 2/0 1 2 2/0*2 1 2/0*3 1/0*4";
+        let heart1 = "8x8|#1a1c24,#ff4d6d,#ffb3c1|symx:0 1*2 0/1 2 3 1/1 2 2 2/0 1 2 2/0*2 1 2/0*3 1/0*4/0*4";
+        crate::pixel_art::validate_vfx_art(heart0, &[heart1.to_string()], 4).expect("SKILL.md heart VFX");
+
+        // On-the-spot 2-frame ephemeral spark burst VFX
+        let fx0 = "8x8|#1a1c24,#ffe066,#ffffff|symx:0*3 1/0*2 1 2/0 1 2 3/1 2 3 3/1 2 3 3/0 1 2 3/0*2 1 2/0*3 1";
+        let fx1 = "8x8|#1a1c24,#ffe066,#ffffff|symx:0*2 2 1/0 2 3 2/2 3 3 3/1 3 2 3/1 3 2 3/2 3 3 3/0 2 3 2/0*2 2 1";
+        let fx = world
+            .spawn_world_fx(ai, Some(bi), "between", "burst", fx0, &[fx1.to_string()], 6, Some(2))
+            .unwrap();
+        assert_eq!(fx.placement, "between");
+        assert_eq!(fx.motion, "burst");
+        assert_eq!(fx.anim_frames.len(), 1);
+        assert_eq!(fx.remaining_ticks, 40);
+
+        // Reject duplicate VFX frame and invalid placement
+        assert!(world
+            .spawn_world_fx(ai, Some(bi), "between", "burst", fx0, &[fx0.to_string()], 6, Some(2))
+            .is_err());
+        assert!(world
+            .spawn_world_fx(ai, Some(bi), "mars", "burst", fx0, &[], 0, Some(2))
+            .is_err());
+
+        // Record structured interaction
+        let ix = world.record_interaction("Muse", "Bob", "high_five", "Nice build!", "Espresso");
+        assert_eq!(ix.from_name, "Muse");
+        assert_eq!(ix.to_name, "Bob");
+        assert_eq!(world.interactions.len(), 1);
+
+        // Snapshot v14 preserves active_anim.lunge_x, target_unit_id, world_fx, and interactions
+        let snap = world.to_snapshot_b64();
+        let restored = World::from_snapshot_b64(&snap).expect("decode snapshot v14");
+        let r_muse = restored.units.iter().find(|u| u.name == "Muse").unwrap();
+        let r_anim = r_muse.active_anim.as_ref().expect("restored active_anim");
+        assert_eq!(r_anim.lunge_x, 5);
+        assert_eq!(r_anim.target_unit_id, Some(b_id));
+        assert_eq!(restored.world_fx.len(), 1);
+        assert_eq!(restored.world_fx[0].placement, "between");
+        assert_eq!(restored.world_fx[0].anim_frames.len(), 1);
+        assert_eq!(restored.interactions.len(), 1);
+        assert_eq!(restored.interactions[0].gave_item, "Espresso");
+
+        // Ephemeral WorldFx auto-expires cleanly after total_ticks simulation ticks
+        let mut ticking = restored;
+        for _ in 0..45 {
+            ticking.tick();
+        }
+        assert!(
+            ticking.world_fx.is_empty(),
+            "ephemeral VFX must auto-expire after duration_secs"
+        );
     }
 }
 

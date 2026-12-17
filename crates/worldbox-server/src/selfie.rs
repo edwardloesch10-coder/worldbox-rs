@@ -684,6 +684,86 @@ pub fn render_world_selfie_png(
                 }
             }
 
+            // Ephemeral on-the-spot indoor interaction VFX
+            for fx in &world.world_fx {
+                if fx.inside_home != Some((hx, hy)) {
+                    continue;
+                }
+                let total_f = 1 + fx.anim_frames.len();
+                let fi = if total_f > 1 && fx.anim_fps > 0 {
+                    (world.tick_count as usize + fx.id as usize) % total_f
+                } else {
+                    0
+                };
+                let expr = if fi == 0 {
+                    &fx.art
+                } else {
+                    &fx.anim_frames[fi - 1]
+                };
+                let Ok(art) = parse_pixel_art(expr, worldbox_core::MAX_VFX_ART_DIM) else {
+                    continue;
+                };
+                let ax = world
+                    .units
+                    .iter()
+                    .find(|u| u.id == fx.actor_id && u.inside_home == Some((hx, hy)))
+                    .map(|u| u.home_room_x)
+                    .unwrap_or(fx.x);
+                let ay = world
+                    .units
+                    .iter()
+                    .find(|u| u.id == fx.actor_id && u.inside_home == Some((hx, hy)))
+                    .map(|u| u.home_room_y)
+                    .unwrap_or(fx.y);
+                let tx = fx
+                    .target_id
+                    .and_then(|tid| {
+                        world
+                            .units
+                            .iter()
+                            .find(|u| u.id == tid && u.inside_home == Some((hx, hy)))
+                            .map(|u| u.home_room_x)
+                    })
+                    .unwrap_or(fx.to_x);
+                let ty = fx
+                    .target_id
+                    .and_then(|tid| {
+                        world
+                            .units
+                            .iter()
+                            .find(|u| u.id == tid && u.inside_home == Some((hx, hy)))
+                            .map(|u| u.home_room_y)
+                    })
+                    .unwrap_or(fx.to_y);
+                let progress = 1.0
+                    - (fx.remaining_ticks as f32 / fx.total_ticks.max(1) as f32).clamp(0.0, 1.0);
+                let (rx, ry, y_lift) = match fx.placement.as_str() {
+                    "between" => ((ax + tx) * 0.5, (ay + ty) * 0.5, 16),
+                    "above_me" => (ax, ay, 34),
+                    "above_target" => (tx, ty, 34),
+                    "on_me" => (ax, ay, 14),
+                    "on_target" => (tx, ty, 14),
+                    "throw_to_target" => {
+                        let arc = (progress * std::f32::consts::PI).sin() * 26.0;
+                        (ax + (tx - ax) * progress, ay + (ty - ay) * progress, 16 + arc as i32)
+                    }
+                    _ => ((ax + tx) * 0.5, (ay + ty) * 0.5, 16),
+                };
+                let fx_px = 34;
+                let sx = rx0 + (rx * rw as f32).round() as i32 - fx_px / 2;
+                let sy = ry0 + (ry * rh as f32).round() as i32 - y_lift - fx_px / 2;
+                canvas.blit_nearest(
+                    &art.pixels,
+                    art.width,
+                    art.height,
+                    sx,
+                    sy,
+                    fx_px,
+                    fx_px,
+                    VIEW_H as i32,
+                );
+            }
+
             // Bottom Polaroid caption bar
             canvas.fill_rect(0, VIEW_H as i32, IMG_W as i32, CAPTION_H as i32, [22, 24, 32, 255]);
             canvas.fill_rect(0, VIEW_H as i32, IMG_W as i32, 2, [255, 198, 72, 255]);
@@ -967,6 +1047,89 @@ pub fn render_world_selfie_png(
         if (gy as f32) > cam_ty {
             draw_tree(&mut canvas, gx, gy);
         }
+    }
+
+    // 5b. Active ephemeral on-the-spot interaction VFX outdoors
+    for fx in &world.world_fx {
+        if fx.inside_home.is_some() {
+            continue;
+        }
+        let total_f = 1 + fx.anim_frames.len();
+        let fi = if total_f > 1 && fx.anim_fps > 0 {
+            (world.tick_count as usize + fx.id as usize) % total_f
+        } else {
+            0
+        };
+        let expr = if fi == 0 {
+            &fx.art
+        } else {
+            &fx.anim_frames[fi - 1]
+        };
+        let Ok(art) = parse_pixel_art(expr, worldbox_core::MAX_VFX_ART_DIM) else {
+            continue;
+        };
+        let ax = world
+            .units
+            .iter()
+            .find(|u| u.id == fx.actor_id && u.inside_home.is_none())
+            .map(|u| u.x)
+            .unwrap_or(fx.x);
+        let ay = world
+            .units
+            .iter()
+            .find(|u| u.id == fx.actor_id && u.inside_home.is_none())
+            .map(|u| u.y)
+            .unwrap_or(fx.y);
+        let tx = fx
+            .target_id
+            .and_then(|tid| {
+                world
+                    .units
+                    .iter()
+                    .find(|u| u.id == tid && u.inside_home.is_none())
+                    .map(|u| u.x)
+            })
+            .unwrap_or(fx.to_x);
+        let ty = fx
+            .target_id
+            .and_then(|tid| {
+                world
+                    .units
+                    .iter()
+                    .find(|u| u.id == tid && u.inside_home.is_none())
+                    .map(|u| u.y)
+            })
+            .unwrap_or(fx.to_y);
+        let progress =
+            1.0 - (fx.remaining_ticks as f32 / fx.total_ticks.max(1) as f32).clamp(0.0, 1.0);
+        let (wx, wy, lift_tiles) = match fx.placement.as_str() {
+            "between" => ((ax + tx) * 0.5, (ay + ty) * 0.5, 0.55),
+            "above_me" => (ax, ay, 1.25 + progress * 0.35),
+            "above_target" => (tx, ty, 1.25 + progress * 0.35),
+            "on_me" => (ax, ay, 0.45),
+            "on_target" => (tx, ty, 0.45),
+            "throw_to_target" => {
+                let arc = (progress * std::f32::consts::PI).sin() * 1.1;
+                (
+                    ax + (tx - ax) * progress,
+                    ay + (ty - ay) * progress,
+                    0.5 + arc,
+                )
+            }
+            _ => ((ax + tx) * 0.5, (ay + ty) * 0.5, 0.55),
+        };
+        let (sx, sy) = to_screen(wx, wy - lift_tiles);
+        let dim = (1.15 * px_per_tile).round() as i32;
+        canvas.blit_nearest(
+            &art.pixels,
+            art.width,
+            art.height,
+            sx - dim / 2,
+            sy - dim / 2,
+            dim,
+            dim,
+            VIEW_H as i32,
+        );
     }
 
     // 6. Polaroid bottom caption bar

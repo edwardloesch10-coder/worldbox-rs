@@ -1481,6 +1481,254 @@ pub fn sync_world_items(
     }
 }
 
+/// Pool of ephemeral on-the-spot interaction VFX sprites (`WorldFx`), synced at 60 FPS.
+#[derive(Resource, Default)]
+pub struct WorldFxPool {
+    /// fx.id -> (root_entity, sprite_entity, first_seen_elapsed_secs)
+    pub map: HashMap<u32, (Entity, Entity, f32)>,
+    /// art_expr -> cached crisp nearest-neighbor Bevy texture
+    pub image_cache: HashMap<String, Handle<Image>>,
+}
+
+/// Renders all active ephemeral on-the-spot interaction VFX (`between`, `above_me`, `above_target`,
+/// `throw_to_target`, `on_me`, `on_target`) both outdoors and inside Expanded Interior Mode at 60 FPS.
+pub fn sync_world_fx(
+    time: Res<Time>,
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    mut images: ResMut<Assets<Image>>,
+    mut pool: ResMut<WorldFxPool>,
+    mut sp_q: Query<&mut Sprite>,
+    mut tf_q: Query<&mut Transform>,
+    mut vis_q: Query<&mut Visibility>,
+) {
+    let world = &sandbox.world;
+    let elapsed = time.elapsed_secs();
+    let expanded_home = active_expanded_home(&sandbox);
+    let alive_ids: HashSet<u32> = world.world_fx.iter().map(|f| f.id).collect();
+
+    let mut to_remove = Vec::new();
+    for (&id, &(root_e, _, _)) in &pool.map {
+        if !alive_ids.contains(&id) {
+            commands.entity(root_e).despawn_recursive();
+            to_remove.push(id);
+        }
+    }
+    for id in to_remove {
+        pool.map.remove(&id);
+    }
+
+    for fx in &world.world_fx {
+        let first_seen = pool
+            .map
+            .get(&fx.id)
+            .map(|&(_, _, t0)| t0)
+            .unwrap_or(elapsed);
+        let duration_secs = (fx.total_ticks.max(1) as f32 / 20.0).max(0.25);
+        let local_age = (elapsed - first_seen).max(0.0);
+        let server_progress =
+            1.0 - (fx.remaining_ticks as f32 / fx.total_ticks.max(1) as f32).clamp(0.0, 1.0);
+        // Smooth 60 FPS progress blending local elapsed age with authoritative server progress
+        let progress = (local_age / duration_secs).max(server_progress).clamp(0.0, 1.0);
+
+        let (ax, ay) = world
+            .units
+            .iter()
+            .find(|u| u.id == fx.actor_id && u.inside_home == fx.inside_home)
+            .map(|u| {
+                if fx.inside_home.is_some() {
+                    (u.home_room_x, u.home_room_y)
+                } else {
+                    (u.x, u.y)
+                }
+            })
+            .unwrap_or((fx.x, fx.y));
+        let (tx, ty) = fx
+            .target_id
+            .and_then(|tid| {
+                world
+                    .units
+                    .iter()
+                    .find(|u| u.id == tid && u.inside_home == fx.inside_home)
+                    .map(|u| {
+                        if fx.inside_home.is_some() {
+                            (u.home_room_x, u.home_room_y)
+                        } else {
+                            (u.x, u.y)
+                        }
+                    })
+            })
+            .unwrap_or((fx.to_x, fx.to_y));
+
+        let (base_pos, z, base_size, visible, lift_scale) = if let Some((hx, hy)) = fx.inside_home
+        {
+            let is_expanded = expanded_home == Some((hx, hy));
+            let is_open = !is_expanded && expanded_home.is_none() && is_home_open(&sandbox, hx, hy);
+            if is_expanded {
+                let p_a = indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, ax, ay);
+                let p_t = indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, tx, ty);
+                let (p, extra_y) = match fx.placement.as_str() {
+                    "between" => ((p_a + p_t) * 0.5, 16.0),
+                    "above_me" => (p_a, 38.0),
+                    "above_target" => (p_t, 38.0),
+                    "on_me" => (p_a, 12.0),
+                    "on_target" => (p_t, 12.0),
+                    "throw_to_target" => {
+                        let arc = (progress * std::f32::consts::PI).sin() * 44.0;
+                        (p_a.lerp(p_t, progress), 14.0 + arc)
+                    }
+                    _ => ((p_a + p_t) * 0.5, 16.0),
+                };
+                (p + Vec2::new(0.0, extra_y), 21.8, Vec2::splat(34.0), true, 2.4)
+            } else if is_open {
+                let p_a = indoor_unit_world_pos_for_world(world, hx, hy, ax, ay);
+                let p_t = indoor_unit_world_pos_for_world(world, hx, hy, tx, ty);
+                let p = match fx.placement.as_str() {
+                    "above_me" | "on_me" => p_a + Vec2::new(0.0, 9.0),
+                    "above_target" | "on_target" => p_t + Vec2::new(0.0, 9.0),
+                    "throw_to_target" => {
+                        let arc = (progress * std::f32::consts::PI).sin() * 14.0;
+                        p_a.lerp(p_t, progress) + Vec2::new(0.0, 6.0 + arc)
+                    }
+                    _ => (p_a + p_t) * 0.5 + Vec2::new(0.0, 7.0),
+                };
+                (p, 3.2, Vec2::splat(13.0), true, 1.0)
+            } else {
+                (Vec2::ZERO, 3.2, Vec2::splat(13.0), false, 1.0)
+            }
+        } else if expanded_home.is_some() {
+            (Vec2::ZERO, 4.2, Vec2::splat(14.0), false, 1.0)
+        } else {
+            let p_a = tile_to_world_pos(ax, ay);
+            let p_t = tile_to_world_pos(tx, ty);
+            let (p, extra_y) = match fx.placement.as_str() {
+                "between" => ((p_a + p_t) * 0.5, 8.0),
+                "above_me" => (p_a, 15.0),
+                "above_target" => (p_t, 15.0),
+                "on_me" => (p_a, 6.0),
+                "on_target" => (p_t, 6.0),
+                "throw_to_target" => {
+                    let arc = (progress * std::f32::consts::PI).sin() * 18.0;
+                    (p_a.lerp(p_t, progress), 6.5 + arc)
+                }
+                _ => ((p_a + p_t) * 0.5, 8.0),
+            };
+            (p + Vec2::new(0.0, extra_y), 4.2, Vec2::splat(14.5), true, 1.0)
+        };
+
+        let total_frames = 1 + fx.anim_frames.len();
+        let frame_expr: &str = if total_frames > 1 && fx.anim_fps > 0 {
+            let fi = ((elapsed * fx.anim_fps as f32) as usize) % total_frames;
+            if fi == 0 {
+                &fx.art
+            } else {
+                &fx.anim_frames[fi - 1]
+            }
+        } else {
+            &fx.art
+        };
+
+        let img = if let Some(h) = pool.image_cache.get(frame_expr) {
+            h.clone()
+        } else if let Some(h) =
+            pixel_art_to_image(&mut images, frame_expr, worldbox_core::MAX_VFX_ART_DIM)
+        {
+            pool.image_cache.insert(frame_expr.to_string(), h.clone());
+            h
+        } else {
+            continue;
+        };
+
+        let phase = elapsed + fx.id as f32 * 0.6;
+        let (off_x, off_y, rot_z, scale) = match fx.motion.as_str() {
+            "burst" => {
+                // Elastic pop-in + gentle shimmer + crisp tail settle
+                let pop = if progress < 0.2 {
+                    0.55 + (progress / 0.2) * 0.7
+                } else {
+                    1.0 + (phase * 7.5).sin() * 0.12
+                };
+                let fade_s = if progress > 0.85 {
+                    ((1.0 - progress) / 0.15).clamp(0.25, 1.0)
+                } else {
+                    1.0
+                };
+                (0.0, (phase * 6.0).sin() * 0.9 * lift_scale, (phase * 3.0).sin() * 0.12, Vec3::splat(pop * fade_s))
+            }
+            "float_up" => {
+                let drift_x = (phase * 3.4).sin() * 2.2 * lift_scale;
+                let drift_y = progress * 12.0 * lift_scale;
+                let s = if progress > 0.8 {
+                    ((1.0 - progress) / 0.2).clamp(0.3, 1.0)
+                } else {
+                    1.0
+                };
+                (drift_x, drift_y, (phase * 2.4).sin() * 0.10, Vec3::splat(s))
+            }
+            "bob" => (0.0, (phase * 4.5).sin() * 2.0 * lift_scale, 0.0, Vec3::ONE),
+            "flicker" => (
+                0.0,
+                0.0,
+                0.0,
+                Vec3::new(1.0, 1.0 + (phase * 14.0).sin() * 0.14, 1.0),
+            ),
+            "sway" => (0.0, 0.0, (phase * 3.6).sin() * 0.22, Vec3::ONE),
+            "spin" => (0.0, 0.0, phase * 5.2, Vec3::ONE),
+            _ => (0.0, 0.0, 0.0, Vec3::ONE),
+        };
+
+        if let Some(&(root_e, sprite_e, _)) = pool.map.get(&fx.id) {
+            if let Ok(mut vis) = vis_q.get_mut(root_e) {
+                *vis = if visible {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                };
+            }
+            if let Ok(mut rtf) = tf_q.get_mut(root_e) {
+                rtf.translation = Vec3::new(base_pos.x, base_pos.y, z);
+            }
+            if let Ok(mut sp) = sp_q.get_mut(sprite_e) {
+                sp.image = img;
+                sp.custom_size = Some(base_size);
+            }
+            if let Ok(mut stf) = tf_q.get_mut(sprite_e) {
+                stf.translation = Vec3::new(off_x, off_y, 0.0);
+                stf.rotation = Quat::from_rotation_z(rot_z);
+                stf.scale = scale;
+            }
+            continue;
+        }
+
+        let mut sprite_e = Entity::PLACEHOLDER;
+        let root_e = commands
+            .spawn((
+                Transform::from_xyz(base_pos.x, base_pos.y, z),
+                if visible {
+                    Visibility::Visible
+                } else {
+                    Visibility::Hidden
+                },
+            ))
+            .with_children(|parent| {
+                sprite_e = parent
+                    .spawn((
+                        Sprite {
+                            image: img,
+                            custom_size: Some(base_size),
+                            ..default()
+                        },
+                        Transform::from_xyz(off_x, off_y, 0.0)
+                            .with_rotation(Quat::from_rotation_z(rot_z))
+                            .with_scale(scale),
+                    ))
+                    .id();
+            })
+            .id();
+        pool.map.insert(fx.id, (root_e, sprite_e, elapsed));
+    }
+}
+
 /// Towering 3x-human-height tree sprite bank (32x44 crisp pixel art -> 28x38 world units, vs human 9.5x12.6).
 #[derive(Resource)]
 pub struct TreeSpriteBank {

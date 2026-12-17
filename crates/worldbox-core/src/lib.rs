@@ -16,10 +16,11 @@ pub use agent::{
 };
 pub use pixel_art::{
     parse_pixel_art, validate_anim_motion, validate_animation_frames, validate_avatar_art,
-    validate_creation_art, validate_pixel_art, PixelArt, ART_APPLE, ART_ARMOR, ART_BOAT, ART_BOW,
-    ART_FALLBACK_ITEM, ART_PICKAXE, ART_SHIELD, ART_STONE, ART_SWORD, ART_TORCH, ART_WOOD,
-    MAX_ANIM_FPS, MAX_AVATAR_ART_DIM, MAX_EXTRA_ANIM_FRAMES, MAX_ITEM_ART_DIM, MAX_PALETTE_COLORS,
-    MAX_STRUCT_ART_DIM,
+    validate_creation_art, validate_pixel_art, validate_vfx_art, validate_vfx_motion,
+    validate_vfx_placement, PixelArt, ART_APPLE, ART_ARMOR, ART_BOAT, ART_BOW, ART_FALLBACK_ITEM,
+    ART_PICKAXE, ART_SHIELD, ART_STONE, ART_SWORD, ART_TORCH, ART_WOOD, MAX_ANIM_FPS,
+    MAX_AVATAR_ART_DIM, MAX_EXTRA_ANIM_FRAMES, MAX_ITEM_ART_DIM, MAX_PALETTE_COLORS,
+    MAX_STRUCT_ART_DIM, MAX_VFX_ART_DIM,
 };
 pub use village_interiors::{render_village_interior, INTERIOR_H, INTERIOR_W};
 pub use snapshot::{
@@ -29,9 +30,10 @@ pub use snapshot::{
 pub use world::{
     custom_structure_tile_rect, AttackAnim, AttackAnimKind, BlastEffect, BuildDecisionRequest,
     BuildingKind, CellState, ChatMessage, ChatPair, CustomItem, CustomStructure, Dragon,
-    DragonScale, DragonState, GodPower, Inventory, ItemKind, Kingdom, PlaneGrid, Race, TileKind,
-    Traits, Unit, UnitAnim, VictoryInfo, World, WorldEvent, WorldGenConfig, WorldItem, WorldLayout,
-    BOAT_WOOD_COST, BUILDING_STONE_COST, BUILDING_WOOD_COST, MAX_CHAT_MESSAGES,
-    MAX_CUSTOM_ITEMS_PER_UNIT, MAX_CUSTOM_STRUCTURES, MAX_DRAGONS, MAX_WORLD_ITEMS,
-    WALL_STONE_COST, WORLD_H, WORLD_W,
+    DragonScale, DragonState, GodPower, InteractionEvent, Inventory, ItemKind, Kingdom, PlaneGrid,
+    Race, TileKind, Traits, Unit, UnitAnim, VictoryInfo, World, WorldEvent, WorldFx,
+    WorldGenConfig, WorldItem, WorldLayout, BOAT_WOOD_COST, BUILDING_STONE_COST,
+    BUILDING_WOOD_COST, MAX_CHAT_MESSAGES, MAX_CUSTOM_ITEMS_PER_UNIT, MAX_CUSTOM_STRUCTURES,
+    MAX_DRAGONS, MAX_INTERACTIONS, MAX_WORLD_FX, MAX_WORLD_ITEMS, WALL_STONE_COST, WORLD_H,
+    WORLD_W,
 };
