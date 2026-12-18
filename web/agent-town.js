@@ -16,7 +16,7 @@
 
   const AUTH_SERVER_HTTP = (
     params.get("api") ||
-    "https://worldbox-server.onrender.com"
+    "https://worldbox-server-h2hh.onrender.com"
   ).replace(/\/$/, "");
   const AUTH_SERVER_WS = AUTH_SERVER_HTTP.replace(/^http/, "ws");
   let apiBase = AUTH_SERVER_HTTP;

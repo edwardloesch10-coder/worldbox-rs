@@ -44,7 +44,7 @@ fn public_base_url() -> String {
         .ok()
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "https://worldbox-server.onrender.com".to_string())
+        .unwrap_or_else(|| "https://worldbox-server-h2hh.onrender.com".to_string())
 }
 
 #[tokio::main]
