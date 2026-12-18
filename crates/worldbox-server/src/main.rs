@@ -38,6 +38,15 @@ struct AppState {
     worlds: Arc<WorldManager>,
 }
 
+fn public_base_url() -> String {
+    env::var("PUBLIC_BASE_URL")
+        .or_else(|_| env::var("RENDER_EXTERNAL_URL"))
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "https://worldbox-server.onrender.com".to_string())
+}
+
 #[tokio::main]
 async fn main() {
     let port: u16 = env::var("PORT")
@@ -1549,8 +1558,10 @@ async fn create_creation_handler(
                     "character_name": cname,
                     "emotion": clean_emo,
                     "selfie_url": format!(
-                        "https://worldbox-server.onrender.com/api/worlds/{}/selfie.png?character={}",
-                        rt.world_id, cname
+                        "{}/api/worlds/{}/selfie.png?character={}",
+                        public_base_url(),
+                        rt.world_id,
+                        cname
                     ),
                 })
             }
@@ -1630,8 +1641,10 @@ async fn create_creation_handler(
                     "frames": applied.map(|a| a.2).unwrap_or(0),
                     "anim_fps": applied.map(|a| a.3).unwrap_or(0),
                     "selfie_url": format!(
-                        "https://worldbox-server.onrender.com/api/worlds/{}/selfie.png?character={}",
-                        rt.world_id, cname
+                        "{}/api/worlds/{}/selfie.png?character={}",
+                        public_base_url(),
+                        rt.world_id,
+                        cname
                     ),
                 })
             }
@@ -1990,8 +2003,10 @@ async fn create_creation_handler(
                     })),
                     "interaction_id": ix_ev.id,
                     "selfie_url": format!(
-                        "https://worldbox-server.onrender.com/api/worlds/{}/selfie.png?character={}",
-                        rt.world_id, actor_name
+                        "{}/api/worlds/{}/selfie.png?character={}",
+                        public_base_url(),
+                        rt.world_id,
+                        actor_name
                     ),
                 })
             }

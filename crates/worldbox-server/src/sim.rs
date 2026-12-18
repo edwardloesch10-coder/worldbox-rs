@@ -1,4 +1,6 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -95,19 +97,68 @@ pub struct WorldManager {
     worlds: RwLock<std::collections::HashMap<String, Arc<WorldRuntime>>>,
 }
 
+/// Evict and hibernate a world after this many seconds with 0 viewers and 0 API requests.
+const WORLD_IDLE_HIBERNATE_SECS: i64 = 120;
+
 impl WorldManager {
     pub async fn start_all(store: Store) -> Arc<Self> {
+        // Lazy-load worlds strictly on demand (never preload dormant DB worlds into 24/7 loops!).
         let mgr = Arc::new(Self {
-            store: store.clone(),
+            store,
             worlds: RwLock::new(std::collections::HashMap::new()),
         });
-        if let Ok(existing) = store.list_worlds().await {
-            for w in existing {
-                let _ = mgr.get_or_start(&w.id, Some(&w.name)).await;
+
+        // Periodic idle reaper: flush & hibernate worlds with 0 viewers and no recent API activity.
+        let reaper_mgr = Arc::clone(&mgr);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(30));
+            loop {
+                interval.tick().await;
+                reaper_mgr.reap_idle_worlds().await;
+            }
+        });
+        mgr
+    }
+
+    async fn reap_idle_worlds(&self) {
+        let now = Utc::now().timestamp();
+        let candidates: Vec<(String, Arc<WorldRuntime>)> = self
+            .worlds
+            .read()
+            .await
+            .iter()
+            .filter(|(_, rt)| {
+                rt.tx.receiver_count() == 0
+                    && now - rt.last_activity_epoch.load(Ordering::Relaxed)
+                        >= WORLD_IDLE_HIBERNATE_SECS
+            })
+            .map(|(k, v)| (k.clone(), Arc::clone(v)))
+            .collect();
+
+        for (id, rt) in candidates {
+            // Re-check under write lock so we never evict a world that just gained a viewer
+            let evicted = {
+                let mut map = self.worlds.write().await;
+                if let Some(cur) = map.get(&id) {
+                    if cur.tx.receiver_count() == 0
+                        && Utc::now().timestamp()
+                            - cur.last_activity_epoch.load(Ordering::Relaxed)
+                            >= WORLD_IDLE_HIBERNATE_SECS
+                    {
+                        map.remove(&id)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(ev) = evicted {
+                ev.stop_flag.store(true, Ordering::Relaxed);
+                ev.flush_snapshot(false).await;
+                eprintln!("[{}] Hibernated idle world (0 viewers)", rt.world_id);
             }
         }
-        let _ = mgr.get_or_start("agent-city", Some("Agent City")).await;
-        mgr
     }
 
     pub async fn get_or_start(
@@ -117,11 +168,13 @@ impl WorldManager {
     ) -> Result<Arc<WorldRuntime>, String> {
         let id = crate::db::normalize_world_id(raw_world_id);
         if let Some(rt) = self.worlds.read().await.get(&id).cloned() {
+            rt.touch();
             return Ok(rt);
         }
         let rec = self.store.ensure_world(&id, custom_name).await?;
         let mut map = self.worlds.write().await;
         if let Some(rt) = map.get(&rec.id).cloned() {
+            rt.touch();
             return Ok(rt);
         }
         let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone()).await;
@@ -170,20 +223,29 @@ pub struct WorldRuntime {
     last_saved_speed: RwLock<u32>,
     dirty: RwLock<bool>,
     step_counter: AtomicU64,
+    last_activity_epoch: AtomicI64,
+    last_struct_fp: AtomicU64,
+    last_motion_fp: AtomicU64,
+    stop_flag: AtomicBool,
     pub tx: broadcast::Sender<BroadcastMessage>,
 }
 
 impl WorldRuntime {
+    pub fn touch(&self) {
+        self.last_activity_epoch
+            .store(Utc::now().timestamp(), Ordering::Relaxed);
+    }
+
     pub async fn start(world_id: String, seed: u64, store: Store) -> Arc<Self> {
         let (tx, _rx) = broadcast::channel(256);
 
-        let (initial_world, initial_speed, initial_theme, restored_tick) =
+        let (initial_world, initial_speed, initial_theme, restored_tick, needs_initial_save) =
             match store.get_world_snapshot(&world_id).await {
                 Ok(Some(snap)) if !snap.state_b64.is_empty() => {
                     match World::from_snapshot_b64_with_speed(&snap.state_b64) {
                         Ok((w, spd)) => {
                             let tc = w.tick_count;
-                            (w, spd, snap.theme_line, tc)
+                            (w, spd, snap.theme_line, tc, false)
                         }
                         Err(err) => {
                             eprintln!(
@@ -195,6 +257,7 @@ impl WorldRuntime {
                                 1,
                                 snap.theme_line,
                                 0,
+                                true,
                             )
                         }
                     }
@@ -204,9 +267,12 @@ impl WorldRuntime {
                     1,
                     String::new(),
                     0,
+                    true,
                 ),
             };
 
+        let init_struct_fp = compute_structural_fp(&initial_world, initial_speed);
+        let init_motion_fp = compute_motion_fp(&initial_world);
         let runtime = Arc::new(Self {
             world_id: world_id.clone(),
             store,
@@ -216,18 +282,28 @@ impl WorldRuntime {
             theme_line: RwLock::new(initial_theme),
             last_saved_tick: RwLock::new(restored_tick),
             last_saved_speed: RwLock::new(initial_speed),
-            dirty: RwLock::new(false),
+            dirty: RwLock::new(needs_initial_save),
             step_counter: AtomicU64::new(0),
+            last_activity_epoch: AtomicI64::new(Utc::now().timestamp()),
+            last_struct_fp: AtomicU64::new(init_struct_fp),
+            last_motion_fp: AtomicU64::new(init_motion_fp),
+            stop_flag: AtomicBool::new(false),
             tx,
         });
 
         runtime.sync_from_db().await;
+        if needs_initial_save {
+            runtime.flush_snapshot(true).await;
+        }
 
         let tick_rt = Arc::clone(&runtime);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(100)); // 10 Hz
             loop {
                 interval.tick().await;
+                if tick_rt.stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
                 tick_rt.step_once().await;
             }
         });
@@ -236,6 +312,7 @@ impl WorldRuntime {
     }
 
     pub async fn set_speed(&self, speed: u32) {
+        self.touch();
         let clamped = match speed {
             0 => 0,
             1 => 1,
@@ -253,6 +330,7 @@ impl WorldRuntime {
     }
 
     pub async fn set_theme_line(&self, theme_line: String) {
+        self.touch();
         if theme_line.trim().is_empty() {
             return;
         }
@@ -284,15 +362,16 @@ impl WorldRuntime {
 
     pub async fn flush_snapshot(&self, force: bool) {
         let sim_speed = *self.sim_speed.read().await;
-        let last_tick = *self.last_saved_tick.read().await;
         let last_speed = *self.last_saved_speed.read().await;
         let is_dirty = *self.dirty.read().await;
 
+        // Dirty-only persistence: never burn Supabase bandwidth re-saving an unchanged idle world!
+        if !force && !is_dirty && sim_speed == last_speed {
+            return;
+        }
+
         let (tick_count, state_b64) = {
             let world = self.world.read().await;
-            if !force && !is_dirty && world.tick_count == last_tick && sim_speed == last_speed {
-                return;
-            }
             (world.tick_count, world.to_snapshot_b64_with_speed(sim_speed))
         };
 
@@ -580,9 +659,12 @@ impl WorldRuntime {
     async fn step_once(&self) {
         let step_num = self.step_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let has_viewers = self.tx.receiver_count() > 0;
+        if has_viewers {
+            self.touch();
+        }
 
         // Poll Supabase for newly joined characters, routines, and due ad-hoc tasks
-        let sync_interval = if has_viewers { 16 } else { 100 };
+        let sync_interval = if has_viewers { 20 } else { 50 };
         if step_num % sync_interval == 0 {
             self.sync_from_db().await;
         }
@@ -591,14 +673,9 @@ impl WorldRuntime {
         let now_epoch = now.timestamp();
         let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
         let sim_speed = *self.sim_speed.read().await;
-        let send_full_state = has_viewers && step_num % 10 == 0;
-        let theme_line = if send_full_state {
-            self.theme_line.read().await.clone()
-        } else {
-            String::new()
-        };
+        let theme_line = self.theme_line.read().await.clone();
 
-        let (step_events, tick_msg, state_msg) = {
+        let (step_events, tick_msg, state_msg, state_mutated) = {
             let mut world = self.world.write().await;
             let mut sched = self.scheduler.write().await;
 
@@ -617,7 +694,21 @@ impl WorldRuntime {
                 }
             }
 
-            let t_msg = if send_full_state {
+            let struct_fp = compute_structural_fp(&world, sim_speed);
+            let motion_fp = compute_motion_fp(&world);
+            let prev_struct = self.last_struct_fp.swap(struct_fp, Ordering::Relaxed);
+            let prev_motion = self.last_motion_fp.swap(motion_fp, Ordering::Relaxed);
+            let struct_changed = struct_fp != prev_struct;
+            let motion_changed = motion_fp != prev_motion;
+            let mutated = struct_changed || motion_changed || !evs.is_empty();
+
+            // Event-driven WebSocket sync:
+            // - Send compressed full WorldState ONLY when structural state changed (or 30s heartbeat).
+            // - Send tiny UnitDeltas ONLY when at least one character actually moved/changed stats (0 B/s when idle!).
+            let send_full_state = has_viewers && (struct_changed || step_num % 300 == 0);
+            let send_tick = has_viewers && (struct_changed || step_num % 150 == 0);
+
+            let t_msg = if send_tick {
                 Some(BroadcastMessage::Tick {
                     world_id: self.world_id.clone(),
                     tick: world.tick_count,
@@ -637,7 +728,7 @@ impl WorldRuntime {
                     state_b64: world.to_snapshot_b64_with_speed(sim_speed),
                     clock_hhmm: format_hhmm(minute_of_day),
                 })
-            } else if has_viewers {
+            } else if has_viewers && motion_changed {
                 let units: Vec<UnitDelta> = world
                     .units
                     .iter()
@@ -665,9 +756,12 @@ impl WorldRuntime {
                 None
             };
 
-            (evs, t_msg, ws_msg)
+            (evs, t_msg, ws_msg, mutated)
         };
 
+        if state_mutated {
+            *self.dirty.write().await = true;
+        }
         if let Some(msg) = state_msg {
             let _ = self.tx.send(msg);
         }
@@ -675,8 +769,8 @@ impl WorldRuntime {
             let _ = self.tx.send(msg);
         }
 
-        // Persist authoritative snapshot to Supabase every ~5s (or immediately when dirty)
-        if step_num % 50 == 0 || *self.dirty.read().await {
+        // Persist authoritative snapshot to Supabase at most every 30s — and ONLY when state actually changed!
+        if step_num % 300 == 0 && *self.dirty.read().await {
             self.flush_snapshot(false).await;
         }
 
@@ -974,3 +1068,101 @@ pub fn adhoc_record_to_core(t: &AdhocTaskRecord) -> Result<AdhocTask, String> {
         created_at_epoch_secs: t.created_at.timestamp(),
     })
 }
+
+/// Fast fingerprint of non-positional world state (structures, tiles/buildings, items, chat, FX,
+/// emotions, active animations, avatars). Only when this changes do we push a full snapshot.
+fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
+    let mut h = DefaultHasher::new();
+    sim_speed.hash(&mut h);
+    world.victory.is_some().hash(&mut h);
+    world.units.len().hash(&mut h);
+    for u in &world.units {
+        u.id.hash(&mut h);
+        u.name.hash(&mut h);
+        u.emotion.hash(&mut h);
+        u.held_item_id.hash(&mut h);
+        u.custom_items.len().hash(&mut h);
+        for it in &u.custom_items {
+            it.id.hash(&mut h);
+            it.qty.hash(&mut h);
+        }
+        u.avatar_art.as_deref().unwrap_or("").len().hash(&mut h);
+        u.avatar_fps.hash(&mut h);
+        match &u.active_anim {
+            Some(a) => {
+                1u8.hash(&mut h);
+                a.style.hash(&mut h);
+                a.name.hash(&mut h);
+                a.lunge_x.hash(&mut h);
+                a.target_unit_id.hash(&mut h);
+            }
+            None => 0u8.hash(&mut h),
+        }
+    }
+    world.custom_structures.len().hash(&mut h);
+    for cs in &world.custom_structures {
+        cs.id.hash(&mut h);
+        cs.x.hash(&mut h);
+        cs.y.hash(&mut h);
+        cs.art.len().hash(&mut h);
+    }
+    world.world_items.len().hash(&mut h);
+    for wi in &world.world_items {
+        wi.id.hash(&mut h);
+        wi.inside_home.is_some().hash(&mut h);
+    }
+    world.chat_messages.len().hash(&mut h);
+    if let Some(last) = world.chat_messages.last() {
+        last.id.hash(&mut h);
+    }
+    world.world_fx.len().hash(&mut h);
+    for fx in &world.world_fx {
+        fx.id.hash(&mut h);
+    }
+    world.interactions.len().hash(&mut h);
+    if let Some(last) = world.interactions.last() {
+        last.id.hash(&mut h);
+    }
+    world.dragons.len().hash(&mut h);
+    world.blasts.len().hash(&mut h);
+    // Count terrain/building mutations (e.g. chopped trees, built walls/buildings, fire)
+    let mut bld_count = 0u32;
+    let mut forest_count = 0u32;
+    let mut fire_count = 0u32;
+    for i in 0..world.tiles.len() {
+        if world.buildings[i] != worldbox_core::BuildingKind::None {
+            bld_count += 1;
+        }
+        if world.tiles[i] == worldbox_core::TileKind::Forest {
+            forest_count += 1;
+        }
+        if world.fire[i] > 0 {
+            fire_count += 1;
+        }
+    }
+    bld_count.hash(&mut h);
+    forest_count.hash(&mut h);
+    fire_count.hash(&mut h);
+    h.finish()
+}
+
+/// Fast fingerprint of character positions & lightweight stats streamed in 10 Hz `UnitDeltas`.
+fn compute_motion_fp(world: &World) -> u64 {
+    let mut h = DefaultHasher::new();
+    world.units.len().hash(&mut h);
+    for u in &world.units {
+        u.id.hash(&mut h);
+        ((u.x * 20.0).round() as i32).hash(&mut h);
+        ((u.y * 20.0).round() as i32).hash(&mut h);
+        (u.hp.round() as i32).hash(&mut h);
+        u.wood.hash(&mut h);
+        u.stone.hash(&mut h);
+        u.has_boat.hash(&mut h);
+        u.attack_flash.hash(&mut h);
+        u.inside_home.hash(&mut h);
+        ((u.home_room_x * 100.0).round() as i32).hash(&mut h);
+        ((u.home_room_y * 100.0).round() as i32).hash(&mut h);
+    }
+    h.finish()
+}
+

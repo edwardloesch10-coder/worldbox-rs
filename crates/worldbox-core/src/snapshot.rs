@@ -13,6 +13,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
+const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
 const SNAPSHOT_VERSION: u8 = 14;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
@@ -357,7 +358,13 @@ impl World {
             w.str(&ix.gave_item);
         }
 
-        w.into_bytes()
+        let raw = w.into_bytes();
+        let compressed = lzss_compress(&raw);
+        if compressed.len() < raw.len() {
+            compressed
+        } else {
+            raw
+        }
     }
 
     /// Encode the complete World state as a compact base64 string (1x default).
@@ -386,9 +393,16 @@ impl World {
         Self::from_snapshot_bytes_with_speed(bytes).map(|(w, _)| w)
     }
 
-    /// Restore a World and its saved `sim_speed` from a compact RLE binary buffer (v1 or v2).
+    /// Restore a World and its saved `sim_speed` from a compact RLE/LZSS binary buffer.
     pub fn from_snapshot_bytes_with_speed(bytes: &[u8]) -> Result<(Self, u32), String> {
-        let mut r = BinReader::new(bytes);
+        let owned: Vec<u8>;
+        let payload: &[u8] = if bytes.len() >= 8 && &bytes[0..4] == SNAPSHOT_LZ_MAGIC {
+            owned = lzss_decompress(bytes)?;
+            &owned
+        } else {
+            bytes
+        };
+        let mut r = BinReader::new(payload);
         let magic = r.take(4)?;
         if magic != SNAPSHOT_MAGIC {
             return Err("Invalid WorldBox snapshot magic".to_string());
@@ -2084,6 +2098,153 @@ fn dragon_state_from_u8(v: u8) -> DragonState {
 // ── Zero-Dependency Standard Base64 Codec ────────────────────────────────────
 
 const B64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Fast zero-dependency LZSS byte compressor (12-bit distance 1..=4095, 4-bit length 3..=18).
+/// Shrinks Classic Village snapshots (with repeated multi-frame pixel art) by ~4x-7x.
+fn lzss_compress(input: &[u8]) -> Vec<u8> {
+    const WINDOW: usize = 4095;
+    const MIN_MATCH: usize = 3;
+    const MAX_MATCH: usize = 18;
+    const HASH_BITS: usize = 12;
+    const HASH_SIZE: usize = 1 << HASH_BITS;
+    const NONE: u32 = u32::MAX;
+
+    let mut out = Vec::with_capacity(input.len() / 2 + 16);
+    out.extend_from_slice(SNAPSHOT_LZ_MAGIC);
+    out.extend_from_slice(&(input.len() as u32).to_le_bytes());
+
+    let mut head = vec![NONE; HASH_SIZE];
+    let mut prev = vec![NONE; input.len()];
+
+    let hash3 = |pos: usize| -> usize {
+        let v = ((input[pos] as usize) << 16)
+            ^ ((input[pos + 1] as usize) << 8)
+            ^ (input[pos + 2] as usize);
+        ((v.wrapping_mul(2654435761)) >> (32 - HASH_BITS)) & (HASH_SIZE - 1)
+    };
+
+    let mut pos = 0usize;
+    let mut chunk = Vec::with_capacity(16);
+    while pos < input.len() {
+        let mut flags = 0u8;
+        chunk.clear();
+        for bit in 0..8 {
+            if pos >= input.len() {
+                break;
+            }
+            let mut best_len = 0usize;
+            let mut best_dist = 0usize;
+            if pos + MIN_MATCH <= input.len() {
+                let h = hash3(pos);
+                let mut cand = head[h];
+                let mut probes = 0usize;
+                let max_len = MAX_MATCH.min(input.len() - pos);
+                while cand != NONE && probes < 24 {
+                    let c = cand as usize;
+                    let dist = pos - c;
+                    if dist == 0 || dist > WINDOW {
+                        break;
+                    }
+                    if input[c] == input[pos]
+                        && input[c + 1] == input[pos + 1]
+                        && input[c + 2] == input[pos + 2]
+                    {
+                        let mut mlen = 3;
+                        while mlen < max_len && input[c + mlen] == input[pos + mlen] {
+                            mlen += 1;
+                        }
+                        if mlen > best_len {
+                            best_len = mlen;
+                            best_dist = dist;
+                            if best_len == max_len {
+                                break;
+                            }
+                        }
+                    }
+                    cand = prev[c];
+                    probes += 1;
+                }
+            }
+            if best_len >= MIN_MATCH {
+                flags |= 1 << bit;
+                let token = ((best_dist as u16) << 4) | ((best_len - MIN_MATCH) as u16);
+                chunk.push((token >> 8) as u8);
+                chunk.push((token & 0xff) as u8);
+                for k in 0..best_len {
+                    let p = pos + k;
+                    if p + MIN_MATCH <= input.len() {
+                        let h = hash3(p);
+                        prev[p] = head[h];
+                        head[h] = p as u32;
+                    }
+                }
+                pos += best_len;
+            } else {
+                chunk.push(input[pos]);
+                if pos + MIN_MATCH <= input.len() {
+                    let h = hash3(pos);
+                    prev[pos] = head[h];
+                    head[h] = pos as u32;
+                }
+                pos += 1;
+            }
+        }
+        out.push(flags);
+        out.extend_from_slice(&chunk);
+    }
+    out
+}
+
+fn lzss_decompress(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.len() < 8 || &bytes[0..4] != SNAPSHOT_LZ_MAGIC {
+        return Err("Invalid LZSS snapshot header".to_string());
+    }
+    let expected = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+    if expected > 4 * 1024 * 1024 {
+        return Err(format!("Snapshot too large ({} bytes)", expected));
+    }
+    let mut out = Vec::with_capacity(expected);
+    let mut i = 8usize;
+    while i < bytes.len() && out.len() < expected {
+        let flags = bytes[i];
+        i += 1;
+        for bit in 0..8 {
+            if out.len() >= expected || i >= bytes.len() {
+                break;
+            }
+            if (flags & (1 << bit)) != 0 {
+                if i + 2 > bytes.len() {
+                    return Err("Truncated LZSS match token".to_string());
+                }
+                let token = ((bytes[i] as u16) << 8) | (bytes[i + 1] as u16);
+                i += 2;
+                let dist = (token >> 4) as usize;
+                let len = ((token & 0x0f) as usize) + 3;
+                if dist == 0 || dist > out.len() {
+                    return Err("Invalid LZSS back-reference distance".to_string());
+                }
+                for _ in 0..len {
+                    if out.len() >= expected {
+                        break;
+                    }
+                    let b = out[out.len() - dist];
+                    out.push(b);
+                }
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    if out.len() != expected {
+        return Err(format!(
+            "LZSS decompressed length mismatch: got {}, expected {}",
+            out.len(),
+            expected
+        ));
+    }
+    Ok(out)
+}
 
 pub fn b64_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
