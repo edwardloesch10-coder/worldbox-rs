@@ -1,3 +1,4 @@
+mod ambient;
 mod buildings;
 mod chat;
 mod dragons;
@@ -170,6 +171,8 @@ fn main() {
         .init_resource::<buildings::WorldFxPool>()
         .init_resource::<buildings::TreeVisualPool>()
         .init_resource::<buildings::ExpandedInteriorRes>()
+        .init_resource::<ambient::DustTracker>()
+        .init_resource::<ambient::BuildingAmbiencePool>()
         .init_resource::<ui::InventoryUiRes>()
         .add_systems(
             Startup,
@@ -177,6 +180,7 @@ fn main() {
                 render::setup_world_canvas,
                 buildings::setup_building_sprites,
                 buildings::setup_tree_sprites,
+                ambient::setup_ambient_world,
                 sprites::setup_unit_sprites,
                 dragons::setup_dragon_sprites,
                 ui::setup_ui,
@@ -204,10 +208,13 @@ fn main() {
                     render::update_world_texture,
                     buildings::sync_building_sprites,
                     buildings::sync_tree_sprites,
+                    ambient::animate_tree_sway,
                     buildings::sync_custom_structures,
+                    ambient::sync_building_ambience,
                     buildings::sync_expanded_interior,
                     buildings::sync_world_items,
                     sprites::sync_unit_sprites,
+                    ambient::animate_world_ambience,
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
                     render::draw_effects_and_gizmos,

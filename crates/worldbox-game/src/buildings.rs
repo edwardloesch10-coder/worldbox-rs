@@ -1735,6 +1735,13 @@ pub struct TreeSpriteBank {
     pub variants: Vec<Handle<Image>>,
 }
 
+#[derive(Component)]
+pub struct TreeSway {
+    pub base_x: f32,
+    pub base_y: f32,
+    pub phase: f32,
+}
+
 #[derive(Resource, Default)]
 pub struct TreeVisualPool {
     pub map: HashMap<(usize, usize), Entity>,
@@ -1797,6 +1804,7 @@ pub fn sync_tree_sprites(
         let center = base + Vec2::new(jitter_x, TREE_H * 0.43 + jitter_y);
         // Same Y-sort Z band as human units so characters walk naturally in front of & behind trees
         let z = 2.0 + (gy as f32 / WORLD_H as f32) * 0.5;
+        let phase = ((hash & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
         let e = commands
             .spawn((
                 Sprite {
@@ -1805,6 +1813,11 @@ pub fn sync_tree_sprites(
                     ..default()
                 },
                 Transform::from_xyz(center.x, center.y, z),
+                TreeSway {
+                    base_x: center.x,
+                    base_y: center.y,
+                    phase,
+                },
             ))
             .id();
         pool.map.insert((gx, gy), e);

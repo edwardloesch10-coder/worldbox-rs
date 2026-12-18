@@ -1298,9 +1298,9 @@ fn place_shop_item(
     });
 }
 
-/// True where a road may be laid: dry land inside the map margins, not under a shop.
+/// True where a road may be laid: dry land inside the map bounds, not under a shop.
 fn road_can_go(world: &World, x: isize, y: isize) -> bool {
-    if x < 2 || y < 2 || x >= WORLD_W as isize - 2 || y >= WORLD_H as isize - 2 {
+    if x < 0 || y < 0 || x >= WORLD_W as isize || y >= WORLD_H as isize {
         return false;
     }
     let (ux, uy) = (x as usize, y as usize);
@@ -1371,14 +1371,50 @@ fn clear_trees_around_roads_and_shops(world: &mut World) {
     }
 }
 
-/// Highway: carries the two-lane road on rows `y`/`y + 1` from `from_x` outwards in `dir`
-/// (-1 west, +1 east) through grass and redwoods to the edge of the map.
-fn paint_highway(world: &mut World, from_x: isize, y: isize, dir: isize) {
+/// Scenic winding highway: carries the two-lane road from `from_x` outwards in `dir`
+/// (-1 west, +1 east) with a gentle organic S-curve through the redwoods all the way to the map edge.
+fn paint_highway(world: &mut World, from_x: isize, base_y: isize, dir: isize) {
     let mut x = from_x;
-    while x >= 3 && x < WORLD_W as isize - 3 {
+    let mut step = 0isize;
+    let mut prev_y = base_y;
+    let amp = if dir < 0 { 4.2f32 } else { -3.6f32 };
+    let freq = if dir < 0 { 0.085f32 } else { 0.078f32 };
+    while x >= 0 && x < WORLD_W as isize {
+        // Ease gently out of town over the first 4 tiles before curving into the redwoods
+        let ease = ((step as f32 - 2.0) / 8.0).clamp(0.0, 1.0);
+        let curve = (amp * ease * ((step as f32) * freq).sin()).round() as isize;
+        let y = (base_y + curve).clamp(3, WORLD_H as isize - 5);
         paint_road_tile(world, x, y);
         paint_road_tile(world, x, y + 1);
+        // Smooth diagonal bend fill whenever the centerline shifts by 1 tile
+        if y != prev_y {
+            paint_road_tile(world, x, prev_y);
+            paint_road_tile(world, x, prev_y + 1);
+        }
+        prev_y = y;
         x += dir;
+        step += 1;
+    }
+}
+
+/// Scenic winding country road heading south from 3rd Street out to the southern map edge.
+fn paint_south_country_road(world: &mut World, base_x: isize, from_y: isize) {
+    let mut y = from_y;
+    let mut step = 0isize;
+    let mut prev_x = base_x;
+    while y < WORLD_H as isize {
+        let ease = ((step as f32 - 1.0) / 6.0).clamp(0.0, 1.0);
+        let curve = (3.4f32 * ease * ((step as f32) * 0.14).sin()).round() as isize;
+        let x = (base_x + curve).clamp(3, WORLD_W as isize - 5);
+        paint_road_tile(world, x, y);
+        paint_road_tile(world, x + 1, y);
+        if x != prev_x {
+            paint_road_tile(world, prev_x, y);
+            paint_road_tile(world, prev_x + 1, y);
+        }
+        prev_x = x;
+        y += 1;
+        step += 1;
     }
 }
 
@@ -1492,17 +1528,26 @@ pub fn seed_classic_village(world: &mut World) {
             "Warm honey lattice pie fresh from the Inn hearth", item_pie_art(), "mascot", "none");
     }
 
-    // 4. Paved streets, laid round the buildings (never under them).
+    // 4. Paved streets, laid round the buildings (never under them):
+    //    Main Street extends both ways as a gently curving highway to the map edges,
+    //    west & east perimeter avenues close the loop around 2nd & 3rd Streets (no dead-end cutoffs),
+    //    and a winding south country road leads out through the southern redwoods.
     let main_y = vyi - 3;
     let second_y = vyi + 8;
     let third_y = vyi + 19;
     paint_road_ew(world, vxi - 32, vxi + 32, main_y);
     paint_highway(world, vxi - 33, main_y, -1);
     paint_highway(world, vxi + 33, main_y, 1);
-    paint_road_ew(world, vxi - 22, vxi + 23, second_y);
-    paint_road_ew(world, vxi - 22, vxi + 23, third_y);
+    paint_road_ew(world, vxi - 23, vxi + 24, second_y);
+    paint_road_ew(world, vxi - 23, vxi + 24, third_y);
+    // West & east perimeter avenues joining Main, 2nd, and 3rd Streets cleanly
+    paint_road_ns(world, vxi - 24, main_y + 2, third_y + 1);
+    paint_road_ns(world, vxi + 23, main_y + 2, third_y + 1);
+    // Interior cross streets
     paint_road_ns(world, vxi - 13, main_y + 2, third_y - 1);
     paint_road_ns(world, vxi + 11, main_y + 2, third_y - 1);
+    // Scenic winding south country road continuing past 3rd Street to the map edge
+    paint_south_country_road(world, vxi - 1, third_y + 2);
     // A driveway from every door (bottom centre of its lot) down to the street in front.
     for &(_, x, y) in &placed {
         let (x, y) = (x as isize, y as isize);

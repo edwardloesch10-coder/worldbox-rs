@@ -111,7 +111,7 @@ pub fn draw_tile_16x16(
     // 1. Base 16x16 terrain fill + micro-texture
     draw_terrain_16x16(&mut px, tile, x, y, h, anim_tick, th);
     if tile == TileKind::Road {
-        draw_road_markings(&mut px, road_mask, x, y);
+        draw_road_markings(&mut px, road_mask, x, y, th);
     }
 
     // 2. Kingdom territory tint overlay (before building so roofs/stone stay crisp)
@@ -508,36 +508,74 @@ fn draw_terrain_16x16(
 }
 
 /// Paints lane markings onto an asphalt road tile (see `render::road_mask_at` for the bits):
-/// double yellow centre line between two lanes, white edge line and a gravel shoulder at the verge.
-fn draw_road_markings(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize) {
-    let gravel = [128, 120, 104];
+/// double yellow centre line between two lanes, white edge line, gravel shoulder at the verge,
+/// and rounded outer corners blended into matching meadow grass so bends and cul-de-sacs look organic.
+fn draw_road_markings(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize, th: &WorldTheme) {
+    let gravel = [132, 124, 106];
     let white = [226, 226, 216];
     let yellow = [236, 190, 62];
-    // Shoulders + white edge lines
-    if mask & 16 != 0 {
+    let grass = blend_rgb(
+        th.plains,
+        worldbox_core::norcal::GOLDEN_GRASS,
+        worldbox_core::norcal::meadow_gold(x, y),
+    );
+
+    let top_edge = mask & 16 != 0;
+    let bot_edge = mask & 32 != 0;
+    let left_edge = mask & 64 != 0;
+    let right_edge = mask & 128 != 0;
+
+    // Subtle worn asphalt wheel tracks along two-lane stretches
+    if (mask & 1 != 0) || (mask & 2 != 0) {
         for s in 0..16 {
-            set(px, s, 0, shade(gravel, ((hash2(x * 16 + s, y) & 3) as i16) * 6 - 8));
-            set(px, s, 1, white);
+            for &ry in &[5usize, 6, 10, 11] {
+                let c = px[ry * 16 + s];
+                set(px, s, ry, shade(c, -5));
+            }
+        }
+    } else if (mask & 4 != 0) || (mask & 8 != 0) {
+        for s in 0..16 {
+            for &rx in &[5usize, 6, 10, 11] {
+                let c = px[s * 16 + rx];
+                set(px, rx, s, shade(c, -5));
+            }
         }
     }
-    if mask & 32 != 0 {
+
+    // Shoulders + crisp white edge lines
+    if top_edge {
         for s in 0..16 {
-            set(px, s, 15, shade(gravel, ((hash2(x * 16 + s, y + 1) & 3) as i16) * 6 - 8));
-            set(px, s, 14, white);
+            let g = shade(gravel, ((hash2(x * 16 + s, y) & 3) as i16) * 5 - 8);
+            set(px, s, 0, blend_rgb(g, grass, 0.35));
+            set(px, s, 1, g);
+            set(px, s, 2, white);
         }
     }
-    if mask & 64 != 0 {
+    if bot_edge {
         for s in 0..16 {
-            set(px, 0, s, shade(gravel, ((hash2(x, y * 16 + s) & 3) as i16) * 6 - 8));
-            set(px, 1, s, white);
+            let g = shade(gravel, ((hash2(x * 16 + s, y + 1) & 3) as i16) * 5 - 8);
+            set(px, s, 15, blend_rgb(g, grass, 0.35));
+            set(px, s, 14, g);
+            set(px, s, 13, white);
         }
     }
-    if mask & 128 != 0 {
+    if left_edge {
         for s in 0..16 {
-            set(px, 15, s, shade(gravel, ((hash2(x + 1, y * 16 + s) & 3) as i16) * 6 - 8));
-            set(px, 14, s, white);
+            let g = shade(gravel, ((hash2(x, y * 16 + s) & 3) as i16) * 5 - 8);
+            set(px, 0, s, blend_rgb(g, grass, 0.35));
+            set(px, 1, s, g);
+            set(px, 2, s, white);
         }
     }
+    if right_edge {
+        for s in 0..16 {
+            let g = shade(gravel, ((hash2(x + 1, y * 16 + s) & 3) as i16) * 5 - 8);
+            set(px, 15, s, blend_rgb(g, grass, 0.35));
+            set(px, 14, s, g);
+            set(px, 13, s, white);
+        }
+    }
+
     // Double yellow centre line: one stripe on each lane's tile, 2px of asphalt between them
     if mask & 1 != 0 {
         for s in 0..16 {
@@ -558,6 +596,39 @@ fn draw_road_markings(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize) {
         for s in 0..16 {
             set(px, 1, s, yellow);
         }
+    }
+
+    // Round every outer corner (2 perpendicular non-road edges) into feathered gravel & grass
+    // so bends, perimeter curves, and road ends never look like jagged 90-degree blocks!
+    let round_corner = |px: &mut [[u8; 3]; 256], cx: usize, cy: usize, sx_flip: bool, sy_flip: bool| {
+        for dy in 0..6usize {
+            for dx in 0..6usize {
+                let d2 = (5 - dx) * (5 - dx) + (5 - dy) * (5 - dy);
+                let tx = if sx_flip { cx - dx } else { cx + dx };
+                let ty = if sy_flip { cy - dy } else { cy + dy };
+                if d2 > 22 {
+                    let n = ((hash2(x * 16 + tx, y * 16 + ty) & 3) as i16 - 1) * 4;
+                    set(px, tx, ty, shade(grass, n));
+                } else if d2 > 14 {
+                    let g = shade(gravel, ((hash2(x * 16 + tx, y * 16 + ty) & 3) as i16) * 5 - 8);
+                    set(px, tx, ty, g);
+                } else if d2 > 9 {
+                    set(px, tx, ty, white);
+                }
+            }
+        }
+    };
+    if top_edge && left_edge {
+        round_corner(px, 0, 0, false, false);
+    }
+    if top_edge && right_edge {
+        round_corner(px, 15, 0, true, false);
+    }
+    if bot_edge && left_edge {
+        round_corner(px, 0, 15, false, true);
+    }
+    if bot_edge && right_edge {
+        round_corner(px, 15, 15, true, true);
     }
 }
 
