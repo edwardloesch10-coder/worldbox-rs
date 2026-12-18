@@ -1099,12 +1099,28 @@ pub fn sync_custom_structures(
             &cs.art
         };
 
-        let img = if let Some(h) = pool.image_cache.get(frame_expr) {
+        let is_school_ext = !is_open && cs.name.eq_ignore_ascii_case("Elementary School");
+        let cache_key: std::borrow::Cow<'_, str> = if is_school_ext {
+            std::borrow::Cow::Owned(format!("__school_noflag:{}", frame_expr))
+        } else {
+            std::borrow::Cow::Borrowed(frame_expr)
+        };
+        let img = if let Some(h) = pool.image_cache.get(cache_key.as_ref()) {
             h.clone()
-        } else if let Some(h) =
-            pixel_art_to_image(&mut images, frame_expr, worldbox_core::MAX_STRUCT_ART_DIM)
+        } else if let Ok(mut parsed) =
+            worldbox_core::parse_pixel_art(frame_expr, worldbox_core::MAX_STRUCT_ART_DIM)
         {
-            pool.image_cache.insert(frame_expr.to_string(), h.clone());
+            if is_school_ext && parsed.width == 48 && parsed.height == 48 {
+                // Leave pole (x=0) & finial (0,0) intact; clear static flag (x=1..=9, y=2..=7)
+                // so ambient.rs drives the live waving big American flag with zero ghosting!
+                for fy in 2..=7usize {
+                    for fx in 1..=9usize {
+                        parsed.pixels[fy * 48 + fx] = [0, 0, 0, 0];
+                    }
+                }
+            }
+            let h = make_rgba_image(&mut images, parsed.width, parsed.height, parsed.pixels);
+            pool.image_cache.insert(cache_key.into_owned(), h.clone());
             h
         } else {
             continue;

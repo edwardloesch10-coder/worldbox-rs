@@ -18,11 +18,11 @@ pub struct AmbientSpriteBank {
     pub bird_frames: [Handle<Image>; 2],
     pub butterfly_frames: [[Handle<Image>; 2]; 3],
     pub smoke_puff: Handle<Image>,
-    pub water_drop: Handle<Image>,
     pub warm_glow: Handle<Image>,
     pub neon_glow: Handle<Image>,
-    pub flag_frames: [Handle<Image>; 2],
-    pub pennant_colors: [Handle<Image>; 3],
+    pub billboard_glint: Handle<Image>,
+    /// 4-frame waving big American flag matching Elementary School's flagpole (9x8 px)
+    pub us_flag_frames: [Handle<Image>; 4],
 }
 
 #[derive(Component)]
@@ -70,14 +70,43 @@ pub struct DustTracker {
     pub unit_step_timers: HashMap<u32, f32>,
 }
 
+/// Converts a 48x48 exterior pixel coordinate `(px, py)` (top-left origin) into normalized
+/// sprite-center offsets `(-0.5..+0.5, +0.5..-0.5)` matching Bevy's Y-up sprite space.
+#[inline]
+fn px_to_off(px: f32, py: f32) -> (f32, f32) {
+    (px / 48.0 - 0.5, 0.5 - py / 48.0)
+}
+
 #[derive(Clone, Copy)]
 enum BuildingFxKind {
-    ChimneySmoke { off_x: f32, off_y: f32, idx: u8 },
-    WarmGlow { off_x: f32, off_y: f32, base_w: f32, base_h: f32, phase: f32 },
-    NeonGlow { off_x: f32, off_y: f32, base_w: f32, base_h: f32 },
-    FountainDrop { off_x: f32, off_y: f32, idx: u8 },
-    FlagWave { off_x: f32, off_y: f32 },
-    Pennant { off_x: f32, off_y: f32, idx: u8 },
+    ChimneySmoke {
+        off_x: f32,
+        off_y: f32,
+        idx: u8,
+    },
+    WarmGlow {
+        off_x: f32,
+        off_y: f32,
+        base_w: f32,
+        base_h: f32,
+        phase: f32,
+    },
+    NeonGlow {
+        off_x: f32,
+        off_y: f32,
+        base_w: f32,
+        base_h: f32,
+    },
+    /// Subtle, occasional diagonal specular sheen sweeping across a shop billboard sign.
+    BillboardGlimmer {
+        off_x: f32,
+        off_y: f32,
+        span_frac: f32,
+        height_frac: f32,
+        phase: f32,
+    },
+    /// Big waving American flag mounted directly on Elementary School's flagpole (pixels x=1..=9, y=2..=7).
+    BigAmericanFlag,
 }
 
 struct BuildingFxEntry {
@@ -87,7 +116,6 @@ struct BuildingFxEntry {
 
 #[derive(Resource, Default)]
 pub struct BuildingAmbiencePool {
-    /// structure_id -> list of animated child effect entities
     map: HashMap<u32, Vec<BuildingFxEntry>>,
 }
 
@@ -171,7 +199,6 @@ fn build_bird_frames(images: &mut Assets<Image>) -> [Handle<Image>; 2] {
     let belly = [218, 214, 202, 235];
 
     let mut f0 = vec![[0u8; 4]; w * h];
-    // Wings up
     for &(x, y, c) in &[
         (0, 0, wing),
         (1, 0, dark),
@@ -188,7 +215,6 @@ fn build_bird_frames(images: &mut Assets<Image>) -> [Handle<Image>; 2] {
     }
 
     let mut f1 = vec![[0u8; 4]; w * h];
-    // Wings swept down/glide
     for &(x, y, c) in &[
         (0, 3, wing),
         (1, 2, dark),
@@ -210,7 +236,13 @@ fn build_bird_frames(images: &mut Assets<Image>) -> [Handle<Image>; 2] {
     ]
 }
 
-fn build_soft_disc(images: &mut Assets<Image>, size: usize, rgb: [u8; 3], max_alpha: u8, linear: bool) -> Handle<Image> {
+fn build_soft_disc(
+    images: &mut Assets<Image>,
+    size: usize,
+    rgb: [u8; 3],
+    max_alpha: u8,
+    linear: bool,
+) -> Handle<Image> {
     let mut px = vec![[0u8; 4]; size * size];
     let c = (size as f32 - 1.0) * 0.5;
     let r = (size as f32) * 0.5;
@@ -228,7 +260,32 @@ fn build_soft_disc(images: &mut Assets<Image>, size: usize, rgb: [u8; 3], max_al
     make_rgba_image(images, size, size, px, linear)
 }
 
-fn build_butterfly_frames(images: &mut Assets<Image>, main: [u8; 3], hi: [u8; 3]) -> [Handle<Image>; 2] {
+/// Subtle tilted diagonal specular sheen bar for shop billboards (clean, refined hint of light).
+fn build_billboard_glint_tex(images: &mut Assets<Image>) -> Handle<Image> {
+    let (w, h) = (12usize, 12usize);
+    let mut px = vec![[0u8; 4]; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let nx = (x as f32 + 0.5) / w as f32 - 0.5;
+            let ny = (y as f32 + 0.5) / h as f32 - 0.5;
+            // Thin diagonal band sloped gently right-to-left
+            let dist_band = (nx + ny * 0.55).abs();
+            let vertical_fade = (1.0 - (ny * 2.0).abs()).clamp(0.0, 1.0);
+            if dist_band < 0.24 {
+                let s = (1.0 - dist_band / 0.24).powf(1.7) * vertical_fade.powf(0.5);
+                let a = (s * 185.0) as u8;
+                px[y * w + x] = [255, 250, 228, a];
+            }
+        }
+    }
+    make_rgba_image(images, w, h, px, true)
+}
+
+fn build_butterfly_frames(
+    images: &mut Assets<Image>,
+    main: [u8; 3],
+    hi: [u8; 3],
+) -> [Handle<Image>; 2] {
     let (w, h) = (5usize, 4usize);
     let body = [42, 34, 30, 255];
     let m = [main[0], main[1], main[2], 245];
@@ -258,60 +315,66 @@ fn build_butterfly_frames(images: &mut Assets<Image>, main: [u8; 3], hi: [u8; 3]
     ]
 }
 
-fn build_flag_frames(images: &mut Assets<Image>) -> [Handle<Image>; 2] {
-    let (w, h) = (8usize, 6usize);
-    let pole = [210, 214, 220, 255];
-    let red = [224, 72, 62, 255];
-    let cream = [248, 242, 224, 255];
-    let blue = [56, 98, 178, 255];
+/// 4-frame rippling American flag matching Elementary School's exact pixel dimensions (9x6 flag
+/// inside a 9x8 canvas so the fly end ripples cleanly up/down 1px with realistic fabric shading).
+fn build_big_american_flag_frames(images: &mut Assets<Image>) -> [Handle<Image>; 4] {
+    let (w, h) = (9usize, 8usize);
+    let red = [168, 67, 47, 255];
+    let red_hi = [194, 84, 62, 255];
+    let red_sh = [138, 52, 36, 255];
+    let white = [242, 239, 228, 255];
+    let white_sh = [212, 208, 194, 255];
+    let blue = [45, 79, 154, 255];
+    let blue_hi = [62, 98, 178, 255];
 
-    let mut f0 = vec![[0u8; 4]; w * h];
-    let mut f1 = vec![[0u8; 4]; w * h];
-    for y in 0..h {
-        f0[y * w] = pole;
-        f1[y * w] = pole;
-    }
-    for x in 1..w {
-        let wave0 = if x >= 5 { 1usize } else { 0usize };
-        let wave1 = if (3..=5).contains(&x) { 1usize } else { 0usize };
-        for row in 0..3usize {
-            let col = if x <= 3 && row <= 1 {
-                blue
-            } else if row == 1 {
-                cream
+    let mut frames = Vec::with_capacity(4);
+    for frame in 0..4usize {
+        let mut px = vec![[0u8; 4]; w * h];
+        let phase = frame as f32 * std::f32::consts::FRAC_PI_2;
+        for col in 0..w {
+            // Left edge (col=0) is pinned to the flagpole; wave amplitude increases toward the fly end
+            let amp = (col as f32 / (w - 1) as f32).powf(0.85);
+            let wave = (col as f32 * 0.72 - phase).sin();
+            let dy: isize = if amp < 0.25 {
+                0
+            } else if wave > 0.42 {
+                -1
+            } else if wave < -0.42 {
+                1
             } else {
-                red
+                0
             };
-            f0[(row + wave0) * w + x] = col;
-            f1[(row + wave1) * w + x] = col;
+            let crest = wave > 0.25 && col >= 2;
+            let trough = wave < -0.25 && col >= 2;
+
+            for row in 0..6usize {
+                let dst_y = (row as isize + 1 + dy).clamp(0, (h - 1) as isize) as usize;
+                let color = if col < 4 && row < 3 {
+                    if crest { blue_hi } else { blue }
+                } else if row % 2 == 0 {
+                    if crest {
+                        red_hi
+                    } else if trough {
+                        red_sh
+                    } else {
+                        red
+                    }
+                } else if trough {
+                    white_sh
+                } else {
+                    white
+                };
+                px[dst_y * w + col] = color;
+            }
         }
+        frames.push(make_rgba_image(images, w, h, px, false));
     }
     [
-        make_rgba_image(images, w, h, f0, false),
-        make_rgba_image(images, w, h, f1, false),
+        frames[0].clone(),
+        frames[1].clone(),
+        frames[2].clone(),
+        frames[3].clone(),
     ]
-}
-
-fn build_pennant_tex(images: &mut Assets<Image>, col: [u8; 3]) -> Handle<Image> {
-    let (w, h) = (4usize, 5usize);
-    let mut px = vec![[0u8; 4]; w * h];
-    let c = [col[0], col[1], col[2], 245];
-    let hi = [
-        col[0].saturating_add(36),
-        col[1].saturating_add(36),
-        col[2].saturating_add(36),
-        255,
-    ];
-    for &(x, y, clr) in &[
-        (0, 0, hi), (1, 0, hi), (2, 0, hi), (3, 0, hi),
-        (0, 1, c), (1, 1, c), (2, 1, c), (3, 1, c),
-        (1, 2, c), (2, 2, c),
-        (1, 3, c), (2, 3, c),
-        (1, 4, c),
-    ] {
-        px[y * w + x] = clr;
-    }
-    make_rgba_image(images, w, h, px, false)
 }
 
 pub fn setup_ambient_world(
@@ -331,16 +394,11 @@ pub fn setup_ambient_world(
         build_butterfly_frames(&mut images, [110, 198, 248], [202, 238, 255]),
         build_butterfly_frames(&mut images, [246, 224, 92], [255, 248, 186]),
     ];
-    let smoke_puff = build_soft_disc(&mut images, 10, [238, 236, 232], 145, true);
-    let water_drop = build_soft_disc(&mut images, 6, [174, 234, 255], 215, false);
-    let warm_glow = build_soft_disc(&mut images, 20, [255, 208, 104], 96, true);
-    let neon_glow = build_soft_disc(&mut images, 20, [255, 118, 72], 112, true);
-    let flag_frames = build_flag_frames(&mut images);
-    let pennant_colors = [
-        build_pennant_tex(&mut images, [232, 72, 68]),
-        build_pennant_tex(&mut images, [246, 198, 56]),
-        build_pennant_tex(&mut images, [68, 148, 236]),
-    ];
+    let smoke_puff = build_soft_disc(&mut images, 10, [238, 236, 232], 140, true);
+    let warm_glow = build_soft_disc(&mut images, 20, [255, 208, 104], 88, true);
+    let neon_glow = build_soft_disc(&mut images, 20, [255, 118, 72], 102, true);
+    let billboard_glint = build_billboard_glint_tex(&mut images);
+    let us_flag_frames = build_big_american_flag_frames(&mut images);
     let dust_puff = build_soft_disc(&mut images, 6, [212, 196, 158], 130, true);
 
     // 1. Slow-drifting soft cloud shadows gliding across the valley
@@ -409,16 +467,11 @@ pub fn setup_ambient_world(
         ));
     }
 
-    // 3. Butterflies fluttering around Town Park & sunlit meadows
+    // 3. Tasteful sparse butterflies (3 total: 1 near Town Park, 1 west meadow, 1 east meadow)
     let bfly_specs: &[(f32, f32, usize, f32, f32, f32)] = &[
-        (-12.0, 4.0, 0, 1.35, 0.0, 20.0),
-        (14.0, -6.0, 1, 1.18, 1.2, 24.0),
-        (2.0, 16.0, 2, 1.42, 2.4, 18.0),
-        (-26.0, -14.0, 0, 1.12, 3.5, 22.0),
-        (110.0, -85.0, 2, 1.25, 0.8, 28.0),
-        (-130.0, 95.0, 1, 1.15, 2.0, 26.0),
-        (165.0, 70.0, 0, 1.30, 4.1, 25.0),
-        (-165.0, -105.0, 2, 1.20, 5.0, 28.0),
+        (8.0, -10.0, 0, 1.15, 0.4, 22.0),
+        (-155.0, 95.0, 1, 1.05, 2.2, 28.0),
+        (165.0, -85.0, 2, 1.10, 4.3, 28.0),
     ];
     for &(ox, oy, cidx, speed, phase, radius) in bfly_specs {
         commands.spawn((
@@ -438,7 +491,7 @@ pub fn setup_ambient_world(
         ));
     }
 
-    // 4. Pre-allocated recycled pool of 24 tiny footstep dust puffs (zero runtime allocations!)
+    // 4. Pre-allocated recycled pool of 24 tiny footstep dust puffs
     dust.pool.clear();
     for _ in 0..24 {
         let e = commands
@@ -466,11 +519,10 @@ pub fn setup_ambient_world(
         bird_frames,
         butterfly_frames,
         smoke_puff,
-        water_drop,
         warm_glow,
         neon_glow,
-        flag_frames,
-        pennant_colors,
+        billboard_glint,
+        us_flag_frames,
     });
 }
 
@@ -507,11 +559,54 @@ pub fn animate_world_ambience(
     bank: Res<AmbientSpriteBank>,
     unit_pool: Res<UnitVisualPool>,
     mut dust: ResMut<DustTracker>,
-    mut cloud_q: Query<(&CloudShadow, &mut Transform, &mut Sprite, &mut Visibility), (Without<AmbientBird>, Without<AmbientButterfly>, Without<DustPuff>)>,
-    mut bird_q: Query<(&AmbientBird, &mut Transform, &mut Sprite, &mut Visibility), (Without<CloudShadow>, Without<AmbientButterfly>, Without<DustPuff>)>,
-    mut bfly_q: Query<(&AmbientButterfly, &mut Transform, &mut Sprite, &mut Visibility), (Without<CloudShadow>, Without<AmbientBird>, Without<DustPuff>)>,
-    mut dust_q: Query<(&mut DustPuff, &mut Transform, &mut Sprite, &mut Visibility), (Without<CloudShadow>, Without<AmbientBird>, Without<AmbientButterfly>, Without<BirdShadow>)>,
-    mut shadow_tf_q: Query<(&mut Transform, &mut Visibility), (With<BirdShadow>, Without<CloudShadow>, Without<AmbientBird>, Without<AmbientButterfly>, Without<DustPuff>)>,
+    mut cloud_q: Query<
+        (&CloudShadow, &mut Transform, &mut Sprite, &mut Visibility),
+        (
+            Without<AmbientBird>,
+            Without<AmbientButterfly>,
+            Without<DustPuff>,
+        ),
+    >,
+    mut bird_q: Query<
+        (&AmbientBird, &mut Transform, &mut Sprite, &mut Visibility),
+        (
+            Without<CloudShadow>,
+            Without<AmbientButterfly>,
+            Without<DustPuff>,
+        ),
+    >,
+    mut bfly_q: Query<
+        (
+            &AmbientButterfly,
+            &mut Transform,
+            &mut Sprite,
+            &mut Visibility,
+        ),
+        (
+            Without<CloudShadow>,
+            Without<AmbientBird>,
+            Without<DustPuff>,
+        ),
+    >,
+    mut dust_q: Query<
+        (&mut DustPuff, &mut Transform, &mut Sprite, &mut Visibility),
+        (
+            Without<CloudShadow>,
+            Without<AmbientBird>,
+            Without<AmbientButterfly>,
+            Without<BirdShadow>,
+        ),
+    >,
+    mut shadow_tf_q: Query<
+        (&mut Transform, &mut Visibility),
+        (
+            With<BirdShadow>,
+            Without<CloudShadow>,
+            Without<AmbientBird>,
+            Without<AmbientButterfly>,
+            Without<DustPuff>,
+        ),
+    >,
 ) {
     let dt = time.delta_secs().min(0.1);
     let t = time.elapsed_secs();
@@ -521,7 +616,11 @@ pub fn animate_world_ambience(
 
     // 1. Drifting cloud shadows
     for (cloud, mut tf, mut sp, mut vis) in &mut cloud_q {
-        *vis = if hide { Visibility::Hidden } else { Visibility::Inherited };
+        *vis = if hide {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         if hide {
             continue;
         }
@@ -539,7 +638,11 @@ pub fn animate_world_ambience(
 
     // 2. Gliding & flapping birds
     for (bird, mut tf, mut sp, mut vis) in &mut bird_q {
-        *vis = if hide { Visibility::Hidden } else { Visibility::Inherited };
+        *vis = if hide {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         if let Ok((mut stf, mut svis)) = shadow_tf_q.get_mut(bird.shadow_entity) {
             *svis = *vis;
             if !hide {
@@ -551,12 +654,11 @@ pub fn animate_world_ambience(
                 tf.translation.y = y;
                 sp.flip_x = vx < 0.0;
 
-                // Intermittent wingbeats: 3 flaps then a lazy glide
                 let flap_cycle = (t * 0.6 + bird.phase) % 2.4;
                 let frame = if flap_cycle < 0.9 {
                     ((t * 8.5 + bird.phase) as usize) % 2
                 } else {
-                    1 // glide pose
+                    1
                 };
                 sp.image = bank.bird_frames[frame].clone();
 
@@ -566,7 +668,7 @@ pub fn animate_world_ambience(
         }
     }
 
-    // 3. Butterflies anchored around Town Park (or town center)
+    // 3. Sparse butterflies near Town Park & meadows
     let park_center = sandbox
         .world
         .custom_structures
@@ -576,13 +678,19 @@ pub fn animate_world_ambience(
         .unwrap_or(Vec2::new(0.0, -35.0));
 
     for (bfly, mut tf, mut sp, mut vis) in &mut bfly_q {
-        *vis = if hide { Visibility::Hidden } else { Visibility::Inherited };
+        *vis = if hide {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
         if hide {
             continue;
         }
         let a = t * bfly.speed + bfly.phase;
         let x = park_center.x + bfly.anchor_offset.x + a.sin() * bfly.radius;
-        let y = park_center.y + bfly.anchor_offset.y + (a * 2.0).sin() * (bfly.radius * 0.45)
+        let y = park_center.y
+            + bfly.anchor_offset.y
+            + (a * 2.0).sin() * (bfly.radius * 0.45)
             + (t * 4.5 + bfly.phase).sin() * 1.8;
         let vx = a.cos() * bfly.radius * bfly.speed;
         tf.translation.x = x;
@@ -647,75 +755,177 @@ pub fn animate_world_ambience(
 fn effects_for_building(name: &str, has_interior: bool) -> Vec<BuildingFxKind> {
     let low = name.to_ascii_lowercase();
     if low.contains("redwood coffee") || low.contains("cafe") {
+        // Stovepipe at px (38.5, 0.0); COFFEE sign at px (9..39, 12..19)
+        let (sx, sy) = px_to_off(38.5, 0.0);
+        let (gx, gy) = px_to_off(24.0, 15.5);
+        let (w1x, w1y) = px_to_off(12.5, 34.0);
+        let (w2x, w2y) = px_to_off(35.5, 34.0);
         vec![
-            BuildingFxKind::ChimneySmoke { off_x: 0.24, off_y: 0.42, idx: 0 },
-            BuildingFxKind::ChimneySmoke { off_x: 0.24, off_y: 0.42, idx: 1 },
-            BuildingFxKind::ChimneySmoke { off_x: 0.24, off_y: 0.42, idx: 2 },
-            BuildingFxKind::WarmGlow { off_x: -0.14, off_y: -0.14, base_w: 14.0, base_h: 10.0, phase: 0.4 },
-            BuildingFxKind::WarmGlow { off_x: 0.16, off_y: -0.14, base_w: 14.0, base_h: 10.0, phase: 1.7 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 0 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 1 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 2 },
+            BuildingFxKind::BillboardGlimmer {
+                off_x: gx,
+                off_y: gy,
+                span_frac: 26.0 / 48.0,
+                height_frac: 7.0 / 48.0,
+                phase: 0.4,
+            },
+            BuildingFxKind::WarmGlow { off_x: w1x, off_y: w1y, base_w: 11.0, base_h: 8.5, phase: 0.4 },
+            BuildingFxKind::WarmGlow { off_x: w2x, off_y: w2y, base_w: 11.0, base_h: 8.5, phase: 1.7 },
         ]
     } else if low.contains("loggers bar") || low.contains("bar") || low.contains("tavern") {
+        // Stovepipe at px (39.5, 0.0); neon BAR sign at px (11..37, 18..29)
+        let (sx, sy) = px_to_off(39.5, 0.0);
+        let (nx, ny) = px_to_off(24.0, 23.5);
         vec![
-            BuildingFxKind::NeonGlow { off_x: 0.0, off_y: 0.16, base_w: 22.0, base_h: 11.0 },
-            BuildingFxKind::WarmGlow { off_x: -0.20, off_y: -0.15, base_w: 13.0, base_h: 10.0, phase: 0.9 },
-            BuildingFxKind::WarmGlow { off_x: 0.20, off_y: -0.15, base_w: 13.0, base_h: 10.0, phase: 2.3 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 0 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 1 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 2 },
+            BuildingFxKind::NeonGlow { off_x: nx, off_y: ny, base_w: 20.0, base_h: 10.0 },
+            BuildingFxKind::BillboardGlimmer {
+                off_x: nx,
+                off_y: ny,
+                span_frac: 22.0 / 48.0,
+                height_frac: 9.0 / 48.0,
+                phase: 1.3,
+            },
         ]
-    } else if low.contains("town park") || low.contains("fountain") {
-        vec![
-            BuildingFxKind::FountainDrop { off_x: 0.0, off_y: 0.04, idx: 0 },
-            BuildingFxKind::FountainDrop { off_x: 0.0, off_y: 0.04, idx: 1 },
-            BuildingFxKind::FountainDrop { off_x: 0.0, off_y: 0.04, idx: 2 },
-            BuildingFxKind::FountainDrop { off_x: 0.0, off_y: 0.04, idx: 3 },
-        ]
-    } else if low.contains("school") {
-        vec![
-            BuildingFxKind::FlagWave { off_x: 0.26, off_y: 0.36 },
-            BuildingFxKind::WarmGlow { off_x: 0.0, off_y: -0.14, base_w: 16.0, base_h: 10.0, phase: 1.1 },
-        ]
+    } else if low.contains("general store") {
+        // GENERAL STORE board at px (8..40, 9..22)
+        let (gx, gy) = px_to_off(24.0, 15.5);
+        vec![BuildingFxKind::BillboardGlimmer {
+            off_x: gx,
+            off_y: gy,
+            span_frac: 28.0 / 48.0,
+            height_frac: 11.0 / 48.0,
+            phase: 2.1,
+        }]
+    } else if low.contains("antique shop") {
+        // ANTIQUES board at px (8..40, 10..18)
+        let (gx, gy) = px_to_off(24.0, 14.0);
+        vec![BuildingFxKind::BillboardGlimmer {
+            off_x: gx,
+            off_y: gy,
+            span_frac: 26.0 / 48.0,
+            height_frac: 7.0 / 48.0,
+            phase: 3.4,
+        }]
     } else if low.contains("car dealership") || low.contains("dealership") {
-        vec![
-            BuildingFxKind::Pennant { off_x: -0.26, off_y: 0.20, idx: 0 },
-            BuildingFxKind::Pennant { off_x: 0.0, off_y: 0.22, idx: 1 },
-            BuildingFxKind::Pennant { off_x: 0.26, off_y: 0.20, idx: 2 },
-        ]
+        // AUTO SALES billboard at px (3..45, 11..19) — clean subtle glimmer, no overlapping sprites
+        let (gx, gy) = px_to_off(24.0, 15.0);
+        vec![BuildingFxKind::BillboardGlimmer {
+            off_x: gx,
+            off_y: gy,
+            span_frac: 36.0 / 48.0,
+            height_frac: 7.5 / 48.0,
+            phase: 4.2,
+        }]
+    } else if low.contains("library") {
+        // LIBRARY frieze board at px (2..30, 23..29)
+        let (gx, gy) = px_to_off(16.0, 26.0);
+        vec![BuildingFxKind::BillboardGlimmer {
+            off_x: gx,
+            off_y: gy,
+            span_frac: 23.0 / 48.0,
+            height_frac: 6.0 / 48.0,
+            phase: 5.0,
+        }]
     } else if low.contains("water tower") {
+        // REDWOOD painted tank face at px (8..40, 9..16)
+        let (gx, gy) = px_to_off(24.0, 12.5);
+        vec![BuildingFxKind::BillboardGlimmer {
+            off_x: gx,
+            off_y: gy,
+            span_frac: 26.0 / 48.0,
+            height_frac: 7.0 / 48.0,
+            phase: 0.9,
+        }]
+    } else if low.contains("school") {
+        // Big waving American flag on the left flagpole + subtle SCHOOL sign glimmer
+        let (gx, gy) = px_to_off(24.0, 11.5);
         vec![
-            BuildingFxKind::FountainDrop { off_x: 0.04, off_y: -0.18, idx: 0 },
-            BuildingFxKind::FountainDrop { off_x: -0.04, off_y: -0.18, idx: 2 },
+            BuildingFxKind::BigAmericanFlag,
+            BuildingFxKind::BillboardGlimmer {
+                off_x: gx,
+                off_y: gy,
+                span_frac: 22.0 / 48.0,
+                height_frac: 5.5 / 48.0,
+                phase: 2.8,
+            },
         ]
     } else if low.contains("baseball") {
+        // Scoreboard HOME / GUEST subtle glimmer at px (11..37, 2..13)
+        let (gx, gy) = px_to_off(24.0, 7.5);
+        vec![BuildingFxKind::BillboardGlimmer {
+            off_x: gx,
+            off_y: gy,
+            span_frac: 22.0 / 48.0,
+            height_frac: 10.0 / 48.0,
+            phase: 3.9,
+        }]
+    } else if low.contains("victorian inn") {
+        // No chimney — subtle INN sign glimmer at px (2..15, 34..40) + gentle parlor window warmth
+        let (gx, gy) = px_to_off(8.5, 37.0);
+        let (wx, wy) = px_to_off(34.0, 36.0);
         vec![
-            BuildingFxKind::FlagWave { off_x: 0.0, off_y: 0.34 },
-            BuildingFxKind::Pennant { off_x: -0.28, off_y: 0.14, idx: 0 },
-            BuildingFxKind::Pennant { off_x: 0.28, off_y: 0.14, idx: 2 },
+            BuildingFxKind::BillboardGlimmer {
+                off_x: gx,
+                off_y: gy,
+                span_frac: 11.0 / 48.0,
+                height_frac: 5.5 / 48.0,
+                phase: 1.8,
+            },
+            BuildingFxKind::WarmGlow { off_x: wx, off_y: wy, base_w: 11.0, base_h: 8.0, phase: 0.8 },
         ]
-    } else if low.contains("victorian inn")
-        || low.contains("craftsman")
-        || low.contains("cottage")
-        || low.contains("ranch")
-        || low.contains("trailer")
-        || low.contains("house")
-        || low.contains("home")
-        || low.contains("inn")
-    {
+    } else if low.contains("town park") {
+        // Gazebo (no fountain) — subtle warm lantern glow inside the gazebo
+        let (lx, ly) = px_to_off(24.0, 27.0);
+        vec![BuildingFxKind::WarmGlow {
+            off_x: lx,
+            off_y: ly,
+            base_w: 14.0,
+            base_h: 10.0,
+            phase: 1.4,
+        }]
+    } else if low.contains("craftsman") {
+        // Brick chimney on the RIGHT side at px (35..40, 4..16) -> top at (37.5, 3.5)
+        let (sx, sy) = px_to_off(37.5, 3.5);
         vec![
-            BuildingFxKind::ChimneySmoke { off_x: 0.22, off_y: 0.40, idx: 0 },
-            BuildingFxKind::ChimneySmoke { off_x: 0.22, off_y: 0.40, idx: 1 },
-            BuildingFxKind::ChimneySmoke { off_x: 0.22, off_y: 0.40, idx: 2 },
-            BuildingFxKind::WarmGlow { off_x: -0.12, off_y: -0.14, base_w: 13.0, base_h: 10.0, phase: 0.6 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 0 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 1 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 2 },
         ]
+    } else if low.contains("yellow cottage") || low.contains("cottage") {
+        // Brick chimney on the LEFT side at px (11..16, 4..14) -> top at (13.5, 3.5)
+        let (sx, sy) = px_to_off(13.5, 3.5);
+        vec![
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 0 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 1 },
+            BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 2 },
+        ]
+    } else if low.contains("ranch") || low.contains("trailer") || low.contains("church") {
+        // No chimney on Ranch House (TV antenna), Old Trailer, or Community Church
+        Vec::new()
     } else if has_interior {
-        vec![
-            BuildingFxKind::WarmGlow { off_x: -0.12, off_y: -0.14, base_w: 13.0, base_h: 10.0, phase: 0.3 },
-            BuildingFxKind::WarmGlow { off_x: 0.14, off_y: -0.14, base_w: 13.0, base_h: 10.0, phase: 1.9 },
-        ]
+        let (wx, wy) = px_to_off(24.0, 32.0);
+        vec![BuildingFxKind::WarmGlow {
+            off_x: wx,
+            off_y: wy,
+            base_w: 12.0,
+            base_h: 9.0,
+            phase: 0.6,
+        }]
     } else {
         Vec::new()
     }
 }
 
-/// Gives every Classic Village building (and custom houses) lively 60 FPS animations:
-/// chimney smoke wisps, glowing windows & bar neon, Town Park fountain droplets, waving flags & pennants.
+/// Gives Classic Village buildings accurate 60 FPS animations:
+/// - Pixel-aligned chimney smoke ONLY on buildings with real chimneys/stovepipes
+/// - Big waving American flag on Elementary School's flagpole
+/// - Subtle, periodic diagonal billboard glimmer across shop signs
+/// - Gentle window/neon warmth
 pub fn sync_building_ambience(
     time: Res<Time>,
     sandbox: Res<SandboxRes>,
@@ -756,17 +966,25 @@ pub fn sync_building_ambience(
                 .into_iter()
                 .map(|kind| {
                     let (img, sz) = match kind {
-                        BuildingFxKind::ChimneySmoke { .. } => (bank.smoke_puff.clone(), Vec2::splat(6.5)),
+                        BuildingFxKind::ChimneySmoke { .. } => {
+                            (bank.smoke_puff.clone(), Vec2::splat(5.5))
+                        }
                         BuildingFxKind::WarmGlow { base_w, base_h, .. } => {
                             (bank.warm_glow.clone(), Vec2::new(base_w, base_h))
                         }
                         BuildingFxKind::NeonGlow { base_w, base_h, .. } => {
                             (bank.neon_glow.clone(), Vec2::new(base_w, base_h))
                         }
-                        BuildingFxKind::FountainDrop { .. } => (bank.water_drop.clone(), Vec2::splat(3.6)),
-                        BuildingFxKind::FlagWave { .. } => (bank.flag_frames[0].clone(), Vec2::new(7.5, 5.6)),
-                        BuildingFxKind::Pennant { idx, .. } => {
-                            (bank.pennant_colors[(idx as usize) % 3].clone(), Vec2::new(4.2, 5.0))
+                        BuildingFxKind::BillboardGlimmer { height_frac, .. } => {
+                            let h = (height_frac * size.y).max(4.5);
+                            (bank.billboard_glint.clone(), Vec2::new(h * 1.15, h))
+                        }
+                        BuildingFxKind::BigAmericanFlag => {
+                            // Exact 9x8 pixel canvas scaled identically to Elementary School's 48x48 sprite
+                            (
+                                bank.us_flag_frames[0].clone(),
+                                Vec2::new(size.x * (9.0 / 48.0), size.y * (8.0 / 48.0)),
+                            )
                         }
                     };
                     let entity = commands
@@ -800,102 +1018,109 @@ pub fn sync_building_ambience(
             }
             match entry.kind {
                 BuildingFxKind::ChimneySmoke { off_x, off_y, idx } => {
-                    let cycle = ((t * 0.36 + id_phase + idx as f32 * 0.333) % 1.0 + 1.0) % 1.0;
+                    let cycle = ((t * 0.34 + id_phase + idx as f32 * 0.333) % 1.0 + 1.0) % 1.0;
                     let origin_x = center.x + off_x * size.x;
                     let origin_y = center.y + off_y * size.y;
-                    let drift_x = cycle * 11.5 + (cycle * std::f32::consts::TAU + id_phase).sin() * 2.2;
-                    let rise_y = cycle * 19.0;
-                    let alpha = if cycle < 0.15 {
-                        (cycle / 0.15) * 0.62
+                    let drift_x = cycle * 9.5 + (cycle * std::f32::consts::TAU + id_phase).sin() * 1.6;
+                    let rise_y = cycle * 15.5;
+                    let alpha = if cycle < 0.16 {
+                        (cycle / 0.16) * 0.56
                     } else {
-                        ((1.0 - cycle) / 0.85) * 0.62
+                        ((1.0 - cycle) / 0.84) * 0.56
                     };
                     if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
-                        tf.translation = Vec3::new(origin_x + drift_x, origin_y + rise_y, z_base + 0.08);
-                        tf.scale = Vec3::splat(0.55 + cycle * 1.15);
+                        tf.translation =
+                            Vec3::new(origin_x + drift_x, origin_y + rise_y, z_base + 0.08);
+                        tf.scale = Vec3::splat(0.50 + cycle * 1.05);
                     }
                     if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
                         sp.color = Color::srgba(1.0, 1.0, 1.0, alpha);
                     }
                 }
-                BuildingFxKind::WarmGlow { off_x, off_y, phase, .. } => {
-                    let pulse = 0.55 + 0.25 * (t * 2.6 + id_phase + phase).sin()
-                        + 0.10 * (t * 7.1 + phase).sin();
+                BuildingFxKind::WarmGlow {
+                    off_x,
+                    off_y,
+                    phase,
+                    ..
+                } => {
+                    let pulse = 0.55
+                        + 0.25 * (t * 2.4 + id_phase + phase).sin()
+                        + 0.08 * (t * 6.5 + phase).sin();
                     if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
                         tf.translation = Vec3::new(
                             center.x + off_x * size.x,
                             center.y + off_y * size.y,
                             z_base + 0.02,
                         );
-                        tf.scale = Vec3::splat(0.92 + pulse * 0.14);
+                        tf.scale = Vec3::splat(0.94 + pulse * 0.10);
                     }
                     if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
-                        sp.color = Color::srgba(1.0, 0.94, 0.72, 0.36 * pulse);
+                        sp.color = Color::srgba(1.0, 0.94, 0.72, 0.28 * pulse);
                     }
                 }
                 BuildingFxKind::NeonGlow { off_x, off_y, .. } => {
-                    // Cozy neon sign buzz/pulse
-                    let pulse = 0.68 + 0.24 * (t * 4.2 + id_phase).sin()
-                        + 0.08 * (t * 17.0).sin();
+                    let pulse = 0.68
+                        + 0.22 * (t * 4.0 + id_phase).sin()
+                        + 0.08 * (t * 16.0).sin();
                     if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
                         tf.translation = Vec3::new(
                             center.x + off_x * size.x,
                             center.y + off_y * size.y,
-                            z_base + 0.04,
+                            z_base + 0.03,
                         );
-                        tf.scale = Vec3::splat(0.95 + pulse * 0.12);
+                        tf.scale = Vec3::splat(0.96 + pulse * 0.10);
                     }
                     if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
-                        sp.color = Color::srgba(1.0, 0.62, 0.35, 0.55 * pulse);
+                        sp.color = Color::srgba(1.0, 0.62, 0.35, 0.42 * pulse);
                     }
                 }
-                BuildingFxKind::FountainDrop { off_x, off_y, idx } => {
-                    let p = ((t * 1.45 + id_phase + idx as f32 * 0.25) % 1.0 + 1.0) % 1.0;
-                    let dir = match idx % 4 {
-                        0 => -1.0,
-                        1 => 1.0,
-                        2 => -0.5,
-                        _ => 0.5,
-                    };
-                    let arc_x = dir * p * 7.5;
-                    let arc_y = 4.0 * p * (1.0 - p) * 9.5;
-                    let alpha = (1.0 - (p - 0.45).abs() * 1.8).clamp(0.0, 1.0) * 0.88;
+                BuildingFxKind::BillboardGlimmer {
+                    off_x,
+                    off_y,
+                    span_frac,
+                    height_frac,
+                    phase,
+                } => {
+                    // Subtle periodic sheen: idle ~85% of the time, sweeps smoothly across sign for ~0.9s
+                    let period = 6.8f32;
+                    let sweep_dur = 0.92f32;
+                    let local_t = ((t + phase * 1.35) % period + period) % period;
+                    if local_t >= sweep_dur {
+                        if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
+                            sp.color = Color::srgba(1.0, 1.0, 1.0, 0.0);
+                        }
+                    } else {
+                        let p = local_t / sweep_dur; // 0..1 left-to-right sweep
+                        let bell = (p * std::f32::consts::PI).sin(); // smooth fade in & out
+                        let half_span = span_frac * size.x * 0.44;
+                        let sweep_x = center.x + off_x * size.x + (p * 2.0 - 1.0) * half_span;
+                        let sweep_y = center.y + off_y * size.y;
+                        let h = (height_frac * size.y).max(4.5);
+                        if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
+                            tf.translation = Vec3::new(sweep_x, sweep_y, z_base + 0.05);
+                        }
+                        if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
+                            sp.custom_size = Some(Vec2::new(h * 1.15, h));
+                            // Just a hint of sunlight / sign glimmer!
+                            sp.color = Color::srgba(1.0, 0.98, 0.88, 0.32 * bell);
+                        }
+                    }
+                }
+                BuildingFxKind::BigAmericanFlag => {
+                    // Center of pixels x=1..=9 (5.5), y=1..=8 (5.0) on Elementary School's 48x48 sprite
+                    let (fx, fy) = px_to_off(5.5, 5.0);
+                    let fi = ((t * 5.2) as usize) % 4;
                     if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
                         tf.translation = Vec3::new(
-                            center.x + off_x * size.x + arc_x,
-                            center.y + off_y * size.y + arc_y,
+                            center.x + fx * size.x,
+                            center.y + fy * size.y,
                             z_base + 0.06,
                         );
-                        tf.scale = Vec3::splat(0.75 + (1.0 - p) * 0.35);
                     }
                     if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
-                        sp.color = Color::srgba(0.88, 0.98, 1.0, alpha);
-                    }
-                }
-                BuildingFxKind::FlagWave { off_x, off_y } => {
-                    let fi = ((t * 4.5 + id_phase) as usize) % 2;
-                    let sway = (t * 3.8 + id_phase).sin() * 0.07;
-                    if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
-                        tf.translation = Vec3::new(
-                            center.x + off_x * size.x,
-                            center.y + off_y * size.y,
-                            z_base + 0.07,
-                        );
-                        tf.rotation = Quat::from_rotation_z(sway);
-                    }
-                    if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
-                        sp.image = bank.flag_frames[fi].clone();
-                    }
-                }
-                BuildingFxKind::Pennant { off_x, off_y, idx } => {
-                    let sway = (t * 4.2 + id_phase + idx as f32 * 0.9).sin() * 0.24;
-                    if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
-                        tf.translation = Vec3::new(
-                            center.x + off_x * size.x,
-                            center.y + off_y * size.y + (t * 3.0 + idx as f32).sin() * 0.4,
-                            z_base + 0.06,
-                        );
-                        tf.rotation = Quat::from_rotation_z(sway);
+                        sp.image = bank.us_flag_frames[fi].clone();
+                        sp.custom_size =
+                            Some(Vec2::new(size.x * (9.0 / 48.0), size.y * (8.0 / 48.0)));
                     }
                 }
             }
