@@ -141,11 +141,21 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
     let h = ((gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263))) & 7;
     let d: i16 = (h as i16) - 3;
     let base: [u8; 3] = match t {
-        TileKind::DeepOcean => [26, 74, 134],
-        TileKind::ShallowWater => [56, 126, 188],
-        TileKind::Sand => [228, 206, 146],
-        TileKind::Plains => [94, 166, 72],
-        TileKind::Forest => [72, 138, 60],
+        TileKind::DeepOcean => [22, 60, 96],
+        TileKind::ShallowWater => [46, 106, 140],
+        TileKind::Sand => [204, 192, 160],
+        TileKind::Plains => {
+            // Coastal grass, golden in the same dry summer patches as the game
+            let g = worldbox_core::norcal::meadow_gold(gx, gy);
+            let (a, b) = ([104u8, 152, 72], worldbox_core::norcal::GOLDEN_GRASS);
+            [
+                (a[0] as f32 + (b[0] as f32 - a[0] as f32) * g) as u8,
+                (a[1] as f32 + (b[1] as f32 - a[1] as f32) * g) as u8,
+                (a[2] as f32 + (b[2] as f32 - a[2] as f32) * g) as u8,
+            ]
+        }
+        TileKind::Forest => [88, 92, 56],
+        TileKind::Road => [74, 74, 78],
         TileKind::Hills => [138, 132, 118],
         TileKind::Mountain => [98, 96, 102],
         TileKind::Lava => [236, 86, 28],
@@ -168,106 +178,6 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
         (base[2] as i16 + d * 2).clamp(0, 255) as u8,
         255,
     ]
-}
-
-fn build_tall_tree_rgba(variant: usize) -> (usize, usize, Vec<[u8; 4]>) {
-    const W: usize = 32;
-    const H: usize = 44;
-    let mut px = vec![[0u8; 4]; W * H];
-    fn set_px(px: &mut [[u8; 4]], x: i32, y: i32, col: [u8; 4]) {
-        if x >= 0 && y >= 0 && (x as usize) < W && (y as usize) < H {
-            px[y as usize * W + x as usize] = col;
-        }
-    }
-    fn fill_circle(px: &mut [[u8; 4]], cx: f32, cy: f32, rx: f32, ry: f32, col: [u8; 4]) {
-        for y in 0..H as i32 {
-            for x in 0..W as i32 {
-                let dx = (x as f32 - cx) / rx;
-                let dy = (y as f32 - cy) / ry;
-                if dx * dx + dy * dy <= 1.0 {
-                    px[y as usize * W + x as usize] = col;
-                }
-            }
-        }
-    }
-    let outline = [20, 32, 18, 255];
-    let shadow = [18, 34, 16, 110];
-    let bark_dark = [74, 46, 26, 255];
-    let bark_mid = [110, 68, 38, 255];
-    let bark_hi = [142, 92, 54, 255];
-    let (leaf_deep, leaf_mid, leaf_hi, leaf_sun) = match variant % 3 {
-        0 => (
-            [28, 78, 34, 255],
-            [48, 122, 46, 255],
-            [78, 158, 62, 255],
-            [118, 192, 82, 255],
-        ),
-        1 => (
-            [22, 68, 40, 255],
-            [36, 104, 58, 255],
-            [58, 138, 76, 255],
-            [92, 170, 96, 255],
-        ),
-        _ => (
-            [34, 84, 30, 255],
-            [62, 132, 48, 255],
-            [96, 168, 64, 255],
-            [138, 202, 86, 255],
-        ),
-    };
-    fill_circle(&mut px, 16.0, 41.0, 9.5, 2.6, shadow);
-    for y in 22..=40 {
-        let hw = if y >= 38 { 4 } else if y >= 35 { 3 } else { 2 };
-        for x in (16 - hw)..=(16 + hw) {
-            let c = if x == 16 - hw || x == 16 + hw {
-                bark_dark
-            } else if x < 16 {
-                bark_hi
-            } else {
-                bark_mid
-            };
-            set_px(&mut px, x, y, c);
-        }
-    }
-    if variant % 3 == 1 {
-        for &(cy, rx, ry) in &[(25.0, 12.5, 5.2), (19.0, 10.5, 4.8), (13.0, 8.2, 4.4), (7.5, 5.2, 4.0)] {
-            fill_circle(&mut px, 16.0, cy + 1.2, rx, ry, leaf_deep);
-            fill_circle(&mut px, 16.0, cy, rx - 0.8, ry - 0.5, leaf_mid);
-            fill_circle(&mut px, 14.5, cy - 1.2, rx * 0.65, ry * 0.55, leaf_hi);
-            fill_circle(&mut px, 13.8, cy - 1.8, rx * 0.35, ry * 0.35, leaf_sun);
-        }
-    } else {
-        fill_circle(&mut px, 16.0, 21.0, 13.0, 8.5, leaf_deep);
-        fill_circle(&mut px, 10.0, 19.0, 7.5, 6.5, leaf_deep);
-        fill_circle(&mut px, 22.0, 19.5, 7.5, 6.5, leaf_deep);
-        fill_circle(&mut px, 16.0, 12.0, 10.5, 8.0, leaf_deep);
-        fill_circle(&mut px, 16.0, 19.2, 12.0, 7.5, leaf_mid);
-        fill_circle(&mut px, 10.2, 17.5, 6.8, 5.8, leaf_mid);
-        fill_circle(&mut px, 21.8, 18.0, 6.8, 5.8, leaf_mid);
-        fill_circle(&mut px, 16.0, 11.2, 9.6, 7.2, leaf_mid);
-        fill_circle(&mut px, 13.5, 14.5, 7.2, 5.2, leaf_hi);
-        fill_circle(&mut px, 15.0, 8.2, 6.8, 4.6, leaf_hi);
-        fill_circle(&mut px, 13.0, 7.2, 4.2, 2.8, leaf_sun);
-    }
-    let orig = px.clone();
-    for y in 0..H {
-        for x in 0..W {
-            if orig[y * W + x][3] == 255 {
-                continue;
-            }
-            for (dx, dy) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
-                let nx = x as isize + dx;
-                let ny = y as isize + dy;
-                if nx >= 0 && ny >= 0 && (nx as usize) < W && (ny as usize) < H {
-                    if orig[ny as usize * W + nx as usize][3] == 255 {
-                        px[y * W + x] = outline;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    (W, H, px)
 }
 
 /// Builds a crisp 24x32 expressive character sprite (2x pixel density) with facial expression!
@@ -893,8 +803,11 @@ pub fn render_world_selfie_png(
         }
     }
 
-    // 4. Towering 3x-human trees (Y-sorted, single unified lush oak kind, strictly non-overlapping & clear of town)
-    let (tree_w, tree_h, tree_pixels) = build_tall_tree_rgba(0);
+    // 4. Towering coast redwoods (Y-sorted, shared variants, strictly non-overlapping & clear of town)
+    let tree_sprites: Vec<(usize, usize, Vec<[u8; 4]>)> =
+        (0..worldbox_core::redwood::REDWOOD_VARIANTS)
+            .map(worldbox_core::redwood::redwood_rgba)
+            .collect();
     let draw_trees: Vec<(usize, usize)> = world
         .tree_anchor_positions()
         .into_iter()
@@ -903,15 +816,17 @@ pub fn render_world_selfie_png(
 
     // Draw trees behind units, then units, then trees in front of units
     let draw_tree = |canvas: &mut Canvas, gx: usize, gy: usize| {
-        let w_px = (2.8 * px_per_tile).round() as i32;
-        let h_px = (3.8 * px_per_tile).round() as i32;
+        let (tree_w, tree_h, tree_pixels) =
+            &tree_sprites[worldbox_core::redwood::redwood_variant_for_tile(gx, gy)];
+        let w_px = (2.1 * px_per_tile).round() as i32;
+        let h_px = (5.6 * px_per_tile).round() as i32;
         let (sx, sy) = to_screen(gx as f32 + 0.5, gy as f32 + 0.5);
         canvas.blit_nearest(
-            &tree_pixels,
-            tree_w,
-            tree_h,
+            tree_pixels,
+            *tree_w,
+            *tree_h,
             sx - w_px / 2,
-            sy - (h_px * 88) / 100,
+            sy - (h_px * 92) / 100,
             w_px,
             h_px,
             VIEW_H as i32,

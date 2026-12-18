@@ -1998,6 +1998,7 @@ fn tile_from_u8(v: u8) -> TileKind {
         17 => TileKind::Clay,
         18 => TileKind::Netherrack,
         19 => TileKind::Glowstone,
+        20 => TileKind::Road,
         _ => TileKind::Plains,
     }
 }

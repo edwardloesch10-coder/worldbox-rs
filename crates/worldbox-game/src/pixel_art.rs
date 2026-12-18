@@ -98,6 +98,7 @@ pub fn draw_tile_16x16(
     border_col: [u8; 3],
     border_mask: u8,
     wall_mask: u8,
+    road_mask: u8,
     fire: u8,
     x: usize,
     y: usize,
@@ -109,6 +110,9 @@ pub fn draw_tile_16x16(
 
     // 1. Base 16x16 terrain fill + micro-texture
     draw_terrain_16x16(&mut px, tile, x, y, h, anim_tick, th);
+    if tile == TileKind::Road {
+        draw_road_markings(&mut px, road_mask, x, y);
+    }
 
     // 2. Kingdom territory tint overlay (before building so roofs/stone stay crisp)
     if owner != 0 {
@@ -249,14 +253,20 @@ fn draw_terrain_16x16(
             }
         }
         TileKind::Plains => {
-            fill_textured(px, th.plains, 2);
+            // Coastal grass, turning golden in broad dry summer patches (Northern California)
+            let grass = blend_rgb(
+                th.plains,
+                worldbox_core::norcal::GOLDEN_GRASS,
+                worldbox_core::norcal::meadow_gold(x, y),
+            );
+            fill_textured(px, grass, 2);
             // Crisp grass tufts
             for i in 0..4usize {
                 let sx = (h.wrapping_shr((i * 3) as u32) + i * 4) % 13 + 1;
                 let sy = (h.wrapping_shr((i * 5 + 1) as u32) + i * 3) % 13 + 2;
-                set(px, sx, sy, shade(th.plains, 18));
-                set(px, sx, sy - 1, shade(th.plains, 10));
-                set(px, sx + 1, sy, shade(th.plains, -14));
+                set(px, sx, sy, shade(grass, 18));
+                set(px, sx, sy - 1, shade(grass, 10));
+                set(px, sx + 1, sy, shade(grass, -14));
             }
             // Occasional tiny wildflower
             if h % 7 == 0 {
@@ -269,25 +279,64 @@ fn draw_terrain_16x16(
                 };
                 set(px, fx, fy, flower);
                 set(px, fx + 1, fy, flower);
-                set(px, fx, fy + 1, shade(th.plains, -18));
+                set(px, fx, fy + 1, shade(grass, -18));
             }
         }
         TileKind::Forest => {
-            // Lush dappled forest floor (towering 3x-human trees are rendered as Y-sorted sprites)
-            let floor_base = blend_rgb(th.plains, th.forest, 0.34);
-            fill_textured(px, floor_base, 3);
-            let moss = shade(th.forest, -14);
-            let highlight = shade(th.plains, 10);
-            for i in 0..4 {
-                let mx = (h.wrapping_add(i * 7) % 13) as usize + 1;
-                let my = (h.wrapping_add(i * 11) % 13) as usize + 1;
-                rect(px, mx, my, 2, 2, moss);
+            // Redwood forest floor: rust-brown needle litter (duff) with sword ferns and sorrel
+            // (the towering redwoods themselves are Y-sorted sprites)
+            let duff = blend_rgb(blend_rgb(th.plains, th.forest, 0.5), [112, 78, 52], 0.42);
+            fill_textured(px, duff, 3);
+            let needles = shade(duff, -16);
+            for i in 0..5usize {
+                let nx = (h.wrapping_shr((i * 3) as u32) + i * 5) % 14 + 1;
+                let ny = (h.wrapping_shr((i * 4 + 1) as u32) + i * 7) % 14 + 1;
+                set(px, nx, ny, needles);
+                set(px, nx + 1, ny, shade(duff, 12));
             }
+            let fern_dark = [50, 98, 48];
+            let fern = [74, 130, 60];
+            let fern_hi = [104, 158, 76];
+            // One or two sword-fern clumps: fronds fanning out from a base
+            for k in 0..(1 + (h >> 6) % 2) {
+                let bx = ((h >> (k * 5 + 2)) % 9) + 3;
+                let by = ((h >> (k * 5 + 7)) % 7) + 7;
+                for (dx, dy, c) in [
+                    (0isize, 0isize, fern_dark),
+                    (-1, -1, fern),
+                    (-2, -2, fern),
+                    (-3, -2, fern_hi),
+                    (1, -1, fern),
+                    (2, -2, fern),
+                    (3, -2, fern_hi),
+                    (0, -1, fern),
+                    (0, -2, fern),
+                    (0, -3, fern_hi),
+                    (-1, 0, fern_dark),
+                    (1, 0, fern_dark),
+                ] {
+                    let sx = bx as isize + dx;
+                    let sy = by as isize + dy;
+                    if (0..16).contains(&sx) && (0..16).contains(&sy) {
+                        set(px, sx as usize, sy as usize, c);
+                    }
+                }
+            }
+            // Redwood sorrel: little clover-green dots
             if h % 3 == 0 {
                 let fx = (h.wrapping_add(5) % 12) as usize + 2;
                 let fy = (h.wrapping_add(9) % 12) as usize + 2;
-                set(px, fx, fy, highlight);
-                set(px, fx + 1, fy, moss);
+                set(px, fx, fy, fern_hi);
+                set(px, fx + 1, fy, fern);
+            }
+        }
+        TileKind::Road => {
+            // Asphalt: dark grey with fine aggregate and the odd patched seam
+            fill_textured(px, [74, 74, 78], 2);
+            if h % 4 == 0 {
+                let sx = (h >> 4) % 10 + 2;
+                let sy = (h >> 8) % 12 + 2;
+                rect(px, sx, sy, 3, 1, [62, 62, 66]);
             }
         }
         TileKind::Hills => {
@@ -454,6 +503,60 @@ fn draw_terrain_16x16(
                 rect(px, cx, cy, 3, 3, shade([252, 212, 92], pulse));
                 set(px, cx + 1, cy + 1, [255, 250, 194]);
             }
+        }
+    }
+}
+
+/// Paints lane markings onto an asphalt road tile (see `render::road_mask_at` for the bits):
+/// double yellow centre line between two lanes, white edge line and a gravel shoulder at the verge.
+fn draw_road_markings(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize) {
+    let gravel = [128, 120, 104];
+    let white = [226, 226, 216];
+    let yellow = [236, 190, 62];
+    // Shoulders + white edge lines
+    if mask & 16 != 0 {
+        for s in 0..16 {
+            set(px, s, 0, shade(gravel, ((hash2(x * 16 + s, y) & 3) as i16) * 6 - 8));
+            set(px, s, 1, white);
+        }
+    }
+    if mask & 32 != 0 {
+        for s in 0..16 {
+            set(px, s, 15, shade(gravel, ((hash2(x * 16 + s, y + 1) & 3) as i16) * 6 - 8));
+            set(px, s, 14, white);
+        }
+    }
+    if mask & 64 != 0 {
+        for s in 0..16 {
+            set(px, 0, s, shade(gravel, ((hash2(x, y * 16 + s) & 3) as i16) * 6 - 8));
+            set(px, 1, s, white);
+        }
+    }
+    if mask & 128 != 0 {
+        for s in 0..16 {
+            set(px, 15, s, shade(gravel, ((hash2(x + 1, y * 16 + s) & 3) as i16) * 6 - 8));
+            set(px, 14, s, white);
+        }
+    }
+    // Double yellow centre line: one stripe on each lane's tile, 2px of asphalt between them
+    if mask & 1 != 0 {
+        for s in 0..16 {
+            set(px, s, 14, yellow);
+        }
+    }
+    if mask & 2 != 0 {
+        for s in 0..16 {
+            set(px, s, 1, yellow);
+        }
+    }
+    if mask & 4 != 0 {
+        for s in 0..16 {
+            set(px, 14, s, yellow);
+        }
+    }
+    if mask & 8 != 0 {
+        for s in 0..16 {
+            set(px, 1, s, yellow);
         }
     }
 }

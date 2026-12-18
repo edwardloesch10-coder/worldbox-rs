@@ -902,13 +902,17 @@ pub fn render_village_interior(
     building_name: &str,
 ) -> Option<(usize, usize, Vec<[u8; 4]>, PlaneGrid)> {
     let lower = building_name.trim().to_ascii_lowercase();
-    if lower.contains("cafe") || lower.contains("bakery") {
+    if lower.contains("cafe") || lower.contains("bakery") || lower.contains("coffee") {
         Some(build_cafe_room())
     } else if lower.contains("general store") || lower == "store" || lower == "shop" {
         Some(build_general_store_room())
     } else if lower.contains("library") || lower.contains("studio") {
         Some(build_library_studio_room())
-    } else if lower.contains("village inn") || lower.contains("tavern") || lower == "inn" {
+    } else if lower.contains("village inn")
+        || lower.contains("victorian inn")
+        || lower.contains("tavern")
+        || lower == "inn"
+    {
         Some(build_village_inn_room())
     } else if lower.contains("boatwright") || lower.contains("dock") {
         Some(build_boatwright_room())
