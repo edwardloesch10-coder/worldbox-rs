@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::db::{normalize_world_id, Store, DEFAULT_WORLD_ID};
 use crate::mcp::{handle_mcp_request, JsonRpcRequest, JsonRpcResponse};
-use crate::sim::WorldManager;
+use crate::sim::{BroadcastMessage, WorldManager, WorldStartError, MAX_OPEN_WORLDS};
 
 const DEFAULT_SUPABASE_URL: &str = "https://xkbhexrteplnywparwys.supabase.co";
 
@@ -156,6 +156,9 @@ fn build_router(state: AppState) -> Router {
             "/api/worlds",
             get(list_worlds_handler).post(create_world_handler),
         )
+        .route("/api/worlds/:world_id/status", get(world_status_handler))
+        .route("/api/worlds/:world_id/restart", post(restart_world_handler))
+        .route("/api/worlds/:world_id/stop", post(stop_world_handler))
         .route("/api/worlds/:world_id/snapshot", get(world_snapshot_handler))
         .route(
             "/api/worlds/:world_id/characters",
@@ -181,14 +184,37 @@ fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
+fn world_start_err_to_http(err: WorldStartError) -> (StatusCode, String) {
+    match err {
+        WorldStartError::Stopped(info) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "world_stopped",
+                "world_id": info.world_id,
+                "reason": info.reason,
+                "max_open_worlds": info.max_open,
+                "open_worlds": info.open_worlds,
+                "restart_url": format!("{}/api/worlds/{}/restart", public_base_url(), info.world_id),
+            })
+            .to_string(),
+        ),
+        WorldStartError::Internal(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
+    }
+}
+
 async fn health_handler(State(state): State<AppState>) -> Json<Value> {
     let counts = state.worlds.active_agent_counts().await;
+    let open_worlds = state.worlds.open_world_ids().await;
+    let stopped_worlds = state.worlds.stopped_world_ids().await;
     let total_agents: usize = counts.values().sum();
     Json(json!({
         "status": "ok",
         "storage": state.store.backend_name(),
         "default_world_id": DEFAULT_WORLD_ID,
+        "max_open_worlds": MAX_OPEN_WORLDS,
         "active_worlds": counts.len(),
+        "open_worlds": open_worlds,
+        "stopped_worlds": stopped_worlds,
         "active_agents": total_agents,
         "worlds": counts
     }))
@@ -487,11 +513,12 @@ async fn create_world_handler(
     headers: HeaderMap,
     Json(body): Json<CreateWorldReq>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let rt = state
+    let (rt, evicted) = state
         .worlds
-        .get_or_start(&body.world_id, body.name.as_deref())
+        .restart_world(&body.world_id, body.name.as_deref())
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let open_worlds = state.worlds.open_world_ids().await;
     let host = headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
@@ -503,9 +530,67 @@ async fn create_world_handler(
     };
     Ok(Json(json!({
         "world_id": rt.world_id,
+        "running": true,
+        "evicted": evicted,
+        "max_open_worlds": MAX_OPEN_WORLDS,
+        "open_worlds": open_worlds,
         "portal_url": format!("{}://{}/{}", scheme, host, rt.world_id),
         "watch_url": format!("{}://{}/?world={}", scheme, host, rt.world_id)
     })))
+}
+
+async fn world_status_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Json<Value> {
+    let wid = normalize_world_id(&world_id);
+    let running = state.worlds.is_world_running(&wid).await;
+    let stopped = state.worlds.is_world_stopped(&wid).await;
+    let open_worlds = state.worlds.open_world_ids().await;
+    Json(json!({
+        "world_id": wid,
+        "running": running,
+        "stopped": stopped,
+        "max_open_worlds": MAX_OPEN_WORLDS,
+        "open_worlds": open_worlds,
+    }))
+}
+
+async fn restart_world_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let (rt, evicted) = state
+        .worlds
+        .restart_world(&world_id, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let open_worlds = state.worlds.open_world_ids().await;
+    Ok(Json(json!({
+        "ok": true,
+        "world_id": rt.world_id,
+        "running": true,
+        "evicted": evicted,
+        "max_open_worlds": MAX_OPEN_WORLDS,
+        "open_worlds": open_worlds,
+    })))
+}
+
+async fn stop_world_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Json<Value> {
+    let wid = normalize_world_id(&world_id);
+    let was_running = state.worlds.stop_world(&wid, "Stopped by user").await;
+    let open_worlds = state.worlds.open_world_ids().await;
+    Json(json!({
+        "ok": true,
+        "world_id": wid,
+        "was_running": was_running,
+        "running": false,
+        "max_open_worlds": MAX_OPEN_WORLDS,
+        "open_worlds": open_worlds,
+    }))
 }
 
 async fn world_snapshot_handler(
@@ -514,9 +599,9 @@ async fn world_snapshot_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rt = state
         .worlds
-        .get_or_start(&world_id, None)
+        .get_or_start_passive(&world_id, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     let snap = rt.snapshot().await;
     Ok(Json(json!(snap)))
 }
@@ -528,9 +613,9 @@ async fn list_characters_handler(
     let wid = normalize_world_id(&world_id);
     let rt = state
         .worlds
-        .get_or_start(&wid, None)
+        .get_or_start_passive(&wid, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     let chars = state
         .store
         .list_characters_in_world(&wid)
@@ -559,9 +644,9 @@ async fn character_schedule_handler(
         .ok_or_else(|| (StatusCode::NOT_FOUND, "Character not found".to_string()))?;
     let rt = state
         .worlds
-        .get_or_start(&character.world_id, None)
+        .get_or_start_passive(&character.world_id, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     let routine = state
         .store
         .list_routine(cid)
@@ -730,9 +815,9 @@ async fn selfie_png_handler(
 ) -> Result<Response, (StatusCode, String)> {
     let rt = state
         .worlds
-        .get_or_start(&world_id, None)
+        .get_or_start_passive(&world_id, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     let (png_bytes, _) = {
         let world = rt.world.read().await;
         let clock_hhmm = worldbox_core::format_hhmm(((world.tick_count / 20) % 1440) as u16);
@@ -756,9 +841,9 @@ async fn list_chat_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rt = state
         .worlds
-        .get_or_start(&world_id, None)
+        .get_or_start_passive(&world_id, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     let world = rt.world.read().await;
     let messages: Vec<Value> = world
         .chat_messages
@@ -788,9 +873,9 @@ async fn social_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rt = state
         .worlds
-        .get_or_start(&world_id, None)
+        .get_or_start_passive(&world_id, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     let world = rt.world.read().await;
     let me_name = q.character.as_deref().map(str::trim).unwrap_or("");
     let me_unit = if me_name.is_empty() {
@@ -959,9 +1044,9 @@ async fn list_creations_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rt = state
         .worlds
-        .get_or_start(&world_id, None)
+        .get_or_start_passive(&world_id, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     let world = rt.world.read().await;
     let structures: Vec<Value> = world
         .custom_structures
@@ -1084,9 +1169,9 @@ async fn create_creation_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rt = state
         .worlds
-        .get_or_start(&world_id, None)
+        .get_or_start_passive(&world_id, None)
         .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        .map_err(world_start_err_to_http)?;
     rt.sync_from_db().await;
 
     let kind_norm = body.kind.trim().to_ascii_lowercase();
@@ -2045,8 +2130,22 @@ async fn ws_world_handler(
 }
 
 async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: String) {
-    let Ok(rt) = state.worlds.get_or_start(&world_id, None).await else {
-        return;
+    let rt = match state.worlds.get_or_start_passive(&world_id, None).await {
+        Ok(rt) => rt,
+        Err(WorldStartError::Stopped(info)) => {
+            let stopped_msg = BroadcastMessage::WorldStopped {
+                world_id: info.world_id,
+                reason: info.reason,
+                max_open: info.max_open,
+                open_worlds: info.open_worlds,
+            };
+            if let Ok(txt) = serde_json::to_string(&stopped_msg) {
+                let _ = socket.send(Message::Text(txt)).await;
+            }
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        }
+        Err(_) => return,
     };
 
     // Ensure any newly joined agent or pending ad-hoc task is reflected in the very first frame
@@ -2060,7 +2159,14 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
     }
 
     let snap = rt.snapshot().await;
-    let init_msg = json!({ "type": "snapshot", "data": snap }).to_string();
+    let open_worlds = state.worlds.open_world_ids().await;
+    let init_msg = json!({
+        "type": "snapshot",
+        "data": snap,
+        "max_open_worlds": MAX_OPEN_WORLDS,
+        "open_worlds": open_worlds,
+    })
+    .to_string();
     if socket.send(Message::Text(init_msg)).await.is_err() {
         return;
     }
@@ -2071,10 +2177,15 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
             msg = rx.recv() => {
                 match msg {
                     Ok(broadcast_msg) => {
+                        let is_stopped = matches!(broadcast_msg, BroadcastMessage::WorldStopped { .. });
                         if let Ok(txt) = serde_json::to_string(&broadcast_msg) {
                             if socket.send(Message::Text(txt)).await.is_err() {
                                 break;
                             }
+                        }
+                        if is_stopped {
+                            let _ = socket.send(Message::Close(None)).await;
+                            break;
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -2602,5 +2713,66 @@ mod tests {
             .unwrap()
             .iter()
             .any(|c| c["quoted_text"] == "Fresh sourdough at the square!"));
+    }
+
+    #[tokio::test]
+    async fn max_three_open_worlds_and_explicit_restart() {
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store).await;
+
+        // 1. Passively opening up to MAX_OPEN_WORLDS (3) rooms succeeds.
+        let r1 = worlds.get_or_start_passive("room-a", None).await.unwrap();
+        let r2 = worlds.get_or_start_passive("room-b", None).await.unwrap();
+        let _r3 = worlds.get_or_start_passive("room-c", None).await.unwrap();
+        assert_eq!(worlds.open_world_ids().await.len(), MAX_OPEN_WORLDS);
+
+        // 2. A 4th passive open is rejected with WorldStartError::Stopped (no silent 4th room!).
+        let err4 = worlds.get_or_start_passive("room-d", None).await;
+        assert!(matches!(err4, Err(WorldStartError::Stopped(_))));
+        assert_eq!(worlds.open_world_ids().await.len(), MAX_OPEN_WORLDS);
+
+        // 3. Touch room-a so room-b becomes the least-recently-used room.
+        // Subscribe to room-b to verify it receives BroadcastMessage::WorldStopped when evicted.
+        r1.touch();
+        let mut rx_b = r2.tx.subscribe();
+        // Also subscribe to room-a and room-c so all 3 have viewers and LRU sequence decides room-b.
+        let _rx_a = r1.tx.subscribe();
+        let _rx_c = _r3.tx.subscribe();
+
+        // 4. Explicit restart of room-d evicts room-b and starts room-d (still exactly 3 open).
+        let (r4, evicted) = worlds.restart_world("room-d", None).await.unwrap();
+        assert_eq!(r4.world_id, "room-d");
+        assert_eq!(evicted.as_deref(), Some("room-b"));
+        assert_eq!(
+            worlds.open_world_ids().await,
+            vec!["room-a".to_string(), "room-c".to_string(), "room-d".to_string()]
+        );
+        let stopped_notice = rx_b.recv().await.unwrap();
+        assert!(matches!(
+            stopped_notice,
+            BroadcastMessage::WorldStopped { ref world_id, max_open: 3, .. } if world_id == "room-b"
+        ));
+
+        // 5. Passive reconnect to evicted room-b is rejected (prevents reconnect ping-pong).
+        assert!(matches!(
+            worlds.get_or_start_passive("room-b", None).await,
+            Err(WorldStartError::Stopped(_))
+        ));
+
+        // 6. Explicit stop_world on room-a drops open count to 2, and passive open stays stopped.
+        assert!(worlds.stop_world("room-a", "Stopped by user").await);
+        assert_eq!(worlds.open_world_ids().await.len(), 2);
+        assert!(matches!(
+            worlds.get_or_start_passive("room-a", None).await,
+            Err(WorldStartError::Stopped(_))
+        ));
+
+        // 7. Explicit restart_world on room-a brings it cleanly back online (count = 3, no eviction).
+        let (r1_restarted, evicted_none) = worlds.restart_world("room-a", None).await.unwrap();
+        assert_eq!(r1_restarted.world_id, "room-a");
+        assert!(evicted_none.is_none());
+        assert_eq!(worlds.open_world_ids().await.len(), 3);
+        assert!(worlds.is_world_running("room-a").await);
+        assert!(!worlds.is_world_stopped("room-a").await);
     }
 }

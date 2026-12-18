@@ -36,6 +36,13 @@
   let authWs = null;
   let authPingTimer = null;
   let authReconnectTimer = null;
+  let worldStoppedByServer = false;
+  let stoppedInfo = null;
+  let stoppedCardDismissed = false;
+  let serverOpenWorlds = [];
+  let serverMaxOpen = 3;
+  let serverConnState = "connecting"; // "connecting" | "live" | "stopped" | "restarting"
+  let serverActionBusy = false;
 
   function escapeHtml(s) {
     return String(s ?? "")
@@ -235,8 +242,218 @@
       transition: background 120ms ease, border-color 120ms ease;
     }
     .at-btn-sec:hover { background: #494b51; border-color: #6b707c; }
+
+    #at-server-ctrl {
+      position: fixed;
+      top: 10px;
+      right: 192px;
+      height: 30px;
+      z-index: 46;
+      padding: 0 8px 0 10px;
+      border-radius: 8px;
+      background: rgba(34, 36, 41, 0.94);
+      border: 1px solid rgba(97, 102, 112, 0.85);
+      color: #e4e4e7;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 0.72rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(10px);
+      user-select: none;
+    }
+    #at-server-ctrl.is-stopped {
+      border-color: rgba(245, 158, 11, 0.85);
+      background: rgba(44, 34, 20, 0.95);
+      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.42), 0 0 14px rgba(245, 158, 11, 0.22);
+    }
+    .at-srv-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #9ca3af;
+      flex-shrink: 0;
+    }
+    .at-srv-dot.live {
+      background: #22c55e;
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
+    }
+    .at-srv-dot.stopped {
+      background: #f59e0b;
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+    }
+    .at-srv-dot.busy {
+      background: #38bdf8;
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+    }
+    .at-srv-label {
+      color: #d4d4d8;
+      white-space: nowrap;
+    }
+    .at-srv-btn {
+      border: 1px solid rgba(113, 113, 122, 0.7);
+      background: rgba(56, 58, 64, 0.9);
+      color: #fafafa;
+      border-radius: 5px;
+      height: 20px;
+      padding: 0 7px;
+      font-size: 0.69rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      white-space: nowrap;
+      transition: background 120ms ease, border-color 120ms ease;
+    }
+    .at-srv-btn:hover:not(:disabled) {
+      background: rgba(78, 82, 92, 0.96);
+      border-color: rgba(161, 161, 170, 0.9);
+    }
+    .at-srv-btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+    .at-srv-btn.restart-primary {
+      background: #f59e0b;
+      border-color: #fbbf24;
+      color: #18181b;
+    }
+    .at-srv-btn.restart-primary:hover:not(:disabled) {
+      background: #fbbf24;
+      border-color: #fde68a;
+    }
+    .at-srv-btn.stop-btn {
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, 0.45);
+      background: rgba(69, 24, 28, 0.75);
+    }
+    .at-srv-btn.stop-btn:hover:not(:disabled) {
+      background: rgba(127, 29, 29, 0.88);
+      border-color: rgba(248, 113, 113, 0.8);
+      color: #fef2f2;
+    }
+
+    #at-stopped-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 55;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      pointer-events: none;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #at-stopped-overlay.open {
+      display: flex;
+    }
+    .at-stopped-card {
+      pointer-events: auto;
+      width: 100%;
+      max-width: 420px;
+      background: rgba(22, 24, 29, 0.96);
+      border: 1px solid rgba(245, 158, 11, 0.65);
+      border-radius: 14px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 28px rgba(245, 158, 11, 0.14);
+      backdrop-filter: blur(12px);
+      color: #fafafa;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+    .at-stopped-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      align-self: flex-start;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #fbbf24;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      border-radius: 999px;
+      padding: 3px 9px;
+    }
+    .at-stopped-title {
+      margin: 0;
+      font-size: 1.02rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #fafafa;
+    }
+    .at-stopped-reason {
+      margin: 0;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      color: #d4d4d8;
+    }
+    .at-stopped-rooms {
+      background: rgba(15, 17, 21, 0.85);
+      border: 1px solid rgba(63, 66, 76, 0.8);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.74rem;
+      color: #a1a1aa;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .at-stopped-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .at-room-chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.72rem;
+      color: #fde68a;
+      background: rgba(39, 42, 50, 0.95);
+      border: 1px solid rgba(97, 102, 112, 0.75);
+      border-radius: 6px;
+      padding: 2px 7px;
+    }
+    .at-btn-gold {
+      flex: 1;
+      background: #f59e0b;
+      color: #18181b;
+      border: 1px solid #fbbf24;
+      border-radius: 7px;
+      padding: 9px 14px;
+      font-weight: 700;
+      font-size: 0.82rem;
+      cursor: pointer;
+      transition: background 120ms ease, transform 120ms ease;
+    }
+    .at-btn-gold:hover:not(:disabled) {
+      background: #fbbf24;
+      transform: translateY(-0.5px);
+    }
+    .at-btn-gold:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
   `;
   document.head.appendChild(style);
+
+  const serverCtrl = document.createElement("div");
+  serverCtrl.id = "at-server-ctrl";
+  document.body.appendChild(serverCtrl);
+  serverCtrl.addEventListener("keydown", (e) => e.stopPropagation());
+  serverCtrl.addEventListener("wheel", (e) => e.stopPropagation());
+
+  const stoppedOverlay = document.createElement("div");
+  stoppedOverlay.id = "at-stopped-overlay";
+  stoppedOverlay.setAttribute("role", "dialog");
+  stoppedOverlay.setAttribute("aria-modal", "false");
+  document.body.appendChild(stoppedOverlay);
+  stoppedOverlay.addEventListener("keydown", (e) => e.stopPropagation());
+  stoppedOverlay.addEventListener("wheel", (e) => e.stopPropagation());
 
   const spawnCta = document.createElement("button");
   spawnCta.id = "at-spawn-cta";
@@ -253,6 +470,170 @@
   spawnModal.addEventListener("click", (e) => {
     if (e.target === spawnModal) spawnModal.classList.remove("open");
   });
+
+  function renderServerControls() {
+    const activeWid = window.__wbCurrentServerId || currentWorldId;
+    if (!activeWid) {
+      serverCtrl.style.display = "none";
+      stoppedOverlay.classList.remove("open");
+      return;
+    }
+    serverCtrl.style.display = "inline-flex";
+    const wid = activeWid;
+    const countLabel = serverOpenWorlds.length > 0 ? ` ${serverOpenWorlds.length}/${serverMaxOpen}` : "";
+    if (serverConnState === "stopped" || worldStoppedByServer) {
+      serverCtrl.classList.add("is-stopped");
+      serverCtrl.innerHTML = `
+        <span class="at-srv-dot stopped"></span>
+        <span class="at-srv-label">Stopped</span>
+        <button type="button" class="at-srv-btn restart-primary" id="at-pill-restart" ${serverActionBusy ? "disabled" : ""}>
+          ${serverActionBusy ? "Restarting…" : "↻ Restart Server"}
+        </button>
+      `;
+      serverCtrl.querySelector("#at-pill-restart")?.addEventListener("click", () => restartRoomServer(wid));
+    } else if (serverConnState === "restarting") {
+      serverCtrl.classList.remove("is-stopped");
+      serverCtrl.innerHTML = `
+        <span class="at-srv-dot busy"></span>
+        <span class="at-srv-label">Restarting…</span>
+      `;
+    } else if (serverConnState === "live") {
+      serverCtrl.classList.remove("is-stopped");
+      serverCtrl.innerHTML = `
+        <span class="at-srv-dot live"></span>
+        <span class="at-srv-label">Live${escapeHtml(countLabel)}</span>
+        <button type="button" class="at-srv-btn" id="at-pill-restart" title="Restart room server" ${serverActionBusy ? "disabled" : ""}>↻</button>
+        <button type="button" class="at-srv-btn stop-btn" id="at-pill-stop" title="Fully stop this room server" ${serverActionBusy ? "disabled" : ""}>■ Stop</button>
+      `;
+      serverCtrl.querySelector("#at-pill-restart")?.addEventListener("click", () => restartRoomServer(wid));
+      serverCtrl.querySelector("#at-pill-stop")?.addEventListener("click", () => stopRoomServer(wid));
+    } else {
+      serverCtrl.classList.remove("is-stopped");
+      serverCtrl.innerHTML = `
+        <span class="at-srv-dot busy"></span>
+        <span class="at-srv-label">Connecting…</span>
+      `;
+    }
+
+    if (worldStoppedByServer && !stoppedCardDismissed) {
+      const info = stoppedInfo || {};
+      const activeList = Array.isArray(info.open_worlds) ? info.open_worlds : serverOpenWorlds;
+      const maxOpen = Number(info.max_open) || serverMaxOpen || 3;
+      const reason =
+        info.reason ||
+        `This room server is stopped (max ${maxOpen} active room servers in dev mode).`;
+      const chipsHtml =
+        activeList.length > 0
+          ? activeList.map((r) => `<span class="at-room-chip">${escapeHtml(r)}</span>`).join("")
+          : `<span class="at-room-chip">None running</span>`;
+
+      stoppedOverlay.innerHTML = `
+        <div class="at-stopped-card">
+          <div class="at-stopped-badge">● Room Server Stopped</div>
+          <h2 class="at-stopped-title">Room "${escapeHtml(wid)}" is currently stopped</h2>
+          <p class="at-stopped-reason">${escapeHtml(reason)}</p>
+          <div class="at-stopped-rooms">
+            <div>Active room servers (${activeList.length}/${maxOpen} dev limit):</div>
+            <div class="at-stopped-chips">${chipsHtml}</div>
+          </div>
+          <div class="at-btn-row">
+            <button type="button" class="at-btn-gold" id="at-overlay-restart" ${serverActionBusy ? "disabled" : ""}>
+              ${serverActionBusy ? "Restarting Server…" : "↻ Restart Server"}
+            </button>
+            <button type="button" class="at-btn-sec" id="at-overlay-dismiss">View Snapshot</button>
+          </div>
+        </div>
+      `;
+      stoppedOverlay.classList.add("open");
+      stoppedOverlay.querySelector("#at-overlay-restart")?.addEventListener("click", () => restartRoomServer(wid));
+      stoppedOverlay.querySelector("#at-overlay-dismiss")?.addEventListener("click", () => {
+        stoppedCardDismissed = true;
+        stoppedOverlay.classList.remove("open");
+      });
+    } else {
+      stoppedOverlay.classList.remove("open");
+    }
+  }
+
+  function enterStoppedState(info) {
+    worldStoppedByServer = true;
+    stoppedCardDismissed = false;
+    stoppedInfo = info || {};
+    if (Array.isArray(stoppedInfo.open_worlds)) {
+      serverOpenWorlds = stoppedInfo.open_worlds;
+    }
+    if (Number(stoppedInfo.max_open) > 0) {
+      serverMaxOpen = Number(stoppedInfo.max_open);
+    }
+    serverConnState = "stopped";
+    if (authReconnectTimer) {
+      clearTimeout(authReconnectTimer);
+      authReconnectTimer = null;
+    }
+    if (authPingTimer) {
+      clearInterval(authPingTimer);
+      authPingTimer = null;
+    }
+    if (authWs) {
+      try { authWs.onclose = null; authWs.close(); } catch {}
+      authWs = null;
+    }
+    renderServerControls();
+  }
+
+  async function restartRoomServer(rawWid) {
+    const wid = rawWid || getCurrentServerId();
+    if (!wid || serverActionBusy) return;
+    serverActionBusy = true;
+    serverConnState = "restarting";
+    renderServerControls();
+    try {
+      const res = await fetch(`${AUTH_SERVER_HTTP}/api/worlds/${encodeURIComponent(wid)}/restart`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (Array.isArray(data.open_worlds)) serverOpenWorlds = data.open_worlds;
+        if (Number(data.max_open_worlds) > 0) serverMaxOpen = Number(data.max_open_worlds);
+        worldStoppedByServer = false;
+        stoppedInfo = null;
+        stoppedCardDismissed = false;
+        serverConnState = "connecting";
+        serverActionBusy = false;
+        renderServerControls();
+        connectAuthoritativeServer(wid);
+        return;
+      }
+    } catch {}
+    serverActionBusy = false;
+    serverConnState = worldStoppedByServer ? "stopped" : "connecting";
+    renderServerControls();
+  }
+
+  async function stopRoomServer(rawWid) {
+    const wid = rawWid || getCurrentServerId();
+    if (!wid || serverActionBusy) return;
+    serverActionBusy = true;
+    renderServerControls();
+    try {
+      const res = await fetch(`${AUTH_SERVER_HTTP}/api/worlds/${encodeURIComponent(wid)}/stop`, {
+        method: "POST",
+      });
+      const data = res.ok ? await res.json().catch(() => ({})) : {};
+      serverActionBusy = false;
+      enterStoppedState({
+        world_id: wid,
+        reason: "Stopped by user. Click Restart Server whenever you want to bring this room back online.",
+        max_open: Number(data.max_open_worlds) || serverMaxOpen,
+        open_worlds: Array.isArray(data.open_worlds) ? data.open_worlds : serverOpenWorlds.filter((r) => r !== wid),
+      });
+      return;
+    } catch {}
+    serverActionBusy = false;
+    renderServerControls();
+  }
+
+  renderServerControls();
 
   function renderSpawnModal() {
     const serverId = getCurrentServerId();
@@ -337,7 +718,7 @@
   }
 
   function connectAuthoritativeServer(wid) {
-    if (!wid) return;
+    if (!wid || worldStoppedByServer) return;
     if (authReconnectTimer) {
       clearTimeout(authReconnectTimer);
       authReconnectTimer = null;
@@ -352,6 +733,8 @@
     }
     window.__wbLatestAuthFrame = "";
     window.__wbLatestUnitDeltas = "";
+    serverConnState = "connecting";
+    renderServerControls();
 
     try {
       const wsUrl = `${AUTH_SERVER_WS}/ws/worlds/${encodeURIComponent(wid)}`;
@@ -371,10 +754,27 @@
         if (authWs !== ws) return;
         try {
           const msg = JSON.parse(ev.data);
-          if (msg.type === "world_state" && typeof msg.state_b64 === "string" && msg.state_b64.length > 0) {
+          if (msg.type === "world_stopped") {
+            enterStoppedState(msg);
+            return;
+          }
+          if (msg.type === "snapshot") {
+            if (Array.isArray(msg.open_worlds)) serverOpenWorlds = msg.open_worlds;
+            if (Number(msg.max_open_worlds) > 0) serverMaxOpen = Number(msg.max_open_worlds);
+            worldStoppedByServer = false;
+            stoppedInfo = null;
+            serverConnState = "live";
+            renderServerControls();
+          } else if (msg.type === "world_state" && typeof msg.state_b64 === "string" && msg.state_b64.length > 0) {
             window.__wbAuthoritativeMode = true;
             window.__wbRestorePending = false;
             window.__wbLatestAuthFrame = `${msg.state_b64}\n${msg.theme_line || ""}`;
+            if (serverConnState !== "live") {
+              worldStoppedByServer = false;
+              stoppedInfo = null;
+              serverConnState = "live";
+              renderServerControls();
+            }
           } else if (msg.type === "unit_deltas" && Array.isArray(msg.units)) {
             window.__wbAuthoritativeMode = true;
             const rows = [`${Number(msg.tick) || 0}\t${Number(msg.sim_speed) || 0}`];
@@ -386,6 +786,10 @@
               );
             }
             window.__wbLatestUnitDeltas = rows.join("\n");
+            if (serverConnState !== "live") {
+              serverConnState = "live";
+              renderServerControls();
+            }
           }
         } catch {}
       };
@@ -401,10 +805,17 @@
           clearInterval(authPingTimer);
           authPingTimer = null;
         }
+        if (worldStoppedByServer) {
+          serverConnState = "stopped";
+          renderServerControls();
+          return;
+        }
+        serverConnState = "connecting";
+        renderServerControls();
         const activeWid = window.__wbCurrentServerId || currentWorldId;
         if (activeWid === wid) {
           authReconnectTimer = setTimeout(() => {
-            if ((window.__wbCurrentServerId || currentWorldId) === wid) {
+            if (!worldStoppedByServer && (window.__wbCurrentServerId || currentWorldId) === wid) {
               connectAuthoritativeServer(wid);
             }
           }, 2000);
@@ -458,7 +869,7 @@
   window.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       const wid = window.__wbCurrentServerId || currentWorldId;
-      if (!wid) return;
+      if (!wid || worldStoppedByServer) return;
       if (!authWs || authWs.readyState !== WebSocket.OPEN) {
         connectAuthoritativeServer(wid);
       } else {
@@ -470,7 +881,7 @@
   });
   window.addEventListener("online", () => {
     const wid = window.__wbCurrentServerId || currentWorldId;
-    if (wid) connectAuthoritativeServer(wid);
+    if (wid && !worldStoppedByServer) connectAuthoritativeServer(wid);
   });
 
   async function markAdhocCompleted(tasks) {
@@ -500,6 +911,11 @@
     localStorage.setItem("wb_agent_world_id", wid);
     knownAgentIds.clear();
     lastSavedRemoteTick = -1;
+    worldStoppedByServer = false;
+    stoppedInfo = null;
+    stoppedCardDismissed = false;
+    serverConnState = "connecting";
+    renderServerControls();
 
     // Immediately connect to the authoritative Render simulation server!
     connectAuthoritativeServer(wid);
@@ -655,7 +1071,7 @@
         try {
           const msg = JSON.parse(ev.data);
           if (msg.event === "postgres_changes") {
-            if (authWs && authWs.readyState === WebSocket.OPEN) {
+            if (!worldStoppedByServer && authWs && authWs.readyState === WebSocket.OPEN) {
               authWs.send(JSON.stringify({ type: "sync_now" }));
             }
             syncLiveAgentsNow();
@@ -683,6 +1099,11 @@
     knownAgentIds.clear();
     lastRoutineSig = "";
     lastSavedRemoteTick = -1;
+    worldStoppedByServer = false;
+    stoppedInfo = null;
+    stoppedCardDismissed = false;
+    serverConnState = "connecting";
+    renderServerControls();
     window.__wbAgentSyncQueue.length = 0;
     if (createIfMissing) {
       await ensureWorldExists(clean, displayName);

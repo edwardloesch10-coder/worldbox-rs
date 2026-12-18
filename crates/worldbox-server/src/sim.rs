@@ -90,11 +90,57 @@ pub enum BroadcastMessage {
         payload: Value,
         timestamp: String,
     },
+    WorldStopped {
+        world_id: String,
+        reason: String,
+        max_open: usize,
+        open_worlds: Vec<String>,
+    },
 }
+
+/// Hard development-phase cap on concurrently running room servers.
+/// Any additional rooms remain fully stopped until explicitly restarted via the UI or API.
+pub const MAX_OPEN_WORLDS: usize = 3;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorldStoppedInfo {
+    pub world_id: String,
+    pub reason: String,
+    pub max_open: usize,
+    pub open_worlds: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub enum WorldStartError {
+    Stopped(WorldStoppedInfo),
+    Internal(String),
+}
+
+impl std::fmt::Display for WorldStartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WorldStartError::Stopped(info) => write!(
+                f,
+                "Room server '{}' is stopped ({}). Active rooms ({}/{}): [{}]. Restart it from the UI or POST /api/worlds/{}/restart.",
+                info.world_id,
+                info.reason,
+                info.open_worlds.len(),
+                info.max_open,
+                info.open_worlds.join(", "),
+                info.world_id
+            ),
+            WorldStartError::Internal(err) => write!(f, "{}", err),
+        }
+    }
+}
+
+static ACTIVITY_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub struct WorldManager {
     store: Store,
     worlds: RwLock<std::collections::HashMap<String, Arc<WorldRuntime>>>,
+    stopped_worlds: RwLock<std::collections::HashSet<String>>,
+    start_lock: tokio::sync::Mutex<()>,
 }
 
 /// Evict and hibernate a world after this many seconds with 0 viewers and 0 API requests.
@@ -106,6 +152,8 @@ impl WorldManager {
         let mgr = Arc::new(Self {
             store,
             worlds: RwLock::new(std::collections::HashMap::new()),
+            stopped_worlds: RwLock::new(std::collections::HashSet::new()),
+            start_lock: tokio::sync::Mutex::new(()),
         });
 
         // Periodic idle reaper: flush & hibernate worlds with 0 viewers and no recent API activity.
@@ -118,6 +166,28 @@ impl WorldManager {
             }
         });
         mgr
+    }
+
+    pub async fn open_world_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.worlds.read().await.keys().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    pub async fn stopped_world_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.stopped_worlds.read().await.iter().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    pub async fn is_world_running(&self, raw_world_id: &str) -> bool {
+        let id = crate::db::normalize_world_id(raw_world_id);
+        self.worlds.read().await.contains_key(&id)
+    }
+
+    pub async fn is_world_stopped(&self, raw_world_id: &str) -> bool {
+        let id = crate::db::normalize_world_id(raw_world_id);
+        self.stopped_worlds.read().await.contains(&id)
     }
 
     async fn reap_idle_worlds(&self) {
@@ -136,6 +206,7 @@ impl WorldManager {
             .collect();
 
         for (id, rt) in candidates {
+            let _guard = self.start_lock.lock().await;
             // Re-check under write lock so we never evict a world that just gained a viewer
             let evicted = {
                 let mut map = self.worlds.write().await;
@@ -161,25 +232,177 @@ impl WorldManager {
         }
     }
 
-    pub async fn get_or_start(
+    /// Fully stops a running room server (flushes final snapshot to Supabase, kills its tick loop,
+    /// notifies any connected WebSocket viewers with `WorldStopped`, and marks it stopped so it
+    /// will not silently auto-restart until explicitly restarted).
+    pub async fn stop_world(&self, raw_world_id: &str, reason: &str) -> bool {
+        let _guard = self.start_lock.lock().await;
+        self.stop_world_locked(raw_world_id, reason).await
+    }
+
+    async fn stop_world_locked(&self, raw_world_id: &str, reason: &str) -> bool {
+        let id = crate::db::normalize_world_id(raw_world_id);
+        self.stopped_worlds.write().await.insert(id.clone());
+
+        let (removed, remaining_open) = {
+            let mut map = self.worlds.write().await;
+            let rem = map.remove(&id);
+            let mut open: Vec<String> = map.keys().cloned().collect();
+            open.sort();
+            (rem, open)
+        };
+
+        if let Some(rt) = removed {
+            rt.stop_flag.store(true, Ordering::Relaxed);
+            let _ = rt.tx.send(BroadcastMessage::WorldStopped {
+                world_id: id.clone(),
+                reason: reason.to_string(),
+                max_open: MAX_OPEN_WORLDS,
+                open_worlds: remaining_open,
+            });
+            rt.flush_snapshot(false).await;
+            eprintln!("[{}] Fully stopped room server ({})", id, reason);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Evicts and fully stops least-recently-active room(s) while open count >= MAX_OPEN_WORLDS.
+    /// Prefers rooms with 0 active viewers first, then oldest activity sequence.
+    async fn evict_lru_if_full_locked(&self, keep_id: Option<&str>) -> Option<String> {
+        let mut last_evicted = None;
+        loop {
+            let victim: Option<String> = {
+                let map = self.worlds.read().await;
+                if map.len() < MAX_OPEN_WORLDS {
+                    None
+                } else {
+                    map.iter()
+                        .filter(|(k, _)| keep_id != Some(k.as_str()))
+                        .min_by_key(|(k, rt)| {
+                            (
+                                rt.tx.receiver_count() > 0,
+                                rt.last_activity_seq.load(Ordering::Relaxed),
+                                (*k).clone(),
+                            )
+                        })
+                        .map(|(k, _)| k.clone())
+                }
+            };
+            let Some(victim_id) = victim else {
+                break;
+            };
+            self.stop_world_locked(
+                &victim_id,
+                "Stopped to keep at most 3 active room servers during development",
+            )
+            .await;
+            last_evicted = Some(victim_id);
+        }
+        last_evicted
+    }
+
+    /// Passive world lookup/open used by WebSockets and API reads/writes.
+    /// - If already running -> returns it.
+    /// - If explicitly stopped OR 3 rooms are already open -> refuses to auto-start and returns
+    ///   `WorldStartError::Stopped` so background tabs/polls never spin up >3 rooms or cause eviction loops.
+    /// - Otherwise (< 3 open and not stopped) -> boots it on demand.
+    pub async fn get_or_start_passive(
         &self,
         raw_world_id: &str,
         custom_name: Option<&str>,
-    ) -> Result<Arc<WorldRuntime>, String> {
+    ) -> Result<Arc<WorldRuntime>, WorldStartError> {
         let id = crate::db::normalize_world_id(raw_world_id);
         if let Some(rt) = self.worlds.read().await.get(&id).cloned() {
             rt.touch();
             return Ok(rt);
         }
-        let rec = self.store.ensure_world(&id, custom_name).await?;
-        let mut map = self.worlds.write().await;
-        if let Some(rt) = map.get(&rec.id).cloned() {
+
+        let _guard = self.start_lock.lock().await;
+        if let Some(rt) = self.worlds.read().await.get(&id).cloned() {
             rt.touch();
             return Ok(rt);
         }
+
+        let open_worlds = self.open_world_ids().await;
+        if self.stopped_worlds.read().await.contains(&id) {
+            return Err(WorldStartError::Stopped(WorldStoppedInfo {
+                world_id: id,
+                reason: "This room server is currently stopped. Click Restart Server to start it again."
+                    .to_string(),
+                max_open: MAX_OPEN_WORLDS,
+                open_worlds,
+            }));
+        }
+        if open_worlds.len() >= MAX_OPEN_WORLDS {
+            return Err(WorldStartError::Stopped(WorldStoppedInfo {
+                world_id: id,
+                reason: format!(
+                    "Max {} active room servers are already running (dev limit). Click Restart Server to start this room and stop the oldest room.",
+                    MAX_OPEN_WORLDS
+                ),
+                max_open: MAX_OPEN_WORLDS,
+                open_worlds,
+            }));
+        }
+
+        let rec = self
+            .store
+            .ensure_world(&id, custom_name)
+            .await
+            .map_err(WorldStartError::Internal)?;
         let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone()).await;
-        map.insert(rec.id.clone(), Arc::clone(&rt));
+        self.worlds
+            .write()
+            .await
+            .insert(rec.id.clone(), Arc::clone(&rt));
         Ok(rt)
+    }
+
+    /// Explicitly starts or restarts a room server from Supabase.
+    /// If the room was already running, flushes and cleanly replaces its runtime.
+    /// If 3 other rooms are running, gracefully flushes and fully stops the least-recently-used room first.
+    pub async fn restart_world(
+        &self,
+        raw_world_id: &str,
+        custom_name: Option<&str>,
+    ) -> Result<(Arc<WorldRuntime>, Option<String>), String> {
+        let _guard = self.start_lock.lock().await;
+        let id = crate::db::normalize_world_id(raw_world_id);
+        self.stopped_worlds.write().await.remove(&id);
+
+        // If already running, flush and stop the previous runtime instance so restart is a true reload.
+        let prev = self.worlds.write().await.remove(&id);
+        if let Some(old_rt) = prev {
+            old_rt.stop_flag.store(true, Ordering::Relaxed);
+            old_rt.flush_snapshot(false).await;
+        }
+
+        // Enforce strict MAX_OPEN_WORLDS cap before starting this room.
+        let evicted = self.evict_lru_if_full_locked(Some(&id)).await;
+
+        let rec = self.store.ensure_world(&id, custom_name).await?;
+        let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone()).await;
+        self.worlds
+            .write()
+            .await
+            .insert(rec.id.clone(), Arc::clone(&rt));
+        eprintln!(
+            "[{}] Started/restarted room server (evicted: {:?})",
+            rec.id, evicted
+        );
+        Ok((rt, evicted))
+    }
+
+    pub async fn get_or_start(
+        &self,
+        raw_world_id: &str,
+        custom_name: Option<&str>,
+    ) -> Result<Arc<WorldRuntime>, String> {
+        self.get_or_start_passive(raw_world_id, custom_name)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     pub async fn active_agent_counts(&self) -> std::collections::HashMap<String, usize> {
@@ -224,6 +447,7 @@ pub struct WorldRuntime {
     dirty: RwLock<bool>,
     step_counter: AtomicU64,
     last_activity_epoch: AtomicI64,
+    last_activity_seq: AtomicU64,
     last_struct_fp: AtomicU64,
     last_motion_fp: AtomicU64,
     stop_flag: AtomicBool,
@@ -234,6 +458,10 @@ impl WorldRuntime {
     pub fn touch(&self) {
         self.last_activity_epoch
             .store(Utc::now().timestamp(), Ordering::Relaxed);
+        self.last_activity_seq.store(
+            ACTIVITY_SEQ.fetch_add(1, Ordering::Relaxed),
+            Ordering::Relaxed,
+        );
     }
 
     pub async fn start(world_id: String, seed: u64, store: Store) -> Arc<Self> {
@@ -285,6 +513,7 @@ impl WorldRuntime {
             dirty: RwLock::new(needs_initial_save),
             step_counter: AtomicU64::new(0),
             last_activity_epoch: AtomicI64::new(Utc::now().timestamp()),
+            last_activity_seq: AtomicU64::new(ACTIVITY_SEQ.fetch_add(1, Ordering::Relaxed)),
             last_struct_fp: AtomicU64::new(init_struct_fp),
             last_motion_fp: AtomicU64::new(init_motion_fp),
             stop_flag: AtomicBool::new(false),
@@ -660,7 +889,8 @@ impl WorldRuntime {
         let step_num = self.step_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let has_viewers = self.tx.receiver_count() > 0;
         if has_viewers {
-            self.touch();
+            self.last_activity_epoch
+                .store(Utc::now().timestamp(), Ordering::Relaxed);
         }
 
         // Poll Supabase for newly joined characters, routines, and due ad-hoc tasks
