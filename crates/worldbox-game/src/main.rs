@@ -93,6 +93,15 @@ pub struct SandboxRes {
     pub space_used_for_pan: bool,
     pub saved_outdoor_cam: Option<(f32, f32, f32)>,
     pub active_interior_home: Option<(usize, usize)>,
+    /// Bumped only when full world snapshots or terrain/structure mutations occur (never on position-only UnitDeltas).
+    pub terrain_revision: u64,
+}
+
+impl SandboxRes {
+    #[inline]
+    pub fn mark_terrain_dirty(&mut self) {
+        self.terrain_revision = self.terrain_revision.wrapping_add(1);
+    }
 }
 
 impl Default for SandboxRes {
@@ -131,6 +140,7 @@ impl Default for SandboxRes {
             space_used_for_pan: false,
             saved_outdoor_cam: None,
             active_interior_home: None,
+            terrain_revision: 1,
         }
     }
 }
@@ -243,6 +253,9 @@ fn step_simulation(time: Res<Time>, mut sandbox: ResMut<SandboxRes>) {
                 sandbox.sim_speed = 0;
                 break;
             }
+        }
+        if steps > 0 {
+            sandbox.mark_terrain_dirty();
         }
         if steps == 10 {
             sandbox.tick_accum = 0.0;

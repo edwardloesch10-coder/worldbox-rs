@@ -7,6 +7,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use worldbox_core::{ItemKind, Race, Traits, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
+use crate::persist::PersistRes;
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::SandboxRes;
 
@@ -764,6 +765,7 @@ fn hold_pose_transform(style: &str, flip: bool, walk_bob: f32) -> (Vec3, Quat, V
 pub fn sync_unit_sprites(
     time: Res<Time>,
     sandbox: Res<SandboxRes>,
+    mut persist: ResMut<PersistRes>,
     chat: Res<ChatRes>,
     bank: Res<UnitSpriteBank>,
     mut images: ResMut<Assets<Image>>,
@@ -774,8 +776,32 @@ pub fn sync_unit_sprites(
     mut vis_q: Query<&mut Visibility>,
 ) {
     let world = &sandbox.world;
-    let dt = time.delta_secs();
+    let dt = time.delta_secs().min(0.1);
     let unit_size = Vec2::new(9.5, 12.6);
+
+    // Constant-velocity ~115ms jitter-buffer playout clock shared by all characters:
+    // Absorbs internet packet arrival jitter so agents walking together glide in lockstep!
+    let use_jitter_buffer = crate::persist::is_authoritative_mode() && persist.latest_auth_tick > 0;
+    let ticks_per_sec = 20.0 * (sandbox.sim_speed.max(1) as f64);
+    let buffer_ticks = ticks_per_sec * 0.115;
+    if use_jitter_buffer {
+        let target_playout = (persist.latest_auth_tick as f64 - buffer_ticks).max(0.0);
+        if !persist.playout_initialized
+            || (persist.playout_tick - target_playout).abs() > ticks_per_sec * 0.45
+        {
+            persist.playout_tick = target_playout;
+            persist.playout_initialized = true;
+        } else {
+            if sandbox.sim_speed > 0 {
+                persist.playout_tick += ticks_per_sec * (dt as f64);
+            }
+            // Gentle clock-drift phase-lock without causing stop-and-surge velocity waves
+            let drift_alpha = 1.0 - (-3.5 * (dt as f64)).exp();
+            persist.playout_tick += (target_playout - persist.playout_tick) * drift_alpha;
+        }
+        persist.playout_tick = persist.playout_tick.min(persist.latest_auth_tick as f64);
+    }
+    let playout_tick = persist.playout_tick;
 
     let mut k_colors: Vec<[u8; 3]> = vec![[180, 174, 164]; 32];
     for k in &world.kingdoms {
@@ -795,11 +821,64 @@ pub fn sync_unit_sprites(
         if let Some(vis) = pool.map.remove(&id) {
             commands.entity(vis.root).despawn_recursive();
         }
+        persist.unit_samples.remove(&id);
     }
 
     for u in &world.units {
-        let gx = (u.x as usize).clamp(0, WORLD_W - 1);
-        let gy = (u.y as usize).clamp(0, WORLD_H - 1);
+        // Sample linearly interpolated position from jitter buffer when in authoritative mode
+        let (mut interp_x, mut interp_y, mut interp_rx, mut interp_ry) =
+            (u.x, u.y, u.home_room_x, u.home_room_y);
+        let mut from_buffer = false;
+        if use_jitter_buffer {
+            if let Some(q) = persist.unit_samples.get_mut(&u.id) {
+                while q.len() > 2 && (q[1].tick as f64) <= playout_tick {
+                    q.pop_front();
+                }
+                if q.len() >= 2 {
+                    let mut matched = false;
+                    for pair in q.iter().zip(q.iter().skip(1)) {
+                        let (s0, s1) = pair;
+                        if s0.inside_home == u.inside_home
+                            && s1.inside_home == u.inside_home
+                            && (s0.tick as f64) <= playout_tick
+                            && playout_tick <= (s1.tick as f64)
+                        {
+                            let span = (s1.tick.saturating_sub(s0.tick)).max(1) as f64;
+                            let frac = ((playout_tick - s0.tick as f64) / span).clamp(0.0, 1.0) as f32;
+                            interp_x = s0.x + (s1.x - s0.x) * frac;
+                            interp_y = s0.y + (s1.y - s0.y) * frac;
+                            interp_rx = s0.home_room_x + (s1.home_room_x - s0.home_room_x) * frac;
+                            interp_ry = s0.home_room_y + (s1.home_room_y - s0.home_room_y) * frac;
+                            matched = true;
+                            from_buffer = true;
+                            break;
+                        }
+                    }
+                    if !matched {
+                        if let Some(last) = q.back() {
+                            if last.inside_home == u.inside_home && playout_tick >= last.tick as f64 {
+                                interp_x = last.x;
+                                interp_y = last.y;
+                                interp_rx = last.home_room_x;
+                                interp_ry = last.home_room_y;
+                                from_buffer = true;
+                            } else if let Some(first) = q.front() {
+                                if first.inside_home == u.inside_home {
+                                    interp_x = first.x;
+                                    interp_y = first.y;
+                                    interp_rx = first.home_room_x;
+                                    interp_ry = first.home_room_y;
+                                    from_buffer = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let gx = (interp_x as usize).clamp(0, WORLD_W - 1);
+        let gy = (interp_y as usize).clamp(0, WORLD_H - 1);
         let on_boat = u.inside_home.is_none() && u.has_boat && world.tile(gx, gy).is_water();
         let wave_bob = if on_boat {
             (time.elapsed_secs() * 3.6 + u.id as f32 * 1.3).sin() * 0.65
@@ -815,20 +894,20 @@ pub fn sync_unit_sprites(
                             &sandbox,
                             hx,
                             hy,
-                            u.home_room_x,
-                            u.home_room_y,
+                            interp_rx,
+                            interp_ry,
                         );
                         (
                             pos.x,
                             pos.y,
-                            21.0 + u.home_room_y * 0.6,
+                            21.0 + interp_ry * 0.6,
                             true,
                             2.6f32,
-                            u.home_room_x * 160.0,
-                            u.home_room_y * 100.0,
+                            interp_rx * 160.0,
+                            interp_ry * 100.0,
                         )
                     } else {
-                        (0.0, 0.0, 2.65, false, 1.0f32, u.home_room_x * 10.0, u.home_room_y * 10.0)
+                        (0.0, 0.0, 2.65, false, 1.0f32, interp_rx * 10.0, interp_ry * 10.0)
                     }
                 } else {
                     let open = crate::buildings::is_home_open(&sandbox, hx, hy);
@@ -836,24 +915,24 @@ pub fn sync_unit_sprites(
                         world,
                         hx,
                         hy,
-                        u.home_room_x,
-                        u.home_room_y,
+                        interp_rx,
+                        interp_ry,
                     );
                     (
                         pos.x,
                         pos.y,
-                        2.65 + u.home_room_y * 0.2,
+                        2.65 + interp_ry * 0.2,
                         open,
                         1.0f32,
-                        u.home_room_x * 10.0,
-                        u.home_room_y * 10.0,
+                        interp_rx * 10.0,
+                        interp_ry * 10.0,
                     )
                 }
             } else {
-                let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
-                let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
-                let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
-                (wx, wy + 2.0, wz, expanded_home.is_none(), 1.0f32, u.x, u.y)
+                let wx = (interp_x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
+                let wy = (0.5 - interp_y / WORLD_H as f32) * WORLD_SPRITE_H;
+                let wz = 2.0 + (interp_y / WORLD_H as f32) * 0.5;
+                (wx, wy + 2.0, wz, expanded_home.is_none(), 1.0f32, interp_x, interp_y)
             };
         let target_wy = base_wy + wave_bob;
         let r_idx = match u.race {
@@ -1065,12 +1144,19 @@ pub fn sync_unit_sprites(
             let gap_y = base_wy - vis.vis_wy;
             let gap_sq = gap_x * gap_x + gap_y * gap_y;
 
+            let prev_vis_wx = vis.vis_wx;
+            let prev_vis_wy = vis.vis_wy;
             if gap_sq > 48.0 * 48.0 {
                 // Large jump (respawn or entering/exiting a house): snap cleanly
                 vis.vis_wx = target_wx;
                 vis.vis_wy = base_wy;
+            } else if from_buffer {
+                // Constant-velocity jitter-buffer playback with tight micro-blend (~35ms) for butter-smooth corners
+                let alpha = 1.0 - (-28.0 * dt).exp();
+                vis.vis_wx += gap_x * alpha;
+                vis.vis_wy += gap_y * alpha;
             } else {
-                // 60 FPS smooth exponential glide toward latest authoritative server position
+                // Fallback 60 FPS smooth exponential glide (offline mode / single sample)
                 let rate = 12.0 * (sandbox.sim_speed.max(1) as f32).sqrt();
                 let alpha = 1.0 - (-rate * dt).exp();
                 vis.vis_wx += gap_x * alpha;
@@ -1079,11 +1165,15 @@ pub fn sync_unit_sprites(
 
             let dx = anim_x - vis.last_x;
             let dy = anim_y - vis.last_y;
-            let sim_moved = (dx * dx + dy * dy) > 0.0002;
-            let visual_gliding = gap_sq > 0.09;
+            let vis_dx = vis.vis_wx - prev_vis_wx;
+            let vis_dy = vis.vis_wy - prev_vis_wy;
+            let sim_moved = (dx * dx + dy * dy) > 0.0001;
+            let visual_gliding = (vis_dx * vis_dx + vis_dy * vis_dy) > 0.002 || gap_sq > 0.09;
 
             if let Some(fl) = emote_face_left {
                 vis.facing_left = fl;
+            } else if vis_dx.abs() > 0.04 {
+                vis.facing_left = vis_dx < 0.0;
             } else if dx.abs() > 0.015 {
                 vis.facing_left = dx < 0.0;
             } else if gap_x.abs() > 0.2 {

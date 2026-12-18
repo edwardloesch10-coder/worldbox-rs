@@ -513,6 +513,55 @@ impl Store {
         }
     }
 
+    /// Fetches all routine blocks for every character in `world_id` in a single SQL query
+    /// (eliminates N+1 Supabase round-trips as more agents join a world).
+    pub async fn list_routines_in_world(
+        &self,
+        world_id: &str,
+    ) -> Result<std::collections::HashMap<Uuid, Vec<RoutineBlockRecord>>, String> {
+        let wid = normalize_world_id(world_id);
+        match self {
+            Self::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT r.id, r.character_id, r.start_minute, r.end_minute, r.action_type, r.action_params, r.priority \
+                     FROM public.routine_blocks r \
+                     JOIN public.characters c ON c.id = r.character_id \
+                     WHERE c.world_id = $1 \
+                     ORDER BY r.character_id, r.start_minute ASC",
+                )
+                .bind(&wid)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| format!("DB error fetching world routines: {}", e))?;
+                let mut grouped: std::collections::HashMap<Uuid, Vec<RoutineBlockRecord>> =
+                    std::collections::HashMap::new();
+                for r in rows {
+                    let cid: Uuid = r.get("character_id");
+                    grouped.entry(cid).or_default().push(RoutineBlockRecord {
+                        id: r.get("id"),
+                        character_id: cid,
+                        start_minute: r.get("start_minute"),
+                        end_minute: r.get("end_minute"),
+                        action_type: r.get("action_type"),
+                        action_params: r.get("action_params"),
+                        priority: r.get("priority"),
+                    });
+                }
+                Ok(grouped)
+            }
+            Self::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut grouped = std::collections::HashMap::new();
+                for ch in guard.characters.values().filter(|c| c.world_id == wid) {
+                    if let Some(blocks) = guard.routines.get(&ch.id) {
+                        grouped.insert(ch.id, blocks.clone());
+                    }
+                }
+                Ok(grouped)
+            }
+        }
+    }
+
     pub async fn insert_adhoc(&self, task: AdhocTaskRecord) -> Result<AdhocTaskRecord, String> {
         match self {
             Self::Postgres(pool) => {

@@ -1738,7 +1738,7 @@ pub struct TreeSpriteBank {
 #[derive(Resource, Default)]
 pub struct TreeVisualPool {
     pub map: HashMap<(usize, usize), Entity>,
-    pub last_tick: u64,
+    pub last_terrain_revision: u64,
 }
 
 pub fn setup_tree_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -1760,10 +1760,10 @@ pub fn sync_tree_sprites(
     mut pool: ResMut<TreeVisualPool>,
 ) {
     let world = &sandbox.world;
-    if !pool.map.is_empty() && pool.last_tick == world.tick_count {
+    if !pool.map.is_empty() && pool.last_terrain_revision == sandbox.terrain_revision {
         return;
     }
-    pool.last_tick = world.tick_count;
+    pool.last_terrain_revision = sandbox.terrain_revision;
 
     // Collect strictly non-overlapping tree anchor tiles (well clear of the town & buildings)
     let desired: HashSet<(usize, usize)> = world.tree_anchor_positions().into_iter().collect();

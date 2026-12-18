@@ -99,6 +99,8 @@ pub struct WorldCanvasRes {
     pub last_seed: u64,
     pub last_show_borders: bool,
     pub last_theme_plains: [u8; 3],
+    pub last_terrain_revision: u64,
+    pub has_animated_tiles: bool,
     pub force_full_redraw: bool,
 }
 
@@ -149,6 +151,8 @@ pub fn setup_world_canvas(mut commands: Commands, mut images: ResMut<Assets<Imag
         last_seed: u64::MAX,
         last_show_borders: true,
         last_theme_plains: [0, 0, 0],
+        last_terrain_revision: 0,
+        has_animated_tiles: true,
         force_full_redraw: true,
     });
 }
@@ -266,6 +270,11 @@ pub fn update_world_texture(
         || canvas.last_seed != world.seed
         || canvas.last_show_borders != sandbox.show_borders
         || canvas.last_theme_plains != sandbox.theme.plains;
+    let terrain_changed = full_redraw || canvas.last_terrain_revision != sandbox.terrain_revision;
+
+    if !terrain_changed && (!anim_changed || !canvas.has_animated_tiles) {
+        return;
+    }
 
     let enclosed_kingdoms = world.enclosed_kingdoms();
 
@@ -276,6 +285,7 @@ pub fn update_world_texture(
         }
     }
 
+    let mut saw_animated_tile = false;
     for cy in 0..CHUNK_ROWS {
         for cx in 0..CHUNK_COLS {
             let chunk_idx = cy * CHUNK_COLS + cx;
@@ -292,21 +302,26 @@ pub fn update_world_texture(
                         let tile = world.tiles[idx];
                         let building = world.buildings[idx];
                         let fire = world.fire[idx];
-                        if anim_changed && is_animated_tile(tile, building, fire) {
-                            any_dirty = true;
-                            break 'scan;
+                        if is_animated_tile(tile, building, fire) {
+                            saw_animated_tile = true;
+                            if anim_changed {
+                                any_dirty = true;
+                                break 'scan;
+                            }
                         }
-                        let sig = compute_tile_sig(
-                            world,
-                            sandbox.show_borders,
-                            &enclosed_kingdoms,
-                            x,
-                            y,
-                            idx,
-                        );
-                        if sig != canvas.tile_cache[idx] {
-                            any_dirty = true;
-                            break 'scan;
+                        if terrain_changed {
+                            let sig = compute_tile_sig(
+                                world,
+                                sandbox.show_borders,
+                                &enclosed_kingdoms,
+                                x,
+                                y,
+                                idx,
+                            );
+                            if sig != canvas.tile_cache[idx] {
+                                any_dirty = true;
+                                break 'scan;
+                            }
                         }
                     }
                 }
@@ -335,10 +350,14 @@ pub fn update_world_texture(
                         idx,
                     );
                     let fire = world.fire[idx];
+                    let animated = is_animated_tile(sig.tile, sig.building, fire);
+                    if animated {
+                        saw_animated_tile = true;
+                    }
 
                     if full_redraw
                         || sig != canvas.tile_cache[idx]
-                        || (anim_changed && is_animated_tile(sig.tile, sig.building, fire))
+                        || (anim_changed && animated)
                     {
                         canvas.tile_cache[idx] = sig;
                         let border_col =
@@ -372,6 +391,10 @@ pub fn update_world_texture(
     canvas.last_seed = world.seed;
     canvas.last_show_borders = sandbox.show_borders;
     canvas.last_theme_plains = sandbox.theme.plains;
+    canvas.last_terrain_revision = sandbox.terrain_revision;
+    if terrain_changed {
+        canvas.has_animated_tiles = saw_animated_tile;
+    }
     canvas.force_full_redraw = false;
 }
 

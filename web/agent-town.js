@@ -28,6 +28,7 @@
   window.__wbAuthoritativeMode = true;
   window.__wbLatestAuthFrame = "";
   window.__wbLatestUnitDeltas = "";
+  window.__wbUnitDeltaQueue = [];
 
   let latestSnap = null;
   let knownAgentIds = new Set();
@@ -733,6 +734,7 @@
     }
     window.__wbLatestAuthFrame = "";
     window.__wbLatestUnitDeltas = "";
+    window.__wbUnitDeltaQueue = [];
     serverConnState = "connecting";
     renderServerControls();
 
@@ -785,7 +787,13 @@
                 `${u.id}\t${u.x}\t${u.y}\t${u.hp}\t${u.wood}\t${u.stone}\t${u.has_boat ? 1 : 0}\t${u.attack_flash || 0}\t${hx}\t${hy}\t${u.home_room_x || 0}\t${u.home_room_y || 0}`
               );
             }
-            window.__wbLatestUnitDeltas = rows.join("\n");
+            const encoded = rows.join("\n");
+            window.__wbLatestUnitDeltas = encoded;
+            if (!Array.isArray(window.__wbUnitDeltaQueue)) window.__wbUnitDeltaQueue = [];
+            window.__wbUnitDeltaQueue.push(encoded);
+            if (window.__wbUnitDeltaQueue.length > 12) {
+              window.__wbUnitDeltaQueue.splice(0, window.__wbUnitDeltaQueue.length - 12);
+            }
             if (serverConnState !== "live") {
               serverConnState = "live";
               renderServerControls();

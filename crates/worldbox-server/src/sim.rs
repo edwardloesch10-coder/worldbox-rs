@@ -528,12 +528,37 @@ impl WorldRuntime {
         let tick_rt = Arc::clone(&runtime);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_millis(100)); // 10 Hz
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
                 if tick_rt.stop_flag.load(Ordering::Relaxed) {
                     break;
                 }
                 tick_rt.step_once().await;
+            }
+        });
+
+        // Dedicated background DB sync & dirty-snapshot flush task:
+        // Keeps all Supabase Postgres round-trips completely off the 10 Hz simulation & WebSocket hot loop!
+        let db_rt = Arc::clone(&runtime);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut sec_count: u64 = 0;
+            loop {
+                interval.tick().await;
+                if db_rt.stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                sec_count += 1;
+                let has_viewers = db_rt.tx.receiver_count() > 0;
+                let sync_every = if has_viewers { 2 } else { 5 };
+                if sec_count % sync_every == 0 {
+                    db_rt.sync_from_db().await;
+                }
+                if sec_count % 30 == 0 && *db_rt.dirty.read().await {
+                    db_rt.flush_snapshot(false).await;
+                }
             }
         });
 
@@ -623,16 +648,22 @@ impl WorldRuntime {
     /// (such as SKILL.md's `join_agent_world`, `schedule_agent_adhoc`, `set_agent_routine`) into
     /// this authoritative WorldRuntime.
     pub async fn sync_from_db(&self) {
-        let chars = match self.store.list_characters_in_world(&self.world_id).await {
+        let (chars_res, routines_res, pending_res) = tokio::join!(
+            self.store.list_characters_in_world(&self.world_id),
+            self.store.list_routines_in_world(&self.world_id),
+            self.store.list_pending_adhoc_in_world(&self.world_id),
+        );
+        let chars = match chars_res {
             Ok(c) => c,
             Err(_) => return,
         };
+        let mut routines_by_char = routines_res.unwrap_or_default();
 
         let mut agent_specs: Vec<OfflineAgentSpec> = Vec::with_capacity(chars.len());
         let mut char_by_id = std::collections::HashMap::new();
         for ch in &chars {
             char_by_id.insert(ch.id, ch);
-            let routine_recs = self.store.list_routine(ch.id).await.unwrap_or_default();
+            let routine_recs = routines_by_char.remove(&ch.id).unwrap_or_default();
             let blocks: Vec<RoutineBlock> = routine_recs
                 .into_iter()
                 .filter_map(|r| routine_record_to_core(&r).ok())
@@ -648,11 +679,7 @@ impl WorldRuntime {
 
         let now = Utc::now();
         let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
-        let pending_tasks = self
-            .store
-            .list_pending_adhoc_in_world(&self.world_id)
-            .await
-            .unwrap_or_default();
+        let pending_tasks = pending_res.unwrap_or_default();
 
         let mut adhoc_specs: Vec<OfflineAdhocSpec> = Vec::new();
         let mut executed_records: Vec<(Uuid, Uuid, String, String, Value, Option<String>)> =
@@ -893,12 +920,6 @@ impl WorldRuntime {
                 .store(Utc::now().timestamp(), Ordering::Relaxed);
         }
 
-        // Poll Supabase for newly joined characters, routines, and due ad-hoc tasks
-        let sync_interval = if has_viewers { 20 } else { 50 };
-        if step_num % sync_interval == 0 {
-            self.sync_from_db().await;
-        }
-
         let now = Utc::now();
         let now_epoch = now.timestamp();
         let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
@@ -999,138 +1020,133 @@ impl WorldRuntime {
             let _ = self.tx.send(msg);
         }
 
-        // Persist authoritative snapshot to Supabase at most every 30s — and ONLY when state actually changed!
-        if step_num % 300 == 0 && *self.dirty.read().await {
-            self.flush_snapshot(false).await;
-        }
-
-        for ev in step_events {
-            match ev {
-                AgentStepEvent::AdhocStarted {
-                    character_id,
-                    task_id,
-                    summary,
-                } => {
-                    if let Ok(tid) = Uuid::parse_str(&task_id) {
-                        let _ = self.store.update_adhoc_status(tid, "running", None).await;
+        if !step_events.is_empty() {
+            let store = self.store.clone();
+            let world_id = self.world_id.clone();
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                for ev in step_events {
+                    match ev {
+                        AgentStepEvent::AdhocStarted {
+                            character_id,
+                            task_id,
+                            summary,
+                        } => {
+                            if let Ok(tid) = Uuid::parse_str(&task_id) {
+                                let _ = store.update_adhoc_status(tid, "running", None).await;
+                            }
+                            let cid = Uuid::parse_str(&character_id).ok();
+                            let payload = json!({ "task_id": task_id, "summary": summary });
+                            let _ = store
+                                .log_event(&world_id, cid, "adhoc_started", payload.clone())
+                                .await;
+                            let _ = tx.send(BroadcastMessage::Event {
+                                world_id: world_id.clone(),
+                                event_type: "adhoc_started".to_string(),
+                                character_id: Some(character_id),
+                                payload,
+                                timestamp: now.to_rfc3339(),
+                            });
+                        }
+                        AgentStepEvent::AdhocCompleted {
+                            character_id,
+                            task_id,
+                            summary,
+                        } => {
+                            if let Ok(tid) = Uuid::parse_str(&task_id) {
+                                let _ = store
+                                    .update_adhoc_status(tid, "completed", Some(now))
+                                    .await;
+                            }
+                            let cid = Uuid::parse_str(&character_id).ok();
+                            let payload = json!({ "task_id": task_id, "summary": summary });
+                            let _ = store
+                                .log_event(&world_id, cid, "adhoc_completed", payload.clone())
+                                .await;
+                            let _ = tx.send(BroadcastMessage::Event {
+                                world_id: world_id.clone(),
+                                event_type: "adhoc_completed".to_string(),
+                                character_id: Some(character_id),
+                                payload,
+                                timestamp: now.to_rfc3339(),
+                            });
+                        }
+                        AgentStepEvent::AdhocExpired {
+                            character_id,
+                            task_id,
+                        } => {
+                            if let Ok(tid) = Uuid::parse_str(&task_id) {
+                                let _ = store.update_adhoc_status(tid, "expired", None).await;
+                            }
+                            let cid = Uuid::parse_str(&character_id).ok();
+                            let payload = json!({ "task_id": task_id });
+                            let _ = store
+                                .log_event(&world_id, cid, "adhoc_expired", payload.clone())
+                                .await;
+                        }
+                        AgentStepEvent::RoutineStarted {
+                            character_id,
+                            block_id,
+                            summary,
+                        } => {
+                            let cid = Uuid::parse_str(&character_id).ok();
+                            let payload = json!({ "block_id": block_id, "summary": summary });
+                            let _ = store
+                                .log_event(&world_id, cid, "routine_started", payload.clone())
+                                .await;
+                            let _ = tx.send(BroadcastMessage::Event {
+                                world_id: world_id.clone(),
+                                event_type: "routine_started".to_string(),
+                                character_id: Some(character_id),
+                                payload,
+                                timestamp: now.to_rfc3339(),
+                            });
+                        }
+                        AgentStepEvent::EmergencyTriggered {
+                            character_id,
+                            reason,
+                        } => {
+                            let cid = Uuid::parse_str(&character_id).ok();
+                            let payload = json!({ "reason": reason });
+                            let _ = store
+                                .log_event(&world_id, cid, "emergency_triggered", payload.clone())
+                                .await;
+                            let _ = tx.send(BroadcastMessage::Event {
+                                world_id: world_id.clone(),
+                                event_type: "emergency_triggered".to_string(),
+                                character_id: Some(character_id),
+                                payload,
+                                timestamp: now.to_rfc3339(),
+                            });
+                        }
+                        AgentStepEvent::CharacterSpoke {
+                            character_id,
+                            speaker_name,
+                            message,
+                            x,
+                            y,
+                        } => {
+                            let cid = Uuid::parse_str(&character_id).ok();
+                            let payload = json!({
+                                "speaker": speaker_name,
+                                "message": message,
+                                "x": x,
+                                "y": y
+                            });
+                            let _ = store
+                                .log_event(&world_id, cid, "chatter", payload.clone())
+                                .await;
+                            let _ = tx.send(BroadcastMessage::Event {
+                                world_id: world_id.clone(),
+                                event_type: "chatter".to_string(),
+                                character_id: Some(character_id),
+                                payload,
+                                timestamp: now.to_rfc3339(),
+                            });
+                        }
                     }
-                    let cid = Uuid::parse_str(&character_id).ok();
-                    let payload = json!({ "task_id": task_id, "summary": summary });
-                    let _ = self
-                        .store
-                        .log_event(&self.world_id, cid, "adhoc_started", payload.clone())
-                        .await;
-                    let _ = self.tx.send(BroadcastMessage::Event {
-                        world_id: self.world_id.clone(),
-                        event_type: "adhoc_started".to_string(),
-                        character_id: Some(character_id),
-                        payload,
-                        timestamp: now.to_rfc3339(),
-                    });
                 }
-                AgentStepEvent::AdhocCompleted {
-                    character_id,
-                    task_id,
-                    summary,
-                } => {
-                    if let Ok(tid) = Uuid::parse_str(&task_id) {
-                        let _ = self
-                            .store
-                            .update_adhoc_status(tid, "completed", Some(now))
-                            .await;
-                    }
-                    let cid = Uuid::parse_str(&character_id).ok();
-                    let payload = json!({ "task_id": task_id, "summary": summary });
-                    let _ = self
-                        .store
-                        .log_event(&self.world_id, cid, "adhoc_completed", payload.clone())
-                        .await;
-                    let _ = self.tx.send(BroadcastMessage::Event {
-                        world_id: self.world_id.clone(),
-                        event_type: "adhoc_completed".to_string(),
-                        character_id: Some(character_id),
-                        payload,
-                        timestamp: now.to_rfc3339(),
-                    });
-                }
-                AgentStepEvent::AdhocExpired {
-                    character_id,
-                    task_id,
-                } => {
-                    if let Ok(tid) = Uuid::parse_str(&task_id) {
-                        let _ = self.store.update_adhoc_status(tid, "expired", None).await;
-                    }
-                    let cid = Uuid::parse_str(&character_id).ok();
-                    let payload = json!({ "task_id": task_id });
-                    let _ = self
-                        .store
-                        .log_event(&self.world_id, cid, "adhoc_expired", payload.clone())
-                        .await;
-                }
-                AgentStepEvent::RoutineStarted {
-                    character_id,
-                    block_id,
-                    summary,
-                } => {
-                    let cid = Uuid::parse_str(&character_id).ok();
-                    let payload = json!({ "block_id": block_id, "summary": summary });
-                    let _ = self
-                        .store
-                        .log_event(&self.world_id, cid, "routine_started", payload.clone())
-                        .await;
-                    let _ = self.tx.send(BroadcastMessage::Event {
-                        world_id: self.world_id.clone(),
-                        event_type: "routine_started".to_string(),
-                        character_id: Some(character_id),
-                        payload,
-                        timestamp: now.to_rfc3339(),
-                    });
-                }
-                AgentStepEvent::EmergencyTriggered {
-                    character_id,
-                    reason,
-                } => {
-                    let cid = Uuid::parse_str(&character_id).ok();
-                    let payload = json!({ "reason": reason });
-                    let _ = self
-                        .store
-                        .log_event(&self.world_id, cid, "emergency_triggered", payload.clone())
-                        .await;
-                    let _ = self.tx.send(BroadcastMessage::Event {
-                        world_id: self.world_id.clone(),
-                        event_type: "emergency_triggered".to_string(),
-                        character_id: Some(character_id),
-                        payload,
-                        timestamp: now.to_rfc3339(),
-                    });
-                }
-                AgentStepEvent::CharacterSpoke {
-                    character_id,
-                    speaker_name,
-                    message,
-                    x,
-                    y,
-                } => {
-                    let cid = Uuid::parse_str(&character_id).ok();
-                    let payload = json!({
-                        "speaker": speaker_name,
-                        "message": message,
-                        "x": x,
-                        "y": y
-                    });
-                    let _ = self
-                        .store
-                        .log_event(&self.world_id, cid, "chatter", payload.clone())
-                        .await;
-                    let _ = self.tx.send(BroadcastMessage::Event {
-                        world_id: self.world_id.clone(),
-                        event_type: "chatter".to_string(),
-                        character_id: Some(character_id),
-                        payload,
-                        timestamp: now.to_rfc3339(),
-                    });
-                }
-            }
+            });
         }
     }
 }

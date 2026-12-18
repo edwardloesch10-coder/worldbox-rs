@@ -207,6 +207,7 @@ pub fn camera_controls(
     if keys.just_pressed(KeyCode::KeyG) {
         sandbox.seed_counter = sandbox.seed_counter.wrapping_add(137);
         sandbox.world = World::generate_empty_with_config(sandbox.seed_counter, &sandbox.theme.config);
+        sandbox.mark_terrain_dirty();
         sandbox.sim_speed = 1;
         sandbox.selected_unit = None;
         sandbox.selected_dragon = None;
@@ -665,6 +666,7 @@ pub fn map_pointer_input(
     if trigger {
         let radius = sandbox.brush_radius;
         sandbox.world.apply_power(power, gx, gy, radius);
+        sandbox.mark_terrain_dirty();
         sandbox.paint_cooldown = 0.04;
     }
 

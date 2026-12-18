@@ -1,3 +1,5 @@
+use std::collections::{HashMap, VecDeque};
+
 use bevy::prelude::*;
 use worldbox_core::{
     ActionTarget, AgentAction, AgentActionKind, OfflineAdhocSpec, OfflineAgentSpec, Race,
@@ -58,10 +60,17 @@ export function wb_pop_auth_frame() {
 }
 
 export function wb_pop_unit_deltas() {
-  if (typeof window !== 'undefined' && typeof window.__wbLatestUnitDeltas === 'string' && window.__wbLatestUnitDeltas.length > 0) {
-    const frame = window.__wbLatestUnitDeltas;
-    window.__wbLatestUnitDeltas = '';
-    return frame;
+  if (typeof window !== 'undefined') {
+    if (Array.isArray(window.__wbUnitDeltaQueue) && window.__wbUnitDeltaQueue.length > 0) {
+      const frames = window.__wbUnitDeltaQueue.splice(0, window.__wbUnitDeltaQueue.length);
+      window.__wbLatestUnitDeltas = '';
+      return frames.join('\n---\n');
+    }
+    if (typeof window.__wbLatestUnitDeltas === 'string' && window.__wbLatestUnitDeltas.length > 0) {
+      const frame = window.__wbLatestUnitDeltas;
+      window.__wbLatestUnitDeltas = '';
+      return frame;
+    }
   }
   return '';
 }
@@ -157,6 +166,16 @@ pub fn send_auth_toggle_home(unit_id: u32, enter: bool, hx: u32, hy: u32) {
     wb_send_auth_toggle_home(unit_id, enter, hx, hy);
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct UnitPosSample {
+    pub tick: u64,
+    pub x: f32,
+    pub y: f32,
+    pub inside_home: Option<(usize, usize)>,
+    pub home_room_x: f32,
+    pub home_room_y: f32,
+}
+
 #[derive(Resource)]
 pub struct PersistRes {
     pub save_timer: f32,
@@ -166,6 +185,11 @@ pub struct PersistRes {
     pub known_agents: Vec<OfflineAgentSpec>,
     pub respawn_timer: f32,
     pub auth_world_seed: u64,
+    /// Ordered per-unit server position timeline for constant-velocity jitter-buffer playback
+    pub unit_samples: HashMap<u32, VecDeque<UnitPosSample>>,
+    pub latest_auth_tick: u64,
+    pub playout_tick: f64,
+    pub playout_initialized: bool,
 }
 
 impl Default for PersistRes {
@@ -178,6 +202,30 @@ impl Default for PersistRes {
             known_agents: Vec::new(),
             respawn_timer: 2.0,
             auth_world_seed: 0,
+            unit_samples: HashMap::new(),
+            latest_auth_tick: 0,
+            playout_tick: 0.0,
+            playout_initialized: false,
+        }
+    }
+}
+
+impl PersistRes {
+    pub fn push_unit_sample(&mut self, unit_id: u32, sample: UnitPosSample) {
+        let q = self.unit_samples.entry(unit_id).or_default();
+        if let Some(back) = q.back() {
+            if back.inside_home != sample.inside_home || sample.tick < back.tick {
+                q.clear();
+            } else if back.tick == sample.tick {
+                if let Some(last) = q.back_mut() {
+                    *last = sample;
+                }
+                return;
+            }
+        }
+        q.push_back(sample);
+        while q.len() > 16 {
+            q.pop_front();
         }
     }
 }
@@ -394,6 +442,7 @@ pub fn poll_world_restore(
     if !state_b64.is_empty() {
         if let Ok((world, saved_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
             sandbox.world = world;
+            sandbox.mark_terrain_dirty();
             sandbox.sim_speed = saved_speed;
             persist.last_saved_speed = saved_speed;
             persist.force_next_save = true;
@@ -426,6 +475,7 @@ pub fn poll_world_restore(
             &agents,
             &due_adhoc,
         );
+        sandbox.mark_terrain_dirty();
         if restored_from_snapshot {
             sandbox.selected_unit = None;
             sandbox.selected_dragon = None;
@@ -478,12 +528,35 @@ pub fn poll_authoritative_frame(
             if let Ok((world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
                 let new_seed = world.seed;
                 let unit_count = world.units.len();
+                let snap_tick = world.tick_count;
+                let seed_changed = persist.auth_world_seed != new_seed;
+                if seed_changed {
+                    persist.unit_samples.clear();
+                    persist.latest_auth_tick = snap_tick;
+                    persist.playout_initialized = false;
+                } else {
+                    persist.latest_auth_tick = persist.latest_auth_tick.max(snap_tick);
+                }
+                for u in &world.units {
+                    persist.push_unit_sample(
+                        u.id,
+                        UnitPosSample {
+                            tick: snap_tick,
+                            x: u.x,
+                            y: u.y,
+                            inside_home: u.inside_home,
+                            home_room_x: u.home_room_x,
+                            home_room_y: u.home_room_y,
+                        },
+                    );
+                }
                 sandbox.world = world;
+                sandbox.mark_terrain_dirty();
                 sandbox.sim_speed = server_speed;
                 persist.last_saved_speed = server_speed;
                 persist.last_saved_tick = sandbox.world.tick_count;
 
-                if persist.auth_world_seed != new_seed {
+                if seed_changed {
                     persist.auth_world_seed = new_seed;
                     sandbox.selected_unit = None;
                     sandbox.selected_dragon = None;
@@ -509,66 +582,84 @@ pub fn poll_authoritative_frame(
                 );
                 sandbox.theme = theme;
                 sandbox.theme_line = theme_line.to_string();
+                sandbox.mark_terrain_dirty();
             }
         }
     }
 
     let delta_raw = wb_pop_unit_deltas();
     if !delta_raw.is_empty() {
-        let mut lines = delta_raw.lines();
-        if let Some(header) = lines.next() {
-            let mut hp = header.split('\t');
-            if let Some(tick) = hp.next().and_then(|s| s.parse::<u64>().ok()) {
-                if tick >= sandbox.world.tick_count {
-                    sandbox.world.tick_count = tick;
-                    persist.last_saved_tick = tick;
-                }
-            }
-            if let Some(spd) = hp.next().and_then(|s| s.parse::<u32>().ok()) {
-                sandbox.sim_speed = spd;
-                persist.last_saved_speed = spd;
-            }
-        }
-        for line in lines {
-            let cols: Vec<&str> = line.split('\t').collect();
-            if cols.len() < 12 {
+        for frame in delta_raw.split("\n---\n") {
+            if frame.trim().is_empty() {
                 continue;
             }
-            let Ok(uid) = cols[0].parse::<u32>() else {
-                continue;
-            };
-            if let Some(u) = sandbox.world.units.iter_mut().find(|u| u.id == uid) {
-                if let Ok(x) = cols[1].parse::<f32>() {
-                    u.x = x;
+            let mut lines = frame.lines();
+            let mut frame_tick = sandbox.world.tick_count;
+            if let Some(header) = lines.next() {
+                let mut hp = header.split('\t');
+                if let Some(tick) = hp.next().and_then(|s| s.parse::<u64>().ok()) {
+                    frame_tick = tick;
+                    if tick >= sandbox.world.tick_count {
+                        sandbox.world.tick_count = tick;
+                        persist.last_saved_tick = tick;
+                    }
+                    persist.latest_auth_tick = persist.latest_auth_tick.max(tick);
                 }
-                if let Ok(y) = cols[2].parse::<f32>() {
-                    u.y = y;
+                if let Some(spd) = hp.next().and_then(|s| s.parse::<u32>().ok()) {
+                    sandbox.sim_speed = spd;
+                    persist.last_saved_speed = spd;
                 }
-                if let Ok(hp) = cols[3].parse::<f32>() {
-                    u.hp = hp;
+            }
+            for line in lines {
+                let cols: Vec<&str> = line.split('\t').collect();
+                if cols.len() < 12 {
+                    continue;
                 }
-                if let Ok(wood) = cols[4].parse::<u8>() {
-                    u.wood = wood;
-                }
-                if let Ok(stone) = cols[5].parse::<u8>() {
-                    u.stone = stone;
-                }
-                u.has_boat = cols[6] == "1";
-                if let Ok(af) = cols[7].parse::<u8>() {
-                    u.attack_flash = af;
-                }
-                let hx = cols[8].parse::<i32>().unwrap_or(-1);
-                let hy = cols[9].parse::<i32>().unwrap_or(-1);
-                u.inside_home = if hx >= 0 && hy >= 0 {
-                    Some((hx as usize, hy as usize))
-                } else {
-                    None
+                let Ok(uid) = cols[0].parse::<u32>() else {
+                    continue;
                 };
-                if let Ok(rx) = cols[10].parse::<f32>() {
-                    u.home_room_x = rx;
-                }
-                if let Ok(ry) = cols[11].parse::<f32>() {
-                    u.home_room_y = ry;
+                if let Some(u) = sandbox.world.units.iter_mut().find(|u| u.id == uid) {
+                    if let Ok(x) = cols[1].parse::<f32>() {
+                        u.x = x;
+                    }
+                    if let Ok(y) = cols[2].parse::<f32>() {
+                        u.y = y;
+                    }
+                    if let Ok(hp) = cols[3].parse::<f32>() {
+                        u.hp = hp;
+                    }
+                    if let Ok(wood) = cols[4].parse::<u8>() {
+                        u.wood = wood;
+                    }
+                    if let Ok(stone) = cols[5].parse::<u8>() {
+                        u.stone = stone;
+                    }
+                    u.has_boat = cols[6] == "1";
+                    if let Ok(af) = cols[7].parse::<u8>() {
+                        u.attack_flash = af;
+                    }
+                    let hx = cols[8].parse::<i32>().unwrap_or(-1);
+                    let hy = cols[9].parse::<i32>().unwrap_or(-1);
+                    u.inside_home = if hx >= 0 && hy >= 0 {
+                        Some((hx as usize, hy as usize))
+                    } else {
+                        None
+                    };
+                    if let Ok(rx) = cols[10].parse::<f32>() {
+                        u.home_room_x = rx;
+                    }
+                    if let Ok(ry) = cols[11].parse::<f32>() {
+                        u.home_room_y = ry;
+                    }
+                    let sample = UnitPosSample {
+                        tick: frame_tick,
+                        x: u.x,
+                        y: u.y,
+                        inside_home: u.inside_home,
+                        home_room_x: u.home_room_x,
+                        home_room_y: u.home_room_y,
+                    };
+                    persist.push_unit_sample(uid, sample);
                 }
             }
         }
@@ -612,6 +703,7 @@ pub fn poll_live_agent_sync(
                 &due_adhoc,
             );
             if report.adhoc_executed > 0 || report.agents_synced > 0 {
+                sandbox.mark_terrain_dirty();
                 persist.force_next_save = true;
             }
         }
