@@ -1093,6 +1093,8 @@ pub struct Unit {
     pub attack_flash: u8,
     pub stuck_ticks: u8,
     pub detour_ticks: u8,
+    /// Remaining ticks of an explicit ChopWood command; trees are NEVER chopped unless chop_ticks > 0.
+    pub chop_ticks: u16,
     pub inside_home: Option<(usize, usize)>,
     pub home_room_x: f32,
     pub home_room_y: f32,
@@ -2731,6 +2733,7 @@ impl World {
             attack_flash: 0,
             stuck_ticks: 0,
             detour_ticks: 0,
+            chop_ticks: 0,
             inside_home: None,
             home_room_x: 0.50,
             home_room_y: 0.80,
@@ -5069,7 +5072,7 @@ impl World {
                     self.tiles[idx] = TileKind::Plains;
                 }
                 TileKind::Plains
-                    if self.buildings[idx] == BuildingKind::None && self.rng.chance(0.04) =>
+                    if self.buildings[idx] == BuildingKind::None && self.rng.chance(0.004) =>
                 {
                     let adj_forest = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W]
                         .iter()
@@ -6155,6 +6158,9 @@ impl World {
             if self.units[i].detour_ticks > 0 {
                 self.units[i].detour_ticks -= 1;
             }
+            if self.units[i].chop_ticks > 0 {
+                self.units[i].chop_ticks -= 1;
+            }
 
             // Combat or marching/gathering
             if let Some((enemy_idx, ex, ey, d2)) = enemy_target {
@@ -6249,10 +6255,10 @@ impl World {
                     }
                 }
             } else {
-                // Intentional woodcutting ONLY when explicitly tasked (ChopWood or boat-wood detour):
-                // Never auto-chop trees just by walking through a forest!
+                // Intentional woodcutting ONLY when explicitly tasked with ChopWood (chop_ticks > 0):
+                // Never auto-chop trees during MoveTo, Explore, Follow, or obstacle detours!
                 // Duration to fell one tree is 2x slower (% 8 == 0) with visible swing + wood-chip animation.
-                if self.units[i].detour_ticks > 0 && (self.tick_count + u_id as u64) % 8 == 0 {
+                if self.units[i].chop_ticks > 0 && (self.tick_count + u_id as u64) % 8 == 0 {
                     let mut forest_tile: Option<usize> = None;
                     if self.tiles[tidx] == TileKind::Forest {
                         forest_tile = Some(tidx);
@@ -6336,6 +6342,7 @@ impl World {
                                 self.units[i].wood -= BOAT_WOOD_COST;
                                 self.units[i].has_boat = true;
                                 self.units[i].detour_ticks = 0;
+                                self.units[i].chop_ticks = 0;
                                 let uname = self.units[i].name.clone();
                                 self.push_event(format!(
                                     "* {} felled trees and built a Wooden Boat!",
@@ -6349,11 +6356,12 @@ impl World {
                                     duration: 0.30,
                                     color: [212, 162, 86],
                                 });
-                            } else if self.units[i].detour_ticks > 0 {
+                            } else if self.units[i].chop_ticks > 0 {
                                 if let Some((nfx, nfy)) = self.find_nearest_forest(gx, gy, 24) {
                                     self.units[i].target_x = nfx as f32 + 0.5;
                                     self.units[i].target_y = nfy as f32 + 0.5;
                                     self.units[i].detour_ticks = 45;
+                                    self.units[i].chop_ticks = self.units[i].chop_ticks.max(45);
                                 }
                             }
                         }
@@ -7499,6 +7507,7 @@ impl World {
                     // If blocked by water without a boat, non-agent units detour to chop wood;
                     // AI agents never randomly chop trees unless explicitly tasked with CHOP_WOOD!
                     if blocked_by_water
+                        && !self.units[i].agent_controlled
                         && !self.units[i].traits.has(Traits::IMMORTAL)
                         && (self.units[i].stuck_ticks >= 2 || self.units[i].detour_ticks == 0)
                     {
@@ -7507,6 +7516,7 @@ impl World {
                             self.units[i].has_boat = true;
                             self.units[i].stuck_ticks = 0;
                             self.units[i].detour_ticks = 0;
+                            self.units[i].chop_ticks = 0;
                             let uname = self.units[i].name.clone();
                             self.push_event(format!("* {} built a Wooden Boat at the shore!", uname));
                             self.blasts.push(BlastEffect {
@@ -7522,6 +7532,7 @@ impl World {
                                 self.units[i].target_x = fx as f32 + 0.5;
                                 self.units[i].target_y = fy as f32 + 0.5;
                                 self.units[i].detour_ticks = 50;
+                                self.units[i].chop_ticks = 50;
                                 self.units[i].stuck_ticks = 0;
                             }
                         }
@@ -10254,10 +10265,11 @@ mod tests {
                     built_boat = true;
                     u.target_x = 92.5;
                     u.target_y = 50.5;
-                } else if u.detour_ticks == 0 {
+                } else if u.chop_ticks == 0 {
                     u.target_x = 76.5;
                     u.target_y = 50.5;
                     u.detour_ticks = 220;
+                    u.chop_ticks = 220;
                 }
             }
             world.tick();
@@ -10311,7 +10323,10 @@ mod tests {
             let u = world.units.iter_mut().find(|u| u.id == uid).unwrap();
             u.agent_controlled = true;
             u.has_boat = false;
-            u.detour_ticks = 0;
+            // Even with detour_ticks > 0 (MoveTo / Explore / Follow / obstacle detour),
+            // trees must NEVER be chopped unless chop_ticks > 0!
+            u.detour_ticks = 120;
+            u.chop_ticks = 0;
             u.target_x = 54.5;
             u.target_y = 50.5;
         }
@@ -10339,7 +10354,7 @@ mod tests {
             "walking through forest must not passively harvest wood"
         );
 
-        // Now explicitly task ChopWood (detour_ticks > 0) standing on a single tree
+        // Now explicitly task ChopWood (chop_ticks > 0) standing on a single tree
         let tree_x = 50;
         let tree_y = 50;
         let tree_idx = world.idx(tree_x, tree_y);
@@ -10350,6 +10365,7 @@ mod tests {
             u.target_x = u.x;
             u.target_y = u.y;
             u.detour_ticks = 120;
+            u.chop_ticks = 120;
         }
 
         // After 10 ticks (old duration was ~12), the tree must still be standing and chop animation triggered

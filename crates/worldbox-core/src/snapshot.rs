@@ -672,6 +672,7 @@ impl World {
                 attack_flash: 0,
                 stuck_ticks: 0,
                 detour_ticks: 0,
+                chop_ticks: 0,
                 inside_home,
                 home_room_x: 0.5,
                 home_room_y: 0.5,
@@ -1169,6 +1170,11 @@ impl World {
                 let ux = (self.units[ui].x as usize).clamp(1, WORLD_W - 2);
                 let uy = (self.units[ui].y as usize).clamp(1, WORLD_H - 2);
 
+                // Only an explicit ChopWood command may fell trees; any other command clears chop_ticks.
+                if ev.action.kind != AgentActionKind::ChopWood {
+                    self.units[ui].chop_ticks = 0;
+                }
+
                 match ev.action.kind {
                     AgentActionKind::Stop => {
                         let u = &mut self.units[ui];
@@ -1200,6 +1206,7 @@ impl World {
                             u.target_x = fx as f32 + 0.5;
                             u.target_y = fy as f32 + 0.5;
                             u.detour_ticks = 250;
+                            u.chop_ticks = 250;
                             custom_log = Some(format!(
                                 "{} headed to the forest ({},{}) to chop wood.",
                                 ev.character_name, fx, fy
@@ -1714,7 +1721,7 @@ impl World {
                         u.agent_controlled = false;
                         u.chill_mode = false;
                     }
-                    AgentActionKind::ChopWood | AgentActionKind::BuildBoat => {
+                    AgentActionKind::ChopWood => {
                         let ux = (self.units[ui].x as usize).clamp(1, WORLD_W - 2);
                         let uy = (self.units[ui].y as usize).clamp(1, WORLD_H - 2);
                         if let Some((fx, fy)) = self.find_nearest_forest(ux, uy, 40) {
@@ -1723,12 +1730,14 @@ impl World {
                             u.target_x = fx as f32 + 0.5;
                             u.target_y = fy as f32 + 0.5;
                             u.detour_ticks = 45;
+                            u.chop_ticks = 45;
                         }
                     }
                     _ => {
                         let target_tile = resolve_action_target(self, &blk.action.target, home);
                         let u = &mut self.units[ui];
                         u.agent_controlled = true;
+                        u.chop_ticks = 0;
                         u.target_x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
                         u.target_y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
                     }
@@ -1737,6 +1746,7 @@ impl World {
                 let u = &mut self.units[ui];
                 u.agent_controlled = true;
                 u.chill_mode = false;
+                u.chop_ticks = 0;
                 u.target_x = u.x;
                 u.target_y = u.y;
             }
