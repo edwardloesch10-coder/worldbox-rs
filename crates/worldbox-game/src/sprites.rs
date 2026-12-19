@@ -902,9 +902,9 @@ pub fn sync_unit_sprites(
                             pos.y,
                             21.0 + interp_ry * 0.6,
                             true,
-                            2.6f32,
-                            interp_rx * 160.0,
-                            interp_ry * 100.0,
+                            1.08f32,
+                            interp_rx * 80.0,
+                            interp_ry * 50.0,
                         )
                     } else {
                         (0.0, 0.0, 2.65, false, 1.0f32, interp_rx * 10.0, interp_ry * 10.0)

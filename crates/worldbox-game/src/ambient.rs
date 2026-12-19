@@ -1132,25 +1132,25 @@ pub fn sync_building_ambience(
 #[derive(Clone, Copy)]
 enum IndoorFxKind {
     HearthGlow {
-        px_x: f32,
-        px_y: f32,
-        w_px: f32,
-        h_px: f32,
+        tx: f32,
+        ty: f32,
+        tw: f32,
+        th: f32,
         phase: f32,
     },
     NeonPulse {
-        px_x: f32,
-        px_y: f32,
-        w_px: f32,
-        h_px: f32,
+        tx: f32,
+        ty: f32,
+        tw: f32,
+        th: f32,
         phase: f32,
     },
     SunMote {
-        px_x: f32,
-        px_y: f32,
+        tx: f32,
+        ty: f32,
         drift_x: f32,
         drift_y: f32,
-        size_px: f32,
+        size_tiles: f32,
         speed: f32,
         phase: f32,
     },
@@ -1169,79 +1169,79 @@ pub struct IndoorAmbiencePool {
 
 fn indoor_effects_for_room(name: &str) -> Vec<IndoorFxKind> {
     let low = name.to_ascii_lowercase();
-    let mote = |px_x, px_y, drift_x, drift_y, size_px, speed, phase| IndoorFxKind::SunMote {
-        px_x,
-        px_y,
+    let mote = |tx, ty, drift_x, drift_y, size_tiles, speed, phase| IndoorFxKind::SunMote {
+        tx,
+        ty,
         drift_x,
         drift_y,
-        size_px,
+        size_tiles,
         speed,
         phase,
     };
     if low.contains("craftsman") {
         vec![
-            IndoorFxKind::HearthGlow { px_x: 80.0, px_y: 17.5, w_px: 44.0, h_px: 26.0, phase: 0.2 },
-            mote(28.0, 26.0, 2.8, 1.4, 2.0, 0.55, 0.4),
-            mote(132.0, 25.0, -2.5, 1.6, 1.8, 0.48, 2.1),
+            IndoorFxKind::HearthGlow { tx: 40.0, ty: 3.0, tw: 12.0, th: 7.0, phase: 0.2 },
+            mote(7.5, 4.5, 1.4, 0.7, 0.9, 0.55, 0.4),
+            mote(68.5, 4.5, -1.2, 0.8, 0.9, 0.48, 2.1),
         ]
     } else if low.contains("victorian inn") {
         vec![
-            IndoorFxKind::HearthGlow { px_x: 80.0, px_y: 18.0, w_px: 48.0, h_px: 28.0, phase: 1.1 },
-            mote(28.0, 24.0, 2.6, 1.5, 2.0, 0.45, 1.3),
-            mote(130.0, 24.0, -2.4, 1.4, 2.0, 0.52, 3.2),
+            IndoorFxKind::HearthGlow { tx: 40.0, ty: 3.0, tw: 13.0, th: 7.5, phase: 1.1 },
+            mote(8.5, 4.5, 1.3, 0.7, 0.9, 0.45, 1.3),
+            mote(68.5, 4.5, -1.2, 0.7, 0.9, 0.52, 3.2),
         ]
     } else if low.contains("yellow cottage") || low.contains("cottage") {
         vec![
-            IndoorFxKind::HearthGlow { px_x: 79.0, px_y: 17.0, w_px: 40.0, h_px: 24.0, phase: 0.7 },
-            mote(33.0, 26.0, 2.8, 1.8, 1.8, 0.56, 0.8),
-            mote(127.0, 25.0, -2.2, 1.5, 2.1, 0.49, 2.9),
+            IndoorFxKind::HearthGlow { tx: 40.0, ty: 3.0, tw: 12.0, th: 7.0, phase: 0.7 },
+            mote(8.5, 4.5, 1.4, 0.8, 0.9, 0.56, 0.8),
+            mote(66.0, 5.0, -1.5, 0.9, 1.0, 0.49, 2.9),
         ]
     } else if low.contains("loggers bar") || low.contains("bar") {
         vec![
-            IndoorFxKind::NeonPulse { px_x: 81.0, px_y: 11.0, w_px: 38.0, h_px: 18.0, phase: 0.3 },
+            IndoorFxKind::NeonPulse { tx: 19.0, ty: 1.5, tw: 10.0, th: 4.0, phase: 0.3 },
+            IndoorFxKind::HearthGlow { tx: 41.0, ty: 27.0, tw: 12.0, th: 7.0, phase: 1.6 },
         ]
     } else if low.contains("redwood coffee") || low.contains("cafe") {
         vec![
-            IndoorFxKind::HearthGlow { px_x: 57.0, px_y: 17.0, w_px: 26.0, h_px: 18.0, phase: 0.5 },
-            IndoorFxKind::HearthGlow { px_x: 87.0, px_y: 17.0, w_px: 26.0, h_px: 18.0, phase: 1.9 },
-            mote(58.0, 28.0, 2.4, 1.4, 1.8, 0.50, 0.7),
-            mote(88.0, 27.0, -2.0, 1.6, 2.0, 0.46, 2.4),
+            IndoorFxKind::HearthGlow { tx: 17.0, ty: 27.0, tw: 12.0, th: 7.0, phase: 0.5 },
+            mote(33.0, 4.5, 1.3, 0.7, 0.9, 0.50, 0.7),
+            mote(47.0, 4.5, -1.1, 0.8, 0.9, 0.46, 2.4),
+            mote(54.0, 29.0, 1.2, 0.7, 0.85, 0.52, 3.8),
         ]
     } else if low.contains("church") {
         vec![
-            mote(26.0, 28.0, 3.2, 1.8, 2.2, 0.38, 0.2),
-            mote(52.0, 32.0, -2.6, 2.0, 2.0, 0.42, 1.5),
-            mote(80.0, 26.0, 2.2, 2.2, 2.4, 0.34, 2.8),
-            mote(108.0, 30.0, -3.0, 1.7, 2.0, 0.40, 4.1),
-            mote(134.0, 28.0, 2.4, 1.9, 2.2, 0.36, 5.2),
+            mote(25.0, 5.0, 1.6, 0.9, 1.0, 0.38, 0.2),
+            mote(33.0, 5.5, -1.4, 1.0, 0.95, 0.42, 1.5),
+            mote(48.0, 5.0, 1.2, 1.0, 1.0, 0.34, 2.8),
+            mote(55.0, 5.5, -1.5, 0.8, 0.95, 0.40, 4.1),
         ]
     } else if low.contains("library") {
         vec![
-            mote(65.0, 26.0, 2.8, 1.6, 2.0, 0.40, 0.4),
-            mote(78.0, 34.0, -2.4, 1.8, 2.2, 0.46, 1.9),
-            mote(95.0, 28.0, 2.2, 1.5, 1.8, 0.38, 3.5),
-            mote(82.0, 42.0, -2.0, 1.4, 1.9, 0.44, 5.0),
+            mote(32.5, 5.0, 1.4, 0.8, 0.95, 0.40, 0.4),
+            mote(47.5, 5.0, -1.2, 0.8, 0.95, 0.46, 1.9),
+            mote(66.0, 5.5, 1.4, 0.9, 1.0, 0.38, 3.5),
         ]
     } else if low.contains("school") {
         vec![
-            mote(23.0, 27.0, 3.0, 1.6, 2.0, 0.50, 0.6),
-            mote(30.0, 36.0, -2.4, 1.8, 1.8, 0.44, 2.2),
-            mote(140.0, 26.0, -2.8, 1.5, 2.0, 0.48, 3.7),
-            mote(134.0, 35.0, 2.2, 1.7, 1.8, 0.42, 5.1),
+            mote(5.5, 5.0, 1.5, 0.8, 0.9, 0.50, 0.6),
+            mote(70.5, 5.0, -1.4, 0.8, 0.9, 0.48, 3.7),
         ]
     } else if low.contains("antique shop") {
         vec![
-            mote(26.0, 27.0, 2.4, 1.6, 1.9, 0.36, 0.9),
-            mote(36.0, 36.0, -2.0, 1.4, 1.7, 0.42, 2.5),
-            mote(134.0, 27.0, -2.4, 1.5, 2.0, 0.38, 4.0),
-            mote(124.0, 36.0, 2.1, 1.6, 1.8, 0.44, 5.4),
+            mote(7.5, 5.0, 1.2, 0.8, 0.9, 0.36, 0.9),
+            mote(66.5, 5.0, -1.2, 0.8, 0.9, 0.38, 4.0),
+        ]
+    } else if low.contains("town park") {
+        vec![
+            mote(66.0, 6.0, 1.8, 1.0, 1.0, 0.42, 0.6),
+            mote(40.0, 10.0, -1.6, 0.9, 0.95, 0.36, 2.4),
         ]
     } else {
         Vec::new()
     }
 }
 
-/// Subtle 60 FPS ambient lighting & sunlit dust motes inside expanded widescreen rooms.
+/// Subtle 60 FPS ambient lighting & sunlit dust motes inside expanded `80x50`-tile rooms.
 #[allow(clippy::too_many_arguments)]
 pub fn sync_indoor_ambience(
     time: Res<Time>,
@@ -1285,7 +1285,7 @@ pub fn sync_indoor_ambience(
                 .spawn((
                     Sprite {
                         image: img,
-                        custom_size: Some(Vec2::splat(16.0)),
+                        custom_size: Some(Vec2::splat(12.0)),
                         color: Color::srgba(1.0, 1.0, 1.0, 0.0),
                         ..default()
                     },
@@ -1304,10 +1304,10 @@ pub fn sync_indoor_ambience(
 
     let t = time.elapsed_secs();
     let room_size = expanded_room_size(&sandbox.world, hx, hy);
-    let to_world = |px_x: f32, px_y: f32| -> (f32, f32) {
+    let to_world = |tx: f32, ty: f32| -> (f32, f32) {
         (
-            (px_x / 160.0 - 0.5) * room_size.x,
-            (0.5 - px_y / 100.0) * room_size.y,
+            (tx / 80.0 - 0.5) * room_size.x,
+            (0.5 - ty / 50.0) * room_size.y,
         )
     };
 
@@ -1316,14 +1316,8 @@ pub fn sync_indoor_ambience(
             *vis = Visibility::Inherited;
         }
         match entry.kind {
-            IndoorFxKind::HearthGlow {
-                px_x,
-                px_y,
-                w_px,
-                h_px,
-                phase,
-            } => {
-                let (wx, wy) = to_world(px_x, px_y);
+            IndoorFxKind::HearthGlow { tx, ty, tw, th, phase } => {
+                let (wx, wy) = to_world(tx, ty);
                 let pulse = 0.68
                     + 0.20 * (t * 2.8 + phase).sin()
                     + 0.12 * (t * 7.6 + phase * 1.7).sin();
@@ -1333,20 +1327,14 @@ pub fn sync_indoor_ambience(
                 }
                 if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
                     sp.custom_size = Some(Vec2::new(
-                        (w_px / 160.0) * room_size.x,
-                        (h_px / 100.0) * room_size.y,
+                        (tw / 80.0) * room_size.x,
+                        (th / 50.0) * room_size.y,
                     ));
                     sp.color = Color::srgba(1.0, 0.84, 0.52, 0.28 * pulse);
                 }
             }
-            IndoorFxKind::NeonPulse {
-                px_x,
-                px_y,
-                w_px,
-                h_px,
-                phase,
-            } => {
-                let (wx, wy) = to_world(px_x, px_y);
+            IndoorFxKind::NeonPulse { tx, ty, tw, th, phase } => {
+                let (wx, wy) = to_world(tx, ty);
                 let pulse = 0.70
                     + 0.22 * (t * 4.2 + phase).sin()
                     + 0.08 * (t * 15.0 + phase).sin();
@@ -1356,23 +1344,15 @@ pub fn sync_indoor_ambience(
                 }
                 if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
                     sp.custom_size = Some(Vec2::new(
-                        (w_px / 160.0) * room_size.x,
-                        (h_px / 100.0) * room_size.y,
+                        (tw / 80.0) * room_size.x,
+                        (th / 50.0) * room_size.y,
                     ));
                     sp.color = Color::srgba(1.0, 0.58, 0.36, 0.36 * pulse);
                 }
             }
-            IndoorFxKind::SunMote {
-                px_x,
-                px_y,
-                drift_x,
-                drift_y,
-                size_px,
-                speed,
-                phase,
-            } => {
-                let mx = px_x + (t * speed + phase).sin() * drift_x;
-                let my = px_y + (t * speed * 0.78 + phase * 1.4).cos() * drift_y;
+            IndoorFxKind::SunMote { tx, ty, drift_x, drift_y, size_tiles, speed, phase } => {
+                let mx = tx + (t * speed + phase).sin() * drift_x;
+                let my = ty + (t * speed * 0.78 + phase * 1.4).cos() * drift_y;
                 let (wx, wy) = to_world(mx, my);
                 let twinkle = (0.5 + 0.5 * (t * 1.35 + phase * 2.1).sin()).powf(1.2);
                 if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
@@ -1380,10 +1360,7 @@ pub fn sync_indoor_ambience(
                     tf.scale = Vec3::splat(0.8 + twinkle * 0.35);
                 }
                 if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
-                    sp.custom_size = Some(Vec2::new(
-                        (size_px / 160.0) * room_size.x,
-                        (size_px / 160.0) * room_size.x,
-                    ));
+                    sp.custom_size = Some(Vec2::splat((size_tiles / 80.0) * room_size.x));
                     sp.color = Color::srgba(1.0, 0.96, 0.78, 0.34 * twinkle);
                 }
             }

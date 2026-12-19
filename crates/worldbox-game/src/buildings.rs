@@ -131,10 +131,11 @@ pub fn custom_structure_world_bounds(
     (center, Vec2::splat(dim))
 }
 
-/// Full-map expanded interior plane dimensions (nearly as big as the 1600x1000 outdoor world!).
-pub const INTERIOR_ROOM_W: f32 = 1440.0;
-pub const INTERIOR_ROOM_H: f32 = 900.0;
-pub const INTERIOR_SQUARE_DIM: f32 = 900.0;
+/// Full-map expanded interior plane dimensions (`80x50` tiles at `10.0 wu/tile` = literally half
+/// the `1600x1000` outdoor world at exact 1:1 pixel density with `1280x800` px textures!).
+pub const INTERIOR_ROOM_W: f32 = 800.0;
+pub const INTERIOR_ROOM_H: f32 = 500.0;
+pub const INTERIOR_SQUARE_DIM: f32 = 520.0;
 pub const INTERIOR_BACKDROP_Z: f32 = 18.0;
 pub const INTERIOR_ROOM_Z: f32 = 19.0;
 
@@ -152,12 +153,12 @@ pub fn active_expanded_home(sandbox: &SandboxRes) -> Option<(usize, usize)> {
 }
 
 /// Dimensions of the expanded interior plane room centered at `(0, 0)`:
-/// `1440x900` widescreen for the 5 Classic Village buildings, `900x900` crisp square for AI custom houses.
+/// `800x500` widescreen (`80x50` tiles) for Classic Village buildings, `520x520` square for AI custom houses.
 #[inline]
 pub fn expanded_room_size(world: &worldbox_core::World, hx: usize, hy: usize) -> Vec2 {
     if let Some(cs) = world.custom_house_at(hx, hy) {
         if cs.creator.eq_ignore_ascii_case("Village")
-            && worldbox_core::render_village_interior(&cs.name).is_some()
+            && worldbox_core::village_interior_plane(&cs.name).is_some()
         {
             return Vec2::new(INTERIOR_ROOM_W, INTERIOR_ROOM_H);
         }
@@ -1244,11 +1245,12 @@ pub struct ExpandedInteriorRes {
     pub backdrop_entity: Option<Entity>,
     pub room_entity: Option<Entity>,
     pub village_cache: HashMap<String, Handle<Image>>,
+    pub village_cache_order: std::collections::VecDeque<String>,
     pub custom_cache: HashMap<String, Handle<Image>>,
 }
 
-/// Renders the full-map Expanded Interior Plane (`1440x900` widescreen for Classic Village shops,
-/// `900x900` crisp square for AI custom houses) centered at `(0, 0)` over a cozy dark backdrop
+/// Renders the full-map Expanded Interior Plane (`800x500` wu / `1280x800` px `80x50`-tile floorplan
+/// for Classic Village buildings, `520x520` square for AI custom houses) centered at `(0, 0)`
 /// whenever the player clicks/enters any building.
 pub fn sync_expanded_interior(
     mut commands: Commands,
@@ -1308,12 +1310,26 @@ pub fn sync_expanded_interior(
         if cs.creator.eq_ignore_ascii_case("Village") {
             let key = cs.name.trim().to_ascii_lowercase();
             if let Some(h) = res.village_cache.get(&key) {
-                h.clone()
+                let handle = h.clone();
+                if res.village_cache_order.back().map(|k| k.as_str()) != Some(key.as_str()) {
+                    res.village_cache_order.retain(|k| k != &key);
+                    res.village_cache_order.push_back(key);
+                }
+                handle
             } else if let Some((w, h_px, pixels, _)) =
                 worldbox_core::render_village_interior(&cs.name)
             {
                 let handle = make_rgba_image(&mut images, w, h_px, pixels);
-                res.village_cache.insert(key, handle.clone());
+                res.village_cache.insert(key.clone(), handle.clone());
+                res.village_cache_order.push_back(key);
+                // Keep at most 4 high-res 1280x800 textures resident in WASM VRAM (<= 16 MB)
+                while res.village_cache_order.len() > 4 {
+                    if let Some(oldest) = res.village_cache_order.pop_front() {
+                        if let Some(old_h) = res.village_cache.remove(&oldest) {
+                            images.remove(&old_h);
+                        }
+                    }
+                }
                 handle
             } else {
                 bank.house_int.clone()
@@ -1392,7 +1408,7 @@ pub fn sync_world_items(
             if let Some((ehx, ehy)) = expanded_home {
                 if (hx, hy) == (ehx, ehy) {
                     let p = indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, rx, ry);
-                    (p, 20.4, Vec2::splat(32.0), true)
+                    (p, 20.4, Vec2::splat(13.5), true)
                 } else {
                     (Vec2::ZERO, 2.62, Vec2::splat(10.5), false)
                 }
@@ -1584,18 +1600,18 @@ pub fn sync_world_fx(
                 let p_a = indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, ax, ay);
                 let p_t = indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, tx, ty);
                 let (p, extra_y) = match fx.placement.as_str() {
-                    "between" => ((p_a + p_t) * 0.5, 16.0),
-                    "above_me" => (p_a, 38.0),
-                    "above_target" => (p_t, 38.0),
-                    "on_me" => (p_a, 12.0),
-                    "on_target" => (p_t, 12.0),
+                    "between" => ((p_a + p_t) * 0.5, 8.0),
+                    "above_me" => (p_a, 17.0),
+                    "above_target" => (p_t, 17.0),
+                    "on_me" => (p_a, 6.0),
+                    "on_target" => (p_t, 6.0),
                     "throw_to_target" => {
-                        let arc = (progress * std::f32::consts::PI).sin() * 44.0;
-                        (p_a.lerp(p_t, progress), 14.0 + arc)
+                        let arc = (progress * std::f32::consts::PI).sin() * 20.0;
+                        (p_a.lerp(p_t, progress), 6.0 + arc)
                     }
-                    _ => ((p_a + p_t) * 0.5, 16.0),
+                    _ => ((p_a + p_t) * 0.5, 8.0),
                 };
-                (p + Vec2::new(0.0, extra_y), 21.8, Vec2::splat(34.0), true, 2.4)
+                (p + Vec2::new(0.0, extra_y), 21.8, Vec2::splat(16.0), true, 1.15)
             } else if is_open {
                 let p_a = indoor_unit_world_pos_for_world(world, hx, hy, ax, ay);
                 let p_t = indoor_unit_world_pos_for_world(world, hx, hy, tx, ty);

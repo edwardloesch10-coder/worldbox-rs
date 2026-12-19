@@ -93,20 +93,20 @@ pub fn camera_controls(
     if current_expanded != sandbox.active_interior_home {
         match (sandbox.active_interior_home, current_expanded) {
             (None, Some((hx, hy))) => {
-                // Entering a building from outdoors: remember outdoor camera, frame the grand room!
+                // Entering a building from outdoors: remember outdoor camera, frame the lobby & adjacent wings!
                 sandbox.saved_outdoor_cam =
                     Some((cam_tf.translation.x, cam_tf.translation.y, proj.scale));
                 let sz = crate::buildings::expanded_room_size(&sandbox.world, hx, hy);
                 cam_tf.translation.x = 0.0;
-                cam_tf.translation.y = 0.0;
-                proj.scale = if sz.x > 1100.0 { 1.02 } else { 0.88 };
+                cam_tf.translation.y = if sz.x > 600.0 { -75.0 } else { 0.0 };
+                proj.scale = if sz.x > 600.0 { 0.44 } else { 0.56 };
             }
             (Some(_), Some((hx, hy))) => {
                 // Switching directly to another room
                 let sz = crate::buildings::expanded_room_size(&sandbox.world, hx, hy);
                 cam_tf.translation.x = 0.0;
-                cam_tf.translation.y = 0.0;
-                proj.scale = if sz.x > 1100.0 { 1.02 } else { 0.88 };
+                cam_tf.translation.y = if sz.x > 600.0 { -75.0 } else { 0.0 };
+                proj.scale = if sz.x > 600.0 { 0.44 } else { 0.56 };
             }
             (Some(_), None) => {
                 // Exiting back to the outdoor village: restore saved outdoor camera!
@@ -146,7 +146,7 @@ pub fn camera_controls(
             CameraCommand::FitWorld => {
                 cam_tf.translation.x = 0.0;
                 cam_tf.translation.y = 0.0;
-                proj.scale = if sandbox.active_interior_home.is_some() { 1.02 } else { 1.48 };
+                proj.scale = if sandbox.active_interior_home.is_some() { 0.72 } else { 1.48 };
             }
         }
     }
@@ -433,7 +433,7 @@ pub fn map_pointer_input(
                 let half = sz * 0.5;
                 // Check indoor residents inside this room first
                 let mut hit_indoor: Option<(u32, Option<u32>)> = None;
-                let mut best_in_d2 = 28.0f32 * 28.0f32;
+                let mut best_in_d2 = 16.0f32 * 16.0f32;
                 for u in &sandbox.world.units {
                     if u.inside_home == Some((ehx, ehy)) {
                         let pos = crate::buildings::indoor_unit_world_pos_for_sandbox(
@@ -463,7 +463,7 @@ pub fn map_pointer_input(
                 let outside_room = world_pos.x.abs() > half.x || world_pos.y.abs() > half.y;
                 let room_x = world_pos.x / sz.x + 0.5;
                 let room_y = 0.5 - world_pos.y / sz.y;
-                let clicked_doorway = room_y >= 0.88 && (room_x - 0.5).abs() <= 0.11;
+                let clicked_doorway = room_y >= 0.92 && (room_x - 0.5).abs() <= 0.08;
                 if outside_room || clicked_doorway {
                     sandbox.selected_home = None;
                 }

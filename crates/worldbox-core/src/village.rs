@@ -1341,6 +1341,115 @@ fn item_guitar_art() -> String {
     c.encode()
 }
 
+fn item_keys_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1e1a18", "#9e7424", "#e3b642", "#fff0a6", "#424a59", "#d64842"],
+    );
+    // Key fob + keyring + brass key blade
+    c.rect(3, 5, 5, 6, 6);
+    c.rect(4, 6, 3, 2, 5);
+    c.stroke_rect(6, 3, 4, 4, 3);
+    c.circle(8.0, 4.5, 2.0, 1.5, 4);
+    c.rect(8, 7, 2, 7, 3);
+    c.rect(10, 10, 3, 2, 2);
+    c.rect(10, 13, 2, 1, 3);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_telescope_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1b1614", "#784e1e", "#c99438", "#f7dc7a", "#7ec4f2", "#e8f7ff"],
+    );
+    // Diagonal brass spyglass
+    for i in 0..9 {
+        let w = if i < 3 { 4 } else if i < 6 { 3 } else { 2 };
+        c.rect(2 + i, 10 - i, w, 3, if i % 3 == 0 { 2 } else { 3 });
+    }
+    c.rect(2, 10, 3, 3, 5);
+    c.set(3, 11, 6);
+    c.rect(10, 2, 3, 2, 4);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_hymnal_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1f1414", "#6e1c24", "#a82d38", "#e8bd54", "#faf5e6", "#d6ccb4"],
+    );
+    c.rect(3, 2, 10, 12, 2);
+    c.rect(4, 3, 8, 10, 3);
+    c.hline(4, 11, 12, 5);
+    c.hline(5, 10, 13, 6);
+    // Gold cross on cover
+    c.vline(8, 5, 10, 4);
+    c.hline(6, 10, 7, 4);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_bouquet_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1a1e16", "#3d7a42", "#62ab58", "#cf3248", "#f56c84", "#f0e3c7"],
+    );
+    // Paper wrap & stems
+    c.rect(6, 10, 4, 4, 6);
+    c.rect(5, 9, 6, 2, 3);
+    c.vline(7, 6, 9, 2);
+    c.vline(9, 6, 9, 2);
+    // Lush red & pink rose blooms
+    c.circle(6.0, 5.5, 2.5, 2.3, 4);
+    c.circle(10.0, 5.5, 2.5, 2.3, 4);
+    c.circle(8.0, 4.0, 2.8, 2.5, 5);
+    c.set(8, 3, 4);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_skillet_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#141518", "#343740", "#555a66", "#878c99", "#b5743c"],
+    );
+    // Heavy cast-iron pan + handle
+    c.circle(6.5, 9.5, 4.8, 4.0, 2);
+    c.circle(6.5, 9.0, 3.6, 2.9, 3);
+    c.hline(5, 8, 8, 4);
+    for i in 0..5 {
+        c.rect(10 + i, 6 - i / 2, 2, 2, 2);
+    }
+    c.set(14, 4, 5);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_jam_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1e141a", "#7c1f48", "#c23b72", "#f085ab", "#faf3e8", "#d94f4f"],
+    );
+    // Cloth bonnet lid + ribbon + glossy berry jar
+    c.rect(4, 2, 8, 3, 5);
+    c.hline(4, 11, 4, 6);
+    c.rect(3, 5, 10, 9, 2);
+    c.rect(4, 6, 8, 7, 3);
+    c.rect(5, 7, 2, 5, 4);
+    c.rect(5, 8, 6, 4, 5);
+    c.hline(6, 9, 10, 3);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn place_shop_item(
     world: &mut World,
@@ -1712,8 +1821,32 @@ pub fn seed_classic_village(world: &mut World) {
             "Crisp orchard apple left on the teacher's desk", item_apple_art(), "mascot", "none");
     }
     if let Some((hx, hy)) = home_of("Loggers Bar") {
-        place_shop_item(world, hx, hy, 0.72, 0.62, "Acoustic Guitar", "instrument",
+        place_shop_item(world, hx, hy, 0.22, 0.78, "Acoustic Guitar", "instrument",
             "Worn cedar dreadnought from the Loggers Bar stage", item_guitar_art(), "tool", "none");
+    }
+    if let Some((hx, hy)) = home_of("Car Dealership") {
+        place_shop_item(world, hx, hy, 0.80, 0.34, "Car Keys", "tool",
+            "Red fob keys to the showroom coupe", item_keys_art(), "tool", "none");
+    }
+    if let Some((hx, hy)) = home_of("Water Tower") {
+        place_shop_item(world, hx, hy, 0.16, 0.24, "Brass Telescope", "tool",
+            "Valley-view brass spyglass from the Observation Deck", item_telescope_art(), "tool", "none");
+    }
+    if let Some((hx, hy)) = home_of("Community Church") {
+        place_shop_item(world, hx, hy, 0.14, 0.34, "Hymnal Book", "book",
+            "Gold-leaf choir hymnal from the Pastor's Study", item_hymnal_art(), "mascot", "none");
+    }
+    if let Some((hx, hy)) = home_of("Town Park") {
+        place_shop_item(world, hx, hy, 0.83, 0.32, "Rose Bouquet", "gift",
+            "Freshly cut roses from the Botanical Conservatory", item_bouquet_art(), "mascot", "none");
+    }
+    if let Some((hx, hy)) = home_of("Craftsman House") {
+        place_shop_item(world, hx, hy, 0.82, 0.30, "Cast Iron Skillet", "tool",
+            "Seasoned heirloom skillet from the Craftsman kitchen", item_skillet_art(), "tool", "none");
+    }
+    if let Some((hx, hy)) = home_of("Yellow Cottage") {
+        place_shop_item(world, hx, hy, 0.16, 0.30, "Berry Jam", "food",
+            "Homemade blackberry jam jar from the Cottage kitchen", item_jam_art(), "mascot", "none");
     }
 
     // 4. Road & footpath hierarchy:

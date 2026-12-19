@@ -24,7 +24,10 @@ pub use pixel_art::{
     MAX_AVATAR_ART_DIM, MAX_EXTRA_ANIM_FRAMES, MAX_ITEM_ART_DIM, MAX_PALETTE_COLORS,
     MAX_STRUCT_ART_DIM, MAX_VFX_ART_DIM,
 };
-pub use village_interiors::{render_village_interior, INTERIOR_H, INTERIOR_W};
+pub use village_interiors::{
+    render_village_interior, village_interior_plane, village_interior_spots, INTERIOR_H,
+    INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W,
+};
 pub use snapshot::{
     b64_decode, b64_encode, count_routine_work_minutes, OfflineAdhocSpec, OfflineAgentSpec,
     OfflineCatchupReport,

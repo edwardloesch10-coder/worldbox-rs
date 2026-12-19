@@ -927,14 +927,88 @@ impl PlaneGrid {
         }
         let gx = ((rx.clamp(0.0, 0.999)) * self.width as f32) as usize;
         let gy = ((ry.clamp(0.0, 0.999)) * self.height as f32) as usize;
+        let (x_lo, x_hi, y_lo, y_hi) = if self.width >= 60 {
+            (0.03, 0.97, 0.05, 0.96)
+        } else {
+            (0.14, 0.86, 0.16, 0.86)
+        };
         if let Some((nx, ny)) = self.nearest_ground(gx, gy) {
             (
-                ((nx as f32 + 0.5) / self.width as f32).clamp(0.14, 0.86),
-                ((ny as f32 + 0.5) / self.height as f32).clamp(0.16, 0.86),
+                ((nx as f32 + 0.5) / self.width as f32).clamp(x_lo, x_hi),
+                ((ny as f32 + 0.5) / self.height as f32).clamp(y_lo, y_hi),
             )
         } else {
             (0.50, 0.65)
         }
+    }
+
+    /// Reverse BFS on `self.width x self.height` returning the best 4-connected `Ground`
+    /// neighbor of `(sx, sy)` moving toward `(tx, ty)` (routes cleanly through doorways!).
+    pub fn next_step_toward(
+        &self,
+        sx: usize,
+        sy: usize,
+        tx: usize,
+        ty: usize,
+    ) -> Option<(usize, usize)> {
+        let w = self.width;
+        let h = self.height;
+        if w == 0 || h == 0 || sx >= w || sy >= h || tx >= w || ty >= h {
+            return None;
+        }
+        if (sx, sy) == (tx, ty) {
+            return Some((tx, ty));
+        }
+        let goal = if self.is_ground(tx, ty) {
+            (tx, ty)
+        } else {
+            self.nearest_ground(tx, ty)?
+        };
+        if (sx, sy) == goal {
+            return Some(goal);
+        }
+        let start_idx = sy * w + sx;
+        let goal_idx = goal.1 * w + goal.0;
+        let mut dist = vec![u32::MAX; w * h];
+        let mut queue = std::collections::VecDeque::new();
+        dist[goal_idx] = 0;
+        queue.push_back(goal);
+        while let Some((cx, cy)) = queue.pop_front() {
+            let cidx = cy * w + cx;
+            if cidx == start_idx {
+                break;
+            }
+            let nd = dist[cidx] + 1;
+            for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+                let nx = cx as isize + dx;
+                let ny = cy as isize + dy;
+                if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                    continue;
+                }
+                let (ux, uy) = (nx as usize, ny as usize);
+                let nidx = uy * w + ux;
+                if dist[nidx] == u32::MAX && (self.cells[nidx] == CellState::Ground || nidx == start_idx) {
+                    dist[nidx] = nd;
+                    queue.push_back((ux, uy));
+                }
+            }
+        }
+        let mut best: Option<(usize, usize, u32)> = None;
+        for (dx, dy) in [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)] {
+            let nx = sx as isize + dx;
+            let ny = sy as isize + dy;
+            if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                continue;
+            }
+            let (ux, uy) = (nx as usize, ny as usize);
+            let d = dist[uy * w + ux];
+            if d < u32::MAX && self.cells[uy * w + ux] == CellState::Ground {
+                if best.map(|b| d < b.2).unwrap_or(true) {
+                    best = Some((ux, uy, d));
+                }
+            }
+        }
+        best.map(|(x, y, _)| (x, y))
     }
 }
 
@@ -3465,8 +3539,8 @@ impl World {
     pub fn interior_plane(&self, hx: usize, hy: usize) -> Option<PlaneGrid> {
         let cs = self.custom_house_at(hx, hy)?;
         if cs.creator.eq_ignore_ascii_case("Village") {
-            if let Some((_, _, _, plane)) = crate::village_interiors::render_village_interior(&cs.name) {
-                return Some(plane);
+            if let Some(plane) = crate::village_interiors::village_interior_plane(&cs.name) {
+                return Some(plane.clone());
             }
         }
         let art = crate::pixel_art::parse_pixel_art(
@@ -4577,6 +4651,19 @@ impl World {
             .map(|(bx, by, _)| (bx, by))
     }
 
+    /// Returns building-specific 5-room waypoints for Classic Village interiors, or `HOME_SPOTS` fallback.
+    pub fn home_spots_for(&self, hx: usize, hy: usize) -> &'static [(f32, f32, &'static str)] {
+        if let Some(cs) = self.custom_house_at(hx, hy) {
+            if cs.creator.eq_ignore_ascii_case("Village") {
+                let spots = crate::village_interiors::village_interior_spots(&cs.name);
+                if !spots.is_empty() {
+                    return spots;
+                }
+            }
+        }
+        &HOME_SPOTS
+    }
+
     /// Send a unit inside the enterable building or custom house at `(hx, hy)`.
     pub fn enter_home(&mut self, unit_id: u32, hx: usize, hy: usize) -> bool {
         if hx >= WORLD_W || hy >= WORLD_H {
@@ -4587,10 +4674,12 @@ impl World {
         if !b.is_enterable() && custom_label.is_none() {
             return false;
         }
-        let spot_idx = self.rng.range_usize(HOME_SPOTS.len());
-        let (raw_tx, raw_ty, act) = HOME_SPOTS[spot_idx];
+        let spots = self.home_spots_for(hx, hy);
+        let spot_idx = self.rng.range_usize(spots.len());
+        let (raw_tx, raw_ty, act) = spots[spot_idx];
         let (start_rx, start_ry, tx, ty) = if let Some(plane) = self.interior_plane(hx, hy) {
-            let (sx, sy) = plane.nearest_ground_norm(0.50, 0.80);
+            let entry_y = if plane.width >= 60 { 0.90 } else { 0.80 };
+            let (sx, sy) = plane.nearest_ground_norm(0.50, entry_y);
             let (gx, gy) = plane.nearest_ground_norm(raw_tx, raw_ty);
             (sx, sy, gx, gy)
         } else {
@@ -5844,13 +5933,24 @@ impl World {
                     self.units[i].hp = (self.units[i].hp + 0.35).min(self.units[i].max_hp);
 
                     let room_plane = self.interior_plane(hx, hy);
+                    let spots = self.home_spots_for(hx, hy);
+                    let (x_lo, x_hi, y_lo, y_hi) = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
+                        (0.03, 0.97, 0.05, 0.96)
+                    } else {
+                        (0.14, 0.86, 0.16, 0.86)
+                    };
                     let rdx = self.units[i].home_target_x - self.units[i].home_room_x;
                     let rdy = self.units[i].home_target_y - self.units[i].home_room_y;
                     let rdist = (rdx * rdx + rdy * rdy).sqrt();
                     if rdist > 0.01 {
-                        let step = rdist.min(0.026);
-                        let nx = (self.units[i].home_room_x + rdx / rdist * step).clamp(0.14, 0.86);
-                        let ny = (self.units[i].home_room_y + rdy / rdist * step).clamp(0.16, 0.86);
+                        let max_step = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
+                            0.0085
+                        } else {
+                            0.026
+                        };
+                        let step = rdist.min(max_step);
+                        let nx = (self.units[i].home_room_x + rdx / rdist * step).clamp(x_lo, x_hi);
+                        let ny = (self.units[i].home_room_y + rdy / rdist * step).clamp(y_lo, y_hi);
                         if let Some(ref plane) = room_plane {
                             if plane.is_ground_norm(nx, ny) {
                                 self.units[i].home_room_x = nx;
@@ -5860,21 +5960,44 @@ impl World {
                             } else if plane.is_ground_norm(self.units[i].home_room_x, ny) {
                                 self.units[i].home_room_y = ny;
                             } else {
-                                // Blocked by Occupied furniture/wall — pick a new Ground target
-                                let sidx = self.rng.range_usize(HOME_SPOTS.len());
-                                let (raw_tx, raw_ty, nact) = HOME_SPOTS[sidx];
-                                let (gx, gy) = plane.nearest_ground_norm(raw_tx, raw_ty);
-                                self.units[i].home_target_x = gx;
-                                self.units[i].home_target_y = gy;
-                                self.units[i].home_activity = nact;
+                                // Route smoothly around interior partition walls & furniture via BFS
+                                let sx = ((self.units[i].home_room_x.clamp(0.0, 0.999)) * plane.width as f32) as usize;
+                                let sy = ((self.units[i].home_room_y.clamp(0.0, 0.999)) * plane.height as f32) as usize;
+                                let tx = ((self.units[i].home_target_x.clamp(0.0, 0.999)) * plane.width as f32) as usize;
+                                let ty = ((self.units[i].home_target_y.clamp(0.0, 0.999)) * plane.height as f32) as usize;
+                                if let Some((bx, by)) = plane.next_step_toward(sx, sy, tx, ty) {
+                                    let bwx = (bx as f32 + 0.5) / plane.width as f32;
+                                    let bwy = (by as f32 + 0.5) / plane.height as f32;
+                                    let sdx = bwx - self.units[i].home_room_x;
+                                    let sdy = bwy - self.units[i].home_room_y;
+                                    let sd = (sdx * sdx + sdy * sdy).sqrt().max(0.0001);
+                                    let bstep = sd.min(max_step);
+                                    let mx = (self.units[i].home_room_x + sdx / sd * bstep).clamp(x_lo, x_hi);
+                                    let my = (self.units[i].home_room_y + sdy / sd * bstep).clamp(y_lo, y_hi);
+                                    if plane.is_ground_norm(mx, my) {
+                                        self.units[i].home_room_x = mx;
+                                        self.units[i].home_room_y = my;
+                                    } else {
+                                        self.units[i].home_room_x = bwx.clamp(x_lo, x_hi);
+                                        self.units[i].home_room_y = bwy.clamp(y_lo, y_hi);
+                                    }
+                                } else {
+                                    // Unreachable spot — pick a new Ground target inside this building
+                                    let sidx = self.rng.range_usize(spots.len());
+                                    let (raw_tx, raw_ty, nact) = spots[sidx];
+                                    let (gx, gy) = plane.nearest_ground_norm(raw_tx, raw_ty);
+                                    self.units[i].home_target_x = gx;
+                                    self.units[i].home_target_y = gy;
+                                    self.units[i].home_activity = nact;
+                                }
                             }
                         } else {
                             self.units[i].home_room_x = nx;
                             self.units[i].home_room_y = ny;
                         }
                     } else if self.units[i].home_timer > 25 && self.rng.chance(0.05) {
-                        let sidx = self.rng.range_usize(HOME_SPOTS.len());
-                        let (raw_tx, raw_ty, nact) = HOME_SPOTS[sidx];
+                        let sidx = self.rng.range_usize(spots.len());
+                        let (raw_tx, raw_ty, nact) = spots[sidx];
                         let (ntx, nty) = if let Some(ref plane) = room_plane {
                             plane.nearest_ground_norm(raw_tx, raw_ty)
                         } else {
@@ -5891,7 +6014,11 @@ impl World {
                     let t_left = self.units[i].home_timer;
                     if t_left > 0 && t_left <= 25 {
                         self.units[i].home_target_x = 0.50;
-                        self.units[i].home_target_y = 0.82;
+                        self.units[i].home_target_y = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
+                            0.90
+                        } else {
+                            0.82
+                        };
                         self.units[i].home_activity = "Heading to the front door";
                     } else if t_left == 0 {
                         let px = hx as f32 + 0.5;
@@ -10715,8 +10842,8 @@ mod tests {
             }
         }
 
-        // All 10 stocked items sit on Ground inside their venue
-        assert_eq!(world.world_items.len(), 10);
+        // All 16 stocked items sit on Ground inside their venue
+        assert_eq!(world.world_items.len(), 16);
         for wi in &world.world_items {
             let (hx, hy, rx, ry) = wi.inside_home.expect("shop item must be placed indoors");
             let plane = world.interior_plane(hx, hy).expect("shop interior plane");

@@ -98,6 +98,41 @@ impl Canvas {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn blit_crop_nearest(
+        &mut self,
+        src: &[[u8; 4]],
+        sw: usize,
+        sh: usize,
+        src_x: usize,
+        src_y: usize,
+        src_w: usize,
+        src_h: usize,
+        dst_x: i32,
+        dst_y: i32,
+        dst_w: i32,
+        dst_h: i32,
+        clip_y_max: i32,
+    ) {
+        if sw == 0 || sh == 0 || src_w == 0 || src_h == 0 || dst_w <= 0 || dst_h <= 0 {
+            return;
+        }
+        let x_start = dst_x.max(0);
+        let y_start = dst_y.max(0);
+        let x_end = (dst_x + dst_w).min(self.w as i32);
+        let y_end = (dst_y + dst_h).min(clip_y_max.min(self.h as i32));
+        for y in y_start..y_end {
+            let sy = (src_y + ((y - dst_y) as usize) * src_h / dst_h as usize).min(sh - 1);
+            for x in x_start..x_end {
+                let sx = (src_x + ((x - dst_x) as usize) * src_w / dst_w as usize).min(sw - 1);
+                let col = src[sy * sw + sx];
+                if col[3] > 0 {
+                    self.blend_px(x, y, col);
+                }
+            }
+        }
+    }
+
     fn draw_text(&mut self, text: &str, x0: i32, y0: i32, scale: i32, color: [u8; 4]) {
         let mut cx = x0;
         for ch in text.chars() {
@@ -523,9 +558,41 @@ pub fn render_world_selfie_png(
                     let dw = IMG_W as i32;
                     let dh = (IMG_W * ih / iw.max(1)).min(VIEW_H) as i32;
                     let dy = (VIEW_H as i32 - dh) / 2;
-                    canvas.blit_nearest(&px, iw, ih, 0, dy, dw, dh, VIEW_H as i32);
-                    (0, dy, dw, dh)
+                    if mode.eq_ignore_ascii_case("world") || iw <= IMG_W || ih <= VIEW_H {
+                        canvas.blit_nearest(&px, iw, ih, 0, dy, dw, dh, VIEW_H as i32);
+                        canvas.stroke_rect(0, dy, dw, dh, 2, [242, 212, 122, 255]);
+                        (0, dy, dw, dh)
+                    } else {
+                        // Crisp 1:1 pixel-native room crop centered on the character!
+                        let crop_w = IMG_W.min(iw);
+                        let crop_h = (VIEW_H as usize).min(ih);
+                        let (ux_n, uy_n) = target_unit
+                            .map(|u| (u.home_room_x, u.home_room_y))
+                            .unwrap_or((0.5, 0.5));
+                        let cx = (ux_n * iw as f32).round() as isize;
+                        let cy = (uy_n * ih as f32).round() as isize;
+                        let src_x = (cx - crop_w as isize / 2).clamp(0, (iw - crop_w) as isize) as usize;
+                        let src_y = (cy - crop_h as isize / 2).clamp(0, (ih - crop_h) as isize) as usize;
+                        let dst_y = (VIEW_H as i32 - crop_h as i32) / 2;
+                        canvas.blit_crop_nearest(
+                            &px,
+                            iw,
+                            ih,
+                            src_x,
+                            src_y,
+                            crop_w,
+                            crop_h,
+                            0,
+                            dst_y,
+                            crop_w as i32,
+                            crop_h as i32,
+                            VIEW_H as i32,
+                        );
+                        canvas.stroke_rect(0, dst_y, crop_w as i32, crop_h as i32, 2, [242, 212, 122, 255]);
+                        (-(src_x as i32), dst_y - src_y as i32, iw as i32, ih as i32)
+                    }
                 } else {
+                    canvas.stroke_rect(110, 10, 420, 420, 2, [242, 212, 122, 255]);
                     (110, 10, 420, 420)
                 }
             } else if let Ok(art) = parse_pixel_art(&cs.interior_art, MAX_STRUCT_ART_DIM) {
@@ -533,11 +600,12 @@ pub fn render_world_selfie_png(
                 let dx = (IMG_W as i32 - d) / 2;
                 let dy = (VIEW_H as i32 - d) / 2;
                 canvas.blit_nearest(&art.pixels, art.width, art.height, dx, dy, d, d, VIEW_H as i32);
+                canvas.stroke_rect(dx, dy, d, d, 2, [242, 212, 122, 255]);
                 (dx, dy, d, d)
             } else {
+                canvas.stroke_rect(110, 10, 420, 420, 2, [242, 212, 122, 255]);
                 (110, 10, 420, 420)
             };
-            canvas.stroke_rect(rx0, ry0, rw, rh, 2, [242, 212, 122, 255]);
 
             // Draw stocked/placed indoor items
             for wi in &world.world_items {

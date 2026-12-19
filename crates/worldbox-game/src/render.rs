@@ -569,7 +569,7 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
                         u.home_room_x,
                         u.home_room_y,
                     );
-                    let ring_r = if expanded_home == Some((hx, hy)) { 19.0 } else { 7.5 };
+                    let ring_r = if expanded_home == Some((hx, hy)) { 9.0 } else { 7.5 };
                     draw_gizmo_ring(&mut gizmos, pos, ring_r, 24, Color::srgb(1.0, 0.88, 0.18));
                 }
             } else if expanded_home.is_none() {
