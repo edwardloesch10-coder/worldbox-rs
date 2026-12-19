@@ -7,6 +7,8 @@
 
 use crate::world::{CellState, PlaneGrid};
 
+mod rooms_extra;
+
 pub const INTERIOR_W: usize = 160;
 pub const INTERIOR_H: usize = 100;
 
@@ -897,7 +899,7 @@ fn build_boatwright_room() -> (usize, usize, Vec<[u8; 4]>, PlaneGrid) {
 }
 
 /// Renders the high-resolution 160x100 widescreen interior (RGBA pixels + exact Ground/Occupied PlaneGrid)
-/// for any of the 5 Classic Village starter buildings. Returns `None` for non-village custom structures.
+/// for all 16 Classic Village buildings (plus legacy Boatwright Shop). Returns `None` for non-village custom structures.
 pub fn render_village_interior(
     building_name: &str,
 ) -> Option<(usize, usize, Vec<[u8; 4]>, PlaneGrid)> {
@@ -914,6 +916,30 @@ pub fn render_village_interior(
         || lower == "inn"
     {
         Some(build_village_inn_room())
+    } else if lower.contains("loggers bar") || lower.contains("bar") {
+        Some(rooms_extra::build_loggers_bar_room())
+    } else if lower.contains("antique") {
+        Some(rooms_extra::build_antique_shop_room())
+    } else if lower.contains("car dealership") || lower.contains("dealership") {
+        Some(rooms_extra::build_car_dealership_room())
+    } else if lower.contains("water tower") {
+        Some(rooms_extra::build_water_tower_room())
+    } else if lower.contains("school") {
+        Some(rooms_extra::build_school_room())
+    } else if lower.contains("church") {
+        Some(rooms_extra::build_church_room())
+    } else if lower.contains("town park") || lower.contains("park") {
+        Some(rooms_extra::build_town_park_room())
+    } else if lower.contains("baseball") {
+        Some(rooms_extra::build_baseball_field_room())
+    } else if lower.contains("craftsman") {
+        Some(rooms_extra::build_craftsman_house_room())
+    } else if lower.contains("yellow cottage") || lower.contains("cottage") {
+        Some(rooms_extra::build_yellow_cottage_room())
+    } else if lower.contains("ranch") {
+        Some(rooms_extra::build_ranch_house_room())
+    } else if lower.contains("trailer") {
+        Some(rooms_extra::build_old_trailer_room())
     } else if lower.contains("boatwright") || lower.contains("dock") {
         Some(build_boatwright_room())
     } else {

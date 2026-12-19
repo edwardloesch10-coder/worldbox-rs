@@ -173,6 +173,7 @@ fn main() {
         .init_resource::<buildings::ExpandedInteriorRes>()
         .init_resource::<ambient::DustTracker>()
         .init_resource::<ambient::BuildingAmbiencePool>()
+        .init_resource::<ambient::IndoorAmbiencePool>()
         .init_resource::<ui::InventoryUiRes>()
         .add_systems(
             Startup,
@@ -212,6 +213,7 @@ fn main() {
                     buildings::sync_custom_structures,
                     ambient::sync_building_ambience,
                     buildings::sync_expanded_interior,
+                    ambient::sync_indoor_ambience,
                     buildings::sync_world_items,
                     sprites::sync_unit_sprites,
                     ambient::animate_world_ambience,

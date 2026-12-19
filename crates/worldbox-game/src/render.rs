@@ -91,6 +91,37 @@ fn road_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
     m
 }
 
+/// Edge mask for a DirtPath tile using the same edge bits as `road_mask_at`:
+/// bits 4-7 = exposed top / bottom / left / right edge (adjacent tile is neither DirtPath nor Road).
+fn path_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    let conn = |dx: isize, dy: isize| -> bool {
+        let nx = x as isize + dx;
+        let ny = y as isize + dy;
+        nx >= 0
+            && ny >= 0
+            && (nx as usize) < WORLD_W
+            && (ny as usize) < WORLD_H
+            && matches!(
+                world.tiles[ny as usize * WORLD_W + nx as usize],
+                TileKind::DirtPath | TileKind::Road
+            )
+    };
+    let mut m = 0u8;
+    if !conn(0, -1) {
+        m |= 16;
+    }
+    if !conn(0, 1) {
+        m |= 32;
+    }
+    if !conn(-1, 0) {
+        m |= 64;
+    }
+    if !conn(1, 0) {
+        m |= 128;
+    }
+    m
+}
+
 #[derive(Resource)]
 pub struct WorldCanvasRes {
     pub chunks: Vec<Handle<Image>>,
@@ -238,10 +269,10 @@ fn compute_tile_sig(
     } else {
         0
     };
-    let road_mask = if tile == TileKind::Road {
-        road_mask_at(world, x, y)
-    } else {
-        0
+    let road_mask = match tile {
+        TileKind::Road => road_mask_at(world, x, y),
+        TileKind::DirtPath => path_mask_at(world, x, y),
+        _ => 0,
     };
     TileSig {
         tile,

@@ -2009,6 +2009,7 @@ fn tile_from_u8(v: u8) -> TileKind {
         18 => TileKind::Netherrack,
         19 => TileKind::Glowstone,
         20 => TileKind::Road,
+        21 => TileKind::DirtPath,
         _ => TileKind::Plains,
     }
 }

@@ -112,6 +112,8 @@ pub fn draw_tile_16x16(
     draw_terrain_16x16(&mut px, tile, x, y, h, anim_tick, th);
     if tile == TileKind::Road {
         draw_road_markings(&mut px, road_mask, x, y, th);
+    } else if tile == TileKind::DirtPath {
+        draw_dirt_path_edges(&mut px, road_mask, x, y, th);
     }
 
     // 2. Kingdom territory tint overlay (before building so roofs/stone stay crisp)
@@ -337,6 +339,25 @@ fn draw_terrain_16x16(
                 let sx = (h >> 4) % 10 + 2;
                 let sy = (h >> 8) % 12 + 2;
                 rect(px, sx, sy, 3, 1, [62, 62, 66]);
+            }
+        }
+        TileKind::DirtPath => {
+            // Warm packed Northern California gravel/dirt footpath with tiny pebbles
+            fill_textured(px, [194, 168, 124], 3);
+            for i in 0..6usize {
+                let px_x = (h.wrapping_shr((i * 3) as u32) + i * 5) % 14 + 1;
+                let px_y = (h.wrapping_shr((i * 4 + 2) as u32) + i * 3) % 14 + 1;
+                let col = if i % 2 == 0 {
+                    [164, 138, 98]
+                } else {
+                    [216, 194, 152]
+                };
+                set(px, px_x, px_y, col);
+            }
+            if h % 5 == 0 {
+                let cx = (h >> 5) % 10 + 2;
+                let cy = (h >> 9) % 10 + 2;
+                rect(px, cx, cy, 2, 1, [146, 126, 94]);
             }
         }
         TileKind::Hills => {
@@ -614,6 +635,113 @@ fn draw_road_markings(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize, th:
                     set(px, tx, ty, g);
                 } else if d2 > 9 {
                     set(px, tx, ty, white);
+                }
+            }
+        }
+    };
+    if top_edge && left_edge {
+        round_corner(px, 0, 0, false, false);
+    }
+    if top_edge && right_edge {
+        round_corner(px, 15, 0, true, false);
+    }
+    if bot_edge && left_edge {
+        round_corner(px, 0, 15, false, true);
+    }
+    if bot_edge && right_edge {
+        round_corner(px, 15, 15, true, true);
+    }
+}
+
+/// Gently feathers exposed DirtPath borders and rounds outer corners into matching meadow grass
+/// so Stardew-style country footpaths blend organically between town districts.
+fn draw_dirt_path_edges(
+    px: &mut [[u8; 3]; 256],
+    mask: u8,
+    x: usize,
+    y: usize,
+    th: &WorldTheme,
+) {
+    let grass = blend_rgb(
+        th.plains,
+        worldbox_core::norcal::GOLDEN_GRASS,
+        worldbox_core::norcal::meadow_gold(x, y),
+    );
+    let verge = [156, 134, 96];
+
+    let top_edge = mask & 16 != 0;
+    let bot_edge = mask & 32 != 0;
+    let left_edge = mask & 64 != 0;
+    let right_edge = mask & 128 != 0;
+
+    if top_edge {
+        for s in 0..16 {
+            let n = (hash2(x * 16 + s, y * 16) & 3) as i16 - 1;
+            set(px, s, 0, blend_rgb(shade(grass, n * 4), verge, 0.25));
+            if (hash2(x * 16 + s, y * 16 + 1) & 1) == 0 {
+                set(px, s, 1, blend_rgb(grass, verge, 0.52));
+            } else {
+                set(px, s, 1, shade(verge, n * 6));
+            }
+            if (hash2(x * 16 + s, y * 16 + 2) & 3) == 0 {
+                set(px, s, 2, shade(verge, 8));
+            }
+        }
+    }
+    if bot_edge {
+        for s in 0..16 {
+            let n = (hash2(x * 16 + s, y * 16 + 15) & 3) as i16 - 1;
+            set(px, s, 15, blend_rgb(shade(grass, n * 4), verge, 0.25));
+            if (hash2(x * 16 + s, y * 16 + 14) & 1) == 0 {
+                set(px, s, 14, blend_rgb(grass, verge, 0.52));
+            } else {
+                set(px, s, 14, shade(verge, n * 6));
+            }
+            if (hash2(x * 16 + s, y * 16 + 13) & 3) == 0 {
+                set(px, s, 13, shade(verge, -8));
+            }
+        }
+    }
+    if left_edge {
+        for s in 0..16 {
+            let n = (hash2(x * 16, y * 16 + s) & 3) as i16 - 1;
+            set(px, 0, s, blend_rgb(shade(grass, n * 4), verge, 0.25));
+            if (hash2(x * 16 + 1, y * 16 + s) & 1) == 0 {
+                set(px, 1, s, blend_rgb(grass, verge, 0.52));
+            } else {
+                set(px, 1, s, shade(verge, n * 6));
+            }
+            if (hash2(x * 16 + 2, y * 16 + s) & 3) == 0 {
+                set(px, 2, s, shade(verge, 8));
+            }
+        }
+    }
+    if right_edge {
+        for s in 0..16 {
+            let n = (hash2(x * 16 + 15, y * 16 + s) & 3) as i16 - 1;
+            set(px, 15, s, blend_rgb(shade(grass, n * 4), verge, 0.25));
+            if (hash2(x * 16 + 14, y * 16 + s) & 1) == 0 {
+                set(px, 14, s, blend_rgb(grass, verge, 0.52));
+            } else {
+                set(px, 14, s, shade(verge, n * 6));
+            }
+            if (hash2(x * 16 + 13, y * 16 + s) & 3) == 0 {
+                set(px, 13, s, shade(verge, -8));
+            }
+        }
+    }
+
+    let round_corner = |px: &mut [[u8; 3]; 256], cx: usize, cy: usize, sx_flip: bool, sy_flip: bool| {
+        for dy in 0..6usize {
+            for dx in 0..6usize {
+                let d2 = (5 - dx) * (5 - dx) + (5 - dy) * (5 - dy);
+                let tx = if sx_flip { cx - dx } else { cx + dx };
+                let ty = if sy_flip { cy - dy } else { cy + dy };
+                if d2 > 21 {
+                    let n = ((hash2(x * 16 + tx, y * 16 + ty) & 3) as i16 - 1) * 4;
+                    set(px, tx, ty, shade(grass, n));
+                } else if d2 > 14 {
+                    set(px, tx, ty, blend_rgb(grass, verge, 0.55));
                 }
             }
         }

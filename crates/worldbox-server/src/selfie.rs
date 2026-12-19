@@ -156,6 +156,7 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
         }
         TileKind::Forest => [88, 92, 56],
         TileKind::Road => [74, 74, 78],
+        TileKind::DirtPath => [194, 168, 124],
         TileKind::Hills => [138, 132, 118],
         TileKind::Mountain => [98, 96, 102],
         TileKind::Lava => [236, 86, 28],

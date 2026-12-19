@@ -51,6 +51,8 @@ pub enum TileKind {
     Glowstone = 19,
     /// Paved asphalt street (Main Street, the highway, side streets).
     Road = 20,
+    /// Warm packed dirt/cobble footpath winding through parks, hillsides, and groves.
+    DirtPath = 21,
 }
 
 impl TileKind {
@@ -77,6 +79,7 @@ impl TileKind {
             Self::Netherrack => "Netherrack",
             Self::Glowstone => "Glowstone",
             Self::Road => "Road",
+            Self::DirtPath => "Dirt Path",
         }
     }
 
@@ -3334,12 +3337,12 @@ impl World {
                 {
                     continue;
                 }
-                // Keep forest well back from the Classic Village town clearing
+                // Keep forest clear of the central Town Park square while allowing natural
+                // redwood pockets nestled between the 5 spread-out districts!
                 if let Some((vx, vy)) = village_center {
                     let dx = gx as isize - vx as isize;
                     let dy = gy as isize - vy as isize;
-                    // Generous elliptical meadow buffer (rx=19, ry=16) around Village Square
-                    if dx * dx * 256 + dy * dy * 361 <= 19 * 19 * 256 {
+                    if dx * dx * 64 + dy * dy * 100 <= 10 * 10 * 64 {
                         continue;
                     }
                 }
@@ -10632,46 +10635,69 @@ mod tests {
                 "{} must have a clickable cutaway interior",
                 name
             );
+            assert!(
+                crate::village_interiors::render_village_interior(&cs.name).is_some(),
+                "{} must have a bespoke 160x100 widescreen interior",
+                name
+            );
             let plane = world
                 .interior_plane(cs.x, cs.y)
                 .unwrap_or_else(|| panic!("{} must produce an interior plane", name));
-            let (gx, gy) = plane.nearest_ground_norm(0.5, 0.5);
+            let (gx, gy) = plane.nearest_ground_norm(0.5, 0.78);
             assert!(
                 plane.is_ground_norm(gx, gy),
                 "{} interior must have walkable Ground floor",
                 name
             );
-            // Every building has a driveway touching its south edge
+            // Every building has a road, footpath, or driveway touching its south edge
             let (x0, _, x1, y1) = custom_structure_tile_rect(cs.x, cs.y, cs.footprint).unwrap();
             let drive = (x0..=x1).any(|x| {
                 y1 + 1 < WORLD_H
                     && matches!(
                         world.tile(x, y1 + 1),
-                        TileKind::Road | TileKind::Sand
+                        TileKind::Road | TileKind::DirtPath | TileKind::Sand
                     )
             });
-            assert!(drive, "{} at ({}, {}) needs a driveway", name, cs.x, cs.y);
+            assert!(drive, "{} at ({}, {}) needs a driveway or footpath", name, cs.x, cs.y);
         }
 
-        // Main, 2nd and 3rd Streets are two full lanes their whole length
-        let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize - 2);
-        for (row, x0, x1) in [
-            (vy - 3, vx - 32, vx + 32),
-            (vy + 8, vx - 22, vx + 23),
-            (vy + 19, vx - 22, vx + 23),
-        ] {
-            for x in x0..=x1 {
-                for y in [row, row + 1] {
-                    assert_eq!(
-                        world.tile(x as usize, y as usize),
-                        TileKind::Road,
-                        "street gap at ({}, {})",
-                        x,
-                        y
-                    );
-                }
-            }
-        }
+        // Spacious, non-rigid Stardew-style spread across 5 districts
+        let min_x = world.custom_structures.iter().map(|s| s.x).min().unwrap();
+        let max_x = world.custom_structures.iter().map(|s| s.x).max().unwrap();
+        let min_y = world.custom_structures.iter().map(|s| s.y).min().unwrap();
+        let max_y = world.custom_structures.iter().map(|s| s.y).max().unwrap();
+        assert!(
+            max_x - min_x >= 90,
+            "town horizontal spread {} too cramped (expected >= 90)",
+            max_x - min_x
+        );
+        assert!(
+            max_y - min_y >= 46,
+            "town vertical spread {} too cramped (expected >= 46)",
+            max_y - min_y
+        );
+        let mut distinct_y: Vec<usize> = world.custom_structures.iter().map(|s| s.y).collect();
+        distinct_y.sort_unstable();
+        distinct_y.dedup();
+        assert!(
+            distinct_y.len() >= 6,
+            "town vertical layout should be staggered (got {} distinct y rows)",
+            distinct_y.len()
+        );
+
+        // Both asphalt highways and meandering DirtPath trails exist, and highway reaches both map edges
+        let has_road = world.tiles.iter().any(|&t| t == TileKind::Road);
+        let has_dirt = world.tiles.iter().any(|&t| t == TileKind::DirtPath);
+        assert!(has_road, "town must have asphalt highways");
+        assert!(has_dirt, "town must have meandering DirtPath trails");
+        assert!(
+            (0..WORLD_H).any(|y| world.tile(0, y) == TileKind::Road),
+            "highway must reach west map edge x=0"
+        );
+        assert!(
+            (0..WORLD_H).any(|y| world.tile(WORLD_W - 1, y) == TileKind::Road),
+            "highway must reach east map edge x=WORLD_W-1"
+        );
 
         // No two town buildings overlap on the Ground/Occupied world plane
         for i in 0..world.custom_structures.len() {
@@ -10689,8 +10715,8 @@ mod tests {
             }
         }
 
-        // All 6 stocked shop items sit on Ground inside their shop
-        assert_eq!(world.world_items.len(), 6);
+        // All 10 stocked items sit on Ground inside their venue
+        assert_eq!(world.world_items.len(), 10);
         for wi in &world.world_items {
             let (hx, hy, rx, ry) = wi.inside_home.expect("shop item must be placed indoors");
             let plane = world.interior_plane(hx, hy).expect("shop interior plane");

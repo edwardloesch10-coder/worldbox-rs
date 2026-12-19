@@ -7,7 +7,8 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use worldbox_core::WORLD_H;
 
 use crate::buildings::{
-    active_expanded_home, custom_structure_world_bounds, is_home_open, TreeSway,
+    active_expanded_home, custom_structure_world_bounds, expanded_room_size, is_home_open,
+    TreeSway, INTERIOR_ROOM_Z,
 };
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::sprites::UnitVisualPool;
@@ -1122,6 +1123,268 @@ pub fn sync_building_ambience(
                         sp.custom_size =
                             Some(Vec2::new(size.x * (9.0 / 48.0), size.y * (8.0 / 48.0)));
                     }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum IndoorFxKind {
+    HearthGlow {
+        px_x: f32,
+        px_y: f32,
+        w_px: f32,
+        h_px: f32,
+        phase: f32,
+    },
+    NeonPulse {
+        px_x: f32,
+        px_y: f32,
+        w_px: f32,
+        h_px: f32,
+        phase: f32,
+    },
+    SunMote {
+        px_x: f32,
+        px_y: f32,
+        drift_x: f32,
+        drift_y: f32,
+        size_px: f32,
+        speed: f32,
+        phase: f32,
+    },
+}
+
+struct IndoorFxEntry {
+    entity: Entity,
+    kind: IndoorFxKind,
+}
+
+#[derive(Resource, Default)]
+pub struct IndoorAmbiencePool {
+    active_key: Option<(usize, usize, String)>,
+    entries: Vec<IndoorFxEntry>,
+}
+
+fn indoor_effects_for_room(name: &str) -> Vec<IndoorFxKind> {
+    let low = name.to_ascii_lowercase();
+    let mote = |px_x, px_y, drift_x, drift_y, size_px, speed, phase| IndoorFxKind::SunMote {
+        px_x,
+        px_y,
+        drift_x,
+        drift_y,
+        size_px,
+        speed,
+        phase,
+    };
+    if low.contains("craftsman") {
+        vec![
+            IndoorFxKind::HearthGlow { px_x: 80.0, px_y: 17.5, w_px: 44.0, h_px: 26.0, phase: 0.2 },
+            mote(28.0, 26.0, 2.8, 1.4, 2.0, 0.55, 0.4),
+            mote(132.0, 25.0, -2.5, 1.6, 1.8, 0.48, 2.1),
+        ]
+    } else if low.contains("victorian inn") {
+        vec![
+            IndoorFxKind::HearthGlow { px_x: 80.0, px_y: 18.0, w_px: 48.0, h_px: 28.0, phase: 1.1 },
+            mote(28.0, 24.0, 2.6, 1.5, 2.0, 0.45, 1.3),
+            mote(130.0, 24.0, -2.4, 1.4, 2.0, 0.52, 3.2),
+        ]
+    } else if low.contains("yellow cottage") || low.contains("cottage") {
+        vec![
+            IndoorFxKind::HearthGlow { px_x: 79.0, px_y: 17.0, w_px: 40.0, h_px: 24.0, phase: 0.7 },
+            mote(33.0, 26.0, 2.8, 1.8, 1.8, 0.56, 0.8),
+            mote(127.0, 25.0, -2.2, 1.5, 2.1, 0.49, 2.9),
+        ]
+    } else if low.contains("loggers bar") || low.contains("bar") {
+        vec![
+            IndoorFxKind::NeonPulse { px_x: 81.0, px_y: 11.0, w_px: 38.0, h_px: 18.0, phase: 0.3 },
+        ]
+    } else if low.contains("redwood coffee") || low.contains("cafe") {
+        vec![
+            IndoorFxKind::HearthGlow { px_x: 57.0, px_y: 17.0, w_px: 26.0, h_px: 18.0, phase: 0.5 },
+            IndoorFxKind::HearthGlow { px_x: 87.0, px_y: 17.0, w_px: 26.0, h_px: 18.0, phase: 1.9 },
+            mote(58.0, 28.0, 2.4, 1.4, 1.8, 0.50, 0.7),
+            mote(88.0, 27.0, -2.0, 1.6, 2.0, 0.46, 2.4),
+        ]
+    } else if low.contains("church") {
+        vec![
+            mote(26.0, 28.0, 3.2, 1.8, 2.2, 0.38, 0.2),
+            mote(52.0, 32.0, -2.6, 2.0, 2.0, 0.42, 1.5),
+            mote(80.0, 26.0, 2.2, 2.2, 2.4, 0.34, 2.8),
+            mote(108.0, 30.0, -3.0, 1.7, 2.0, 0.40, 4.1),
+            mote(134.0, 28.0, 2.4, 1.9, 2.2, 0.36, 5.2),
+        ]
+    } else if low.contains("library") {
+        vec![
+            mote(65.0, 26.0, 2.8, 1.6, 2.0, 0.40, 0.4),
+            mote(78.0, 34.0, -2.4, 1.8, 2.2, 0.46, 1.9),
+            mote(95.0, 28.0, 2.2, 1.5, 1.8, 0.38, 3.5),
+            mote(82.0, 42.0, -2.0, 1.4, 1.9, 0.44, 5.0),
+        ]
+    } else if low.contains("school") {
+        vec![
+            mote(23.0, 27.0, 3.0, 1.6, 2.0, 0.50, 0.6),
+            mote(30.0, 36.0, -2.4, 1.8, 1.8, 0.44, 2.2),
+            mote(140.0, 26.0, -2.8, 1.5, 2.0, 0.48, 3.7),
+            mote(134.0, 35.0, 2.2, 1.7, 1.8, 0.42, 5.1),
+        ]
+    } else if low.contains("antique shop") {
+        vec![
+            mote(26.0, 27.0, 2.4, 1.6, 1.9, 0.36, 0.9),
+            mote(36.0, 36.0, -2.0, 1.4, 1.7, 0.42, 2.5),
+            mote(134.0, 27.0, -2.4, 1.5, 2.0, 0.38, 4.0),
+            mote(124.0, 36.0, 2.1, 1.6, 1.8, 0.44, 5.4),
+        ]
+    } else {
+        Vec::new()
+    }
+}
+
+/// Subtle 60 FPS ambient lighting & sunlit dust motes inside expanded widescreen rooms.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_indoor_ambience(
+    time: Res<Time>,
+    sandbox: Res<SandboxRes>,
+    bank: Res<AmbientSpriteBank>,
+    mut pool: ResMut<IndoorAmbiencePool>,
+    mut commands: Commands,
+    mut tf_q: Query<&mut Transform>,
+    mut sp_q: Query<&mut Sprite>,
+    mut vis_q: Query<&mut Visibility>,
+) {
+    let Some((hx, hy)) = active_expanded_home(&sandbox) else {
+        for entry in &pool.entries {
+            if let Ok(mut vis) = vis_q.get_mut(entry.entity) {
+                *vis = Visibility::Hidden;
+            }
+        }
+        return;
+    };
+
+    let room_name = sandbox
+        .world
+        .custom_house_at(hx, hy)
+        .map(|cs| cs.name.clone())
+        .unwrap_or_default();
+    let key = (hx, hy, room_name.clone());
+
+    if pool.active_key.as_ref() != Some(&key) {
+        for entry in pool.entries.drain(..) {
+            commands.entity(entry.entity).despawn_recursive();
+        }
+        let specs = indoor_effects_for_room(&room_name);
+        for kind in specs {
+            let img = match kind {
+                IndoorFxKind::NeonPulse { .. } => bank.neon_glow.clone(),
+                IndoorFxKind::HearthGlow { .. } | IndoorFxKind::SunMote { .. } => {
+                    bank.warm_glow.clone()
+                }
+            };
+            let entity = commands
+                .spawn((
+                    Sprite {
+                        image: img,
+                        custom_size: Some(Vec2::splat(16.0)),
+                        color: Color::srgba(1.0, 1.0, 1.0, 0.0),
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 0.0, INTERIOR_ROOM_Z + 0.08),
+                    Visibility::Inherited,
+                ))
+                .id();
+            pool.entries.push(IndoorFxEntry { entity, kind });
+        }
+        pool.active_key = Some(key);
+    }
+
+    if pool.entries.is_empty() {
+        return;
+    }
+
+    let t = time.elapsed_secs();
+    let room_size = expanded_room_size(&sandbox.world, hx, hy);
+    let to_world = |px_x: f32, px_y: f32| -> (f32, f32) {
+        (
+            (px_x / 160.0 - 0.5) * room_size.x,
+            (0.5 - px_y / 100.0) * room_size.y,
+        )
+    };
+
+    for entry in &pool.entries {
+        if let Ok(mut vis) = vis_q.get_mut(entry.entity) {
+            *vis = Visibility::Inherited;
+        }
+        match entry.kind {
+            IndoorFxKind::HearthGlow {
+                px_x,
+                px_y,
+                w_px,
+                h_px,
+                phase,
+            } => {
+                let (wx, wy) = to_world(px_x, px_y);
+                let pulse = 0.68
+                    + 0.20 * (t * 2.8 + phase).sin()
+                    + 0.12 * (t * 7.6 + phase * 1.7).sin();
+                if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
+                    tf.translation = Vec3::new(wx, wy, INTERIOR_ROOM_Z + 0.08);
+                    tf.scale = Vec3::splat(0.95 + pulse * 0.08);
+                }
+                if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
+                    sp.custom_size = Some(Vec2::new(
+                        (w_px / 160.0) * room_size.x,
+                        (h_px / 100.0) * room_size.y,
+                    ));
+                    sp.color = Color::srgba(1.0, 0.84, 0.52, 0.28 * pulse);
+                }
+            }
+            IndoorFxKind::NeonPulse {
+                px_x,
+                px_y,
+                w_px,
+                h_px,
+                phase,
+            } => {
+                let (wx, wy) = to_world(px_x, px_y);
+                let pulse = 0.70
+                    + 0.22 * (t * 4.2 + phase).sin()
+                    + 0.08 * (t * 15.0 + phase).sin();
+                if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
+                    tf.translation = Vec3::new(wx, wy, INTERIOR_ROOM_Z + 0.08);
+                    tf.scale = Vec3::splat(0.96 + pulse * 0.09);
+                }
+                if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
+                    sp.custom_size = Some(Vec2::new(
+                        (w_px / 160.0) * room_size.x,
+                        (h_px / 100.0) * room_size.y,
+                    ));
+                    sp.color = Color::srgba(1.0, 0.58, 0.36, 0.36 * pulse);
+                }
+            }
+            IndoorFxKind::SunMote {
+                px_x,
+                px_y,
+                drift_x,
+                drift_y,
+                size_px,
+                speed,
+                phase,
+            } => {
+                let mx = px_x + (t * speed + phase).sin() * drift_x;
+                let my = px_y + (t * speed * 0.78 + phase * 1.4).cos() * drift_y;
+                let (wx, wy) = to_world(mx, my);
+                let twinkle = (0.5 + 0.5 * (t * 1.35 + phase * 2.1).sin()).powf(1.2);
+                if let Ok(mut tf) = tf_q.get_mut(entry.entity) {
+                    tf.translation = Vec3::new(wx, wy, INTERIOR_ROOM_Z + 1.8);
+                    tf.scale = Vec3::splat(0.8 + twinkle * 0.35);
+                }
+                if let Ok(mut sp) = sp_q.get_mut(entry.entity) {
+                    sp.custom_size = Some(Vec2::new(
+                        (size_px / 160.0) * room_size.x,
+                        (size_px / 160.0) * room_size.x,
+                    ));
+                    sp.color = Color::srgba(1.0, 0.96, 0.78, 0.34 * twinkle);
                 }
             }
         }

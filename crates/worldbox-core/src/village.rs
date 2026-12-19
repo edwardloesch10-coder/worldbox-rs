@@ -1258,6 +1258,89 @@ fn item_pie_art() -> String {
     c.encode()
 }
 
+fn item_watch_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1e1912", "#8f6520", "#d9a944", "#fae396", "#f7f3e6", "#3d3328"],
+    );
+    c.stroke_rect(6, 1, 4, 3, 2);
+    c.rect(7, 3, 2, 2, 3);
+    c.circle(8.0, 9.5, 5.0, 5.0, 2);
+    c.circle(8.0, 9.5, 4.1, 4.1, 3);
+    c.circle(8.0, 9.5, 3.1, 3.1, 5);
+    c.vline(8, 7, 9, 6);
+    c.hline(8, 10, 9, 6);
+    c.set(6, 7, 4);
+    c.set(7, 6, 4);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_glove_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#24160e", "#7a4424", "#ad6538", "#d48d56", "#f2dfc0"],
+    );
+    c.circle(8.0, 9.0, 5.0, 5.0, 2);
+    c.circle(7.6, 8.6, 4.1, 4.1, 3);
+    // Fingers & web lacing
+    c.rect(3, 4, 3, 5, 3);
+    c.rect(6, 3, 3, 5, 4);
+    c.rect(9, 4, 3, 5, 3);
+    c.rect(12, 6, 2, 4, 2);
+    c.rect(5, 8, 5, 4, 2);
+    c.hline(5, 9, 9, 5);
+    c.vline(7, 6, 8, 5);
+    c.rect(6, 13, 5, 2, 2);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_apple_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#1d1414", "#8c2424", "#cf3c34", "#f26b5c", "#59a148", "#f7f3e4"],
+    );
+    // Stem & leaf
+    c.vline(8, 2, 4, 1);
+    c.rect(9, 2, 3, 2, 5);
+    c.set(10, 3, 5);
+    // Crisp apple body
+    c.circle(6.8, 9.0, 3.6, 4.4, 3);
+    c.circle(9.2, 9.0, 3.6, 4.4, 2);
+    c.circle(7.0, 8.5, 2.8, 3.6, 3);
+    c.rect(5, 6, 2, 2, 4);
+    c.set(5, 6, 6);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
+fn item_guitar_art() -> String {
+    let mut c = Canvas::new(
+        16,
+        16,
+        &["#21140e", "#6e3b1f", "#b8743a", "#e6ab62", "#f5ebd6", "#42342a"],
+    );
+    // Diagonal neck & headstock (top-right to bottom-left)
+    c.rect(11, 2, 3, 3, 6);
+    for i in 0..6 {
+        c.rect(10 - i, 4 + i, 2, 2, 6);
+    }
+    // Acoustic body
+    c.circle(6.2, 10.6, 4.2, 3.8, 3);
+    c.circle(6.2, 10.6, 3.3, 3.0, 4);
+    c.circle(8.4, 8.6, 2.6, 2.4, 3);
+    // Soundhole & bridge
+    c.circle(6.8, 9.8, 1.3, 1.3, 1);
+    c.rect(4, 11, 2, 1, 2);
+    c.set(7, 8, 5);
+    c.auto_silhouette_outline(1, 0);
+    c.encode()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn place_shop_item(
     world: &mut World,
@@ -1333,6 +1416,7 @@ fn paint_road_ew(world: &mut World, x0: isize, x1: isize, y: isize) {
 }
 
 /// Two-lane north-south road on columns `x` and `x + 1` from `y0` to `y1` (inclusive).
+#[allow(dead_code)]
 fn paint_road_ns(world: &mut World, x: isize, y0: isize, y1: isize) {
     for y in y0.min(y1)..=y0.max(y1) {
         paint_road_tile(world, x, y);
@@ -1340,14 +1424,81 @@ fn paint_road_ns(world: &mut World, x: isize, y0: isize, y1: isize) {
     }
 }
 
-/// Fells redwoods that would stand on a road's verge or hang over it: one tile either side and
-/// above each road tile, five below it (a redwood's crown reaches ~5.6 tiles above its trunk),
+/// Paints one tile of packed country dirt path (never overwrites asphalt `Road` or buildings).
+fn paint_dirt_tile(world: &mut World, x: isize, y: isize) {
+    if road_can_go(world, x, y) {
+        let idx = y as usize * WORLD_W + x as usize;
+        if world.tiles[idx] != TileKind::Road {
+            world.tiles[idx] = TileKind::DirtPath;
+            world.resource_hp[idx] = 0;
+            world.fire[idx] = 0;
+        }
+    }
+}
+
+/// Two-tile wide east-west country footpath on rows `y` and `y + 1`.
+fn paint_dirt_path_ew(world: &mut World, x0: isize, x1: isize, y: isize) {
+    for x in x0.min(x1)..=x0.max(x1) {
+        paint_dirt_tile(world, x, y);
+        paint_dirt_tile(world, x, y + 1);
+    }
+}
+
+/// Two-tile wide north-south country footpath on columns `x` and `x + 1`.
+#[allow(dead_code)]
+fn paint_dirt_path_ns(world: &mut World, x: isize, y0: isize, y1: isize) {
+    for y in y0.min(y1)..=y0.max(y1) {
+        paint_dirt_tile(world, x, y);
+        paint_dirt_tile(world, x + 1, y);
+    }
+}
+
+/// Smoothly meandering 2-tile wide dirt trail connecting `(x0, y0)` to `(x1, y1)` with gentle
+/// Stardew-style organic wobble so paths curve naturally between districts.
+fn paint_winding_path(
+    world: &mut World,
+    x0: isize,
+    y0: isize,
+    x1: isize,
+    y1: isize,
+    wobble: f32,
+) {
+    let dx = (x1 - x0) as f32;
+    let dy = (y1 - y0) as f32;
+    let dist = (dx * dx + dy * dy).sqrt().max(1.0);
+    let steps = (dist * 1.4).ceil() as usize;
+    let nx = -dy / dist;
+    let ny = dx / dist;
+    let mut prev: Option<(isize, isize)> = None;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let offset = (t * std::f32::consts::PI).sin()
+            * wobble
+            * (t * std::f32::consts::TAU * 0.75).cos();
+        let px = (x0 as f32 + dx * t + nx * offset).round() as isize;
+        let py = (y0 as f32 + dy * t + ny * offset).round() as isize;
+        paint_dirt_tile(world, px, py);
+        paint_dirt_tile(world, px + 1, py);
+        paint_dirt_tile(world, px, py + 1);
+        paint_dirt_tile(world, px + 1, py + 1);
+        if let Some((lx, ly)) = prev {
+            if lx != px && ly != py {
+                paint_dirt_tile(world, px, ly);
+                paint_dirt_tile(world, lx, py);
+            }
+        }
+        prev = Some((px, py));
+    }
+}
+
+/// Fells redwoods that would stand on a road or footpath's verge or hang over it: one tile either
+/// side and above each tile, five below it (a redwood's crown reaches ~5.6 tiles above its trunk),
 /// and the same around and in front of every shop.
 fn clear_trees_around_roads_and_shops(world: &mut World) {
     let mut clear: Vec<(isize, isize, isize, isize)> = Vec::new(); // x0, y0, x1, y1 inclusive
     for y in 0..WORLD_H {
         for x in 0..WORLD_W {
-            if world.tiles[y * WORLD_W + x] == TileKind::Road {
+            if matches!(world.tiles[y * WORLD_W + x], TileKind::Road | TileKind::DirtPath) {
                 let (x, y) = (x as isize, y as isize);
                 clear.push((x - 1, y - 1, x + 1, y + 5));
             }
@@ -1429,59 +1580,80 @@ struct Lot {
     interior: fn() -> String,
 }
 
-/// The town plan, relative to the town centre `(vx, vy)`. Lot rows sit between the streets:
-/// - north of Main Street (rows -3/-2): lots end on row -5, driveway on row -4;
-/// - between Main and 2nd Street (rows 8/9): lots end on row 6, driveway on row 7;
-/// - between 2nd and 3rd Street (rows 19/20): houses end on row 16 (driveway on rows 17-18),
-///   the ball field on row 17 (driveway on row 18).
-/// The two cross streets run down columns -13/-12 and 11/12.
+/// The town plan, relative to the town centre `(vxi = 80, vyi = 48)`.
+/// Organized into 5 staggered, Stardew-style districts across ~113x65 tiles with natural redwood
+/// pockets between neighborhoods:
+/// - North Hillside: Water Tower, Community Church
+/// - West Outskirts: Old Trailer, Loggers Bar
+/// - Central Heart / Main Street: Redwood Coffee, Town Park, General Store, Antique Shop, Car Dealership
+/// - Southwest Residential Grove: Library & Studio, Victorian Inn, Craftsman House, Yellow Cottage, Ranch House
+/// - Southeast Campus & Rec: Elementary School, Baseball Field
 const TOWN_PLAN: [Lot; 16] = [
-    Lot { name: "Old Trailer", dx: -28, dy: -5, footprint: 3, exterior: te::old_trailer_exterior, interior: te::old_trailer_interior },
-    Lot { name: "Loggers Bar", dx: -18, dy: -5, footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
-    Lot { name: "Redwood Coffee", dx: -7, dy: -5, footprint: 3, exterior: cafe_exterior, interior: cafe_interior },
-    Lot { name: "Water Tower", dx: 0, dy: -6, footprint: 4, exterior: te::water_tower_exterior, interior: te::water_tower_interior },
-    Lot { name: "General Store", dx: 7, dy: -5, footprint: 3, exterior: general_store_exterior, interior: general_store_interior },
-    Lot { name: "Antique Shop", dx: 17, dy: -5, footprint: 3, exterior: te::antique_shop_exterior, interior: te::antique_shop_interior },
-    Lot { name: "Car Dealership", dx: 28, dy: -5, footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
-    Lot { name: "Community Church", dx: -18, dy: 6, footprint: 3, exterior: te::church_exterior, interior: te::church_interior },
-    Lot { name: "Library & Studio", dx: -7, dy: 6, footprint: 3, exterior: library_studio_exterior, interior: library_studio_interior },
-    Lot { name: "Town Park", dx: 0, dy: 6, footprint: 4, exterior: te::town_park_exterior, interior: te::town_park_interior },
-    Lot { name: "Victorian Inn", dx: 7, dy: 6, footprint: 3, exterior: village_inn_exterior, interior: village_inn_interior },
-    Lot { name: "Elementary School", dx: 18, dy: 6, footprint: 4, exterior: te::school_exterior, interior: te::school_interior },
-    Lot { name: "Craftsman House", dx: -17, dy: 16, footprint: 3, exterior: te::craftsman_house_exterior, interior: te::craftsman_house_interior },
-    Lot { name: "Yellow Cottage", dx: -7, dy: 16, footprint: 3, exterior: te::yellow_cottage_exterior, interior: te::yellow_cottage_interior },
-    Lot { name: "Ranch House", dx: 3, dy: 16, footprint: 3, exterior: te::ranch_house_exterior, interior: te::ranch_house_interior },
-    Lot { name: "Baseball Field", dx: 18, dy: 17, footprint: 4, exterior: te::baseball_field_exterior, interior: te::baseball_field_interior },
+    // North Hillside
+    Lot { name: "Water Tower", dx: -24, dy: -31, footprint: 4, exterior: te::water_tower_exterior, interior: te::water_tower_interior },
+    Lot { name: "Community Church", dx: 10, dy: -29, footprint: 3, exterior: te::church_exterior, interior: te::church_interior },
+    // West Outskirts
+    Lot { name: "Old Trailer", dx: -56, dy: -10, footprint: 3, exterior: te::old_trailer_exterior, interior: te::old_trailer_interior },
+    Lot { name: "Loggers Bar", dx: -36, dy: -5, footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
+    // Central Heart / Main Street (all clear north of main_y = vyi - 1)
+    Lot { name: "Redwood Coffee", dx: -16, dy: -7, footprint: 3, exterior: cafe_exterior, interior: cafe_interior },
+    Lot { name: "Town Park", dx: 1, dy: -4, footprint: 4, exterior: te::town_park_exterior, interior: te::town_park_interior },
+    Lot { name: "General Store", dx: 19, dy: -8, footprint: 3, exterior: general_store_exterior, interior: general_store_interior },
+    Lot { name: "Antique Shop", dx: 38, dy: -4, footprint: 3, exterior: te::antique_shop_exterior, interior: te::antique_shop_interior },
+    Lot { name: "Car Dealership", dx: 57, dy: -9, footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
+    // Southwest Residential Grove
+    Lot { name: "Library & Studio", dx: -22, dy: 14, footprint: 3, exterior: library_studio_exterior, interior: library_studio_interior },
+    Lot { name: "Victorian Inn", dx: -2, dy: 16, footprint: 3, exterior: village_inn_exterior, interior: village_inn_interior },
+    Lot { name: "Craftsman House", dx: -44, dy: 21, footprint: 3, exterior: te::craftsman_house_exterior, interior: te::craftsman_house_interior },
+    Lot { name: "Yellow Cottage", dx: -20, dy: 32, footprint: 3, exterior: te::yellow_cottage_exterior, interior: te::yellow_cottage_interior },
+    Lot { name: "Ranch House", dx: 4, dy: 34, footprint: 3, exterior: te::ranch_house_exterior, interior: te::ranch_house_interior },
+    // Southeast Campus & Rec
+    Lot { name: "Elementary School", dx: 29, dy: 15, footprint: 4, exterior: te::school_exterior, interior: te::school_interior },
+    Lot { name: "Baseball Field", dx: 46, dy: 31, footprint: 4, exterior: te::baseball_field_exterior, interior: te::baseball_field_interior },
 ];
 
-/// Seeds the Classic Village (a small inland Northern California town) onto an empty world:
-/// - Clears a flat meadow in the middle of the map and places 16 buildings, each with a 48x48
-///   exterior and a clickable 48x48 cutaway interior (see [`TOWN_PLAN`])
-/// - Lays paved streets round them: Main Street (which runs on out of town both ways as the
-///   highway), 2nd and 3rd Streets, two cross streets, and a driveway to every door
-/// - Stocks 16x16 interactive starter items cleanly on Ground cells inside the downtown shops
+/// Seeds the Classic Village (a spacious Northern California valley town) onto an empty world:
+/// - Clears organic elliptical meadows around 5 staggered districts (preserving redwood pockets)
+/// - Places 16 buildings, each with a 48x48 exterior and bespoke 160x100 widescreen interior
+/// - Lays a gently curving Main Highway + South Country Road plus meandering `DirtPath` trails
+/// - Stocks 10 interactive 16x16 starter items cleanly on `Ground` cells across town venues
 /// - Keeps Population = 0 (zero NPCs; 100% AI-agent controlled)
 pub fn seed_classic_village(world: &mut World) {
-    // The map is all land, so the town sits in the middle of it.
     let (vxi, vyi) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize - 2);
 
-    // 1. Clear a flat meadow for the town out of the redwoods (a rounded rectangle).
-    for dy in -16isize..=22 {
-        for dx in -35isize..=35 {
-            let ex = (dx.abs() - 31).max(0);
-            let ey = ((dy - 3).abs() - 15).max(0);
-            if ex * ex + ey * ey > 16 {
-                continue;
+    // 1. Clear organic elliptical meadow pockets around each building lot + the central Town Square,
+    //    leaving natural redwood groves between districts (Stardew-style town breathing room).
+    let clear_ellipse = |world: &mut World, cx: isize, cy: isize, rx: f32, ry: f32| {
+        let rx_i = rx.ceil() as isize;
+        let ry_i = ry.ceil() as isize;
+        for dy in -ry_i..=ry_i {
+            for dx in -rx_i..=rx_i {
+                let ex = dx as f32 / rx;
+                let ey = dy as f32 / ry;
+                if ex * ex + ey * ey > 1.0 {
+                    continue;
+                }
+                let nx = (cx + dx).clamp(2, WORLD_W as isize - 3) as usize;
+                let ny = (cy + dy).clamp(2, WORLD_H as isize - 3) as usize;
+                let idx = ny * WORLD_W + nx;
+                world.tiles[idx] = TileKind::Plains;
+                world.resource_hp[idx] = 0;
             }
-            let nx = (vxi + dx).clamp(2, WORLD_W as isize - 3) as usize;
-            let ny = (vyi + dy).clamp(2, WORLD_H as isize - 3) as usize;
-            let idx = ny * WORLD_W + nx;
-            world.tiles[idx] = TileKind::Plains;
-            world.resource_hp[idx] = 0;
         }
+    };
+    clear_ellipse(world, vxi + 1, vyi - 4, 11.0, 8.0);
+    for lot in &TOWN_PLAN {
+        let cx = vxi + lot.dx;
+        let cy = vyi + lot.dy - lot.footprint as isize;
+        let (rx, ry) = if lot.footprint >= 4 {
+            (9.5, 7.8)
+        } else {
+            (7.6, 6.4)
+        };
+        clear_ellipse(world, cx, cy, rx, ry);
     }
 
-    // 2. Put up the buildings.
+    // 2. Put up the 16 buildings.
     let mut placed: Vec<(&'static str, usize, usize)> = Vec::new();
     for lot in &TOWN_PLAN {
         let x = (vxi + lot.dx).clamp(4, WORLD_W as isize - 5) as usize;
@@ -1506,7 +1678,7 @@ pub fn seed_classic_village(world: &mut World) {
     }
     let home_of = |name: &str| placed.iter().find(|p| p.0 == name).map(|p| (p.1, p.2));
 
-    // 3. Stock the downtown shops.
+    // 3. Stock the town venues with 10 interactive starter items.
     if let Some((hx, hy)) = home_of("Redwood Coffee") {
         place_shop_item(world, hx, hy, 0.35, 0.40, "Hot Coffee", "food",
             "Freshly brewed village espresso", item_coffee_art(), "tool", "none");
@@ -1527,37 +1699,82 @@ pub fn seed_classic_village(world: &mut World) {
         place_shop_item(world, hx, hy, 0.46, 0.52, "Honey Pie", "food",
             "Warm honey lattice pie fresh from the Inn hearth", item_pie_art(), "mascot", "none");
     }
+    if let Some((hx, hy)) = home_of("Antique Shop") {
+        place_shop_item(world, hx, hy, 0.48, 0.58, "Antique Watch", "treasure",
+            "Heirloom brass pocket watch ticking softly", item_watch_art(), "tool", "none");
+    }
+    if let Some((hx, hy)) = home_of("Baseball Field") {
+        place_shop_item(world, hx, hy, 0.50, 0.64, "Baseball Glove", "gear",
+            "Well-oiled leather catcher's mitt", item_glove_art(), "mascot", "none");
+    }
+    if let Some((hx, hy)) = home_of("Elementary School") {
+        place_shop_item(world, hx, hy, 0.50, 0.50, "Chalk & Apple", "food",
+            "Crisp orchard apple left on the teacher's desk", item_apple_art(), "mascot", "none");
+    }
+    if let Some((hx, hy)) = home_of("Loggers Bar") {
+        place_shop_item(world, hx, hy, 0.72, 0.62, "Acoustic Guitar", "instrument",
+            "Worn cedar dreadnought from the Loggers Bar stage", item_guitar_art(), "tool", "none");
+    }
 
-    // 4. Paved streets, laid round the buildings (never under them):
-    //    Main Street extends both ways as a gently curving highway to the map edges,
-    //    west & east perimeter avenues close the loop around 2nd & 3rd Streets (no dead-end cutoffs),
-    //    and a winding south country road leads out through the southern redwoods.
-    let main_y = vyi - 3;
-    let second_y = vyi + 8;
-    let third_y = vyi + 19;
-    paint_road_ew(world, vxi - 32, vxi + 32, main_y);
-    paint_highway(world, vxi - 33, main_y, -1);
-    paint_highway(world, vxi + 33, main_y, 1);
-    paint_road_ew(world, vxi - 23, vxi + 24, second_y);
-    paint_road_ew(world, vxi - 23, vxi + 24, third_y);
-    // West & east perimeter avenues joining Main, 2nd, and 3rd Streets cleanly
-    paint_road_ns(world, vxi - 24, main_y + 2, third_y + 1);
-    paint_road_ns(world, vxi + 23, main_y + 2, third_y + 1);
-    // Interior cross streets
-    paint_road_ns(world, vxi - 13, main_y + 2, third_y - 1);
-    paint_road_ns(world, vxi + 11, main_y + 2, third_y - 1);
-    // Scenic winding south country road continuing past 3rd Street to the map edge
-    paint_south_country_road(world, vxi - 1, third_y + 2);
-    // A driveway from every door (bottom centre of its lot) down to the street in front.
-    for &(_, x, y) in &placed {
-        let (x, y) = (x as isize, y as isize);
-        let street = [main_y, second_y, third_y]
-            .into_iter()
-            .filter(|&s| s > y)
-            .min()
-            .unwrap_or(y + 1);
-        for dy in (y + 1)..street {
-            paint_road_ew(world, x - 1, x, dy);
+    // 4. Road & footpath hierarchy:
+    //    - Main Highway (asphalt, 2 lanes): sweeps gently across downtown to both map edges
+    //    - South Country Road (asphalt, 2 lanes): branches south from downtown past the east side of residential grove
+    //    - Meandering packed DirtPath trails weaving through the hillside, residential grove, and campus
+    let main_y = vyi - 1; // rows 47..=48
+    let south_x = vxi + 11; // cols 91..=92 (clears Ranch House x1=86 & School x0=105)
+    paint_road_ew(world, vxi - 38, vxi + 44, main_y);
+    paint_highway(world, vxi - 39, main_y, -1);
+    paint_highway(world, vxi + 45, main_y, 1);
+    paint_south_country_road(world, south_x, main_y + 2);
+
+    // Central Town Park plaza apron connecting directly to Main Street
+    paint_dirt_path_ew(world, vxi - 4, vxi + 5, main_y - 2);
+    paint_dirt_path_ew(world, vxi - 2, vxi + 3, main_y - 3);
+
+    // North Hillside winding trail: Main Street -> Water Tower & Community Church + ridge link
+    paint_winding_path(world, vxi - 22, main_y - 2, vxi - 24, vyi - 29, -3.5);
+    paint_winding_path(world, vxi + 10, main_y - 2, vxi + 10, vyi - 27, 3.2);
+    paint_winding_path(world, vxi - 23, vyi - 29, vxi + 9, vyi - 27, -2.8);
+
+    // Southwest Residential Grove meandering loop
+    paint_winding_path(world, vxi - 20, main_y + 2, vxi - 22, vyi + 16, -2.4);
+    paint_winding_path(world, vxi - 2, main_y + 2, vxi - 2, vyi + 18, 2.2);
+    paint_winding_path(world, vxi - 22, vyi + 16, vxi - 44, vyi + 23, 2.8);
+    paint_winding_path(world, vxi - 44, vyi + 23, vxi - 20, vyi + 34, -2.6);
+    paint_winding_path(world, vxi - 20, vyi + 34, vxi + 4, vyi + 36, 2.0);
+    paint_winding_path(world, vxi - 2, vyi + 18, vxi + 4, vyi + 36, -2.2);
+    paint_winding_path(world, vxi + 4, vyi + 36, south_x, vyi + 35, 1.4);
+    paint_winding_path(world, vxi - 22, vyi + 16, vxi - 2, vyi + 18, 1.6);
+
+    // Southeast Campus & Rec meandering trail
+    paint_winding_path(world, vxi + 28, main_y + 2, vxi + 29, vyi + 17, 2.4);
+    paint_winding_path(world, south_x + 1, vyi + 17, vxi + 29, vyi + 17, -1.6);
+    paint_winding_path(world, vxi + 29, vyi + 17, vxi + 46, vyi + 33, 3.0);
+    paint_winding_path(world, south_x + 1, vyi + 33, vxi + 46, vyi + 33, 2.2);
+
+    // Short connecting driveway / walkway straight off every building's south edge (`y + 1`)
+    for &(_, ux, uy) in &placed {
+        let (x, y) = (ux as isize, uy as isize);
+        let mut connected = false;
+        for step in 1..=14isize {
+            let ty = y + step;
+            if ty >= WORLD_H as isize - 1 {
+                break;
+            }
+            let t = world.tile(x as usize, ty as usize);
+            let tl = if x > 0 { world.tile((x - 1) as usize, ty as usize) } else { TileKind::Plains };
+            if matches!(t, TileKind::Road | TileKind::DirtPath)
+                || matches!(tl, TileKind::Road | TileKind::DirtPath)
+            {
+                connected = true;
+                break;
+            }
+            paint_dirt_tile(world, x - 1, ty);
+            paint_dirt_tile(world, x, ty);
+        }
+        if !connected {
+            paint_dirt_tile(world, x - 1, y + 1);
+            paint_dirt_tile(world, x, y + 1);
         }
     }
 
@@ -1565,7 +1782,7 @@ pub fn seed_classic_village(world: &mut World) {
 
     world.events.clear();
     world.push_event(
-        "* Town founded — Main Street is open, from the Loggers Bar to the Car Dealership, with the park, school, church, ball field and homes on 2nd and 3rd Streets!"
+        "* Town founded — Redwood Valley stretches across 5 scenic districts, from the hillside Water Tower & Church to Main Street, the Residential Grove, School & Ball Field!"
             .to_string(),
     );
 }
