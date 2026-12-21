@@ -4,10 +4,18 @@ use worldbox_core::{GodPower, World, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 
-/// Zoom that shows the whole map (1.48 fitted the old 160-tile-wide map).
-const FIT_SCALE: f32 = 1.48 * WORLD_SPRITE_W / 1600.0;
-/// Furthest the camera may zoom out: a little past the whole map.
+/// Furthest the camera zooms out on a window it has no size for yet.
 const MAX_SCALE: f32 = 2.20 * WORLD_SPRITE_W / 1600.0;
+
+/// Furthest the camera may zoom out: the map just fills the window (world units per logical
+/// pixel, as `ScalingMode::WindowSize` measures them), so nothing past its edge ever shows.
+fn cover_scale(camera: &Camera) -> f32 {
+    camera
+        .logical_viewport_size()
+        .filter(|v| v.x > 0.0 && v.y > 0.0)
+        .map(|v| (WORLD_SPRITE_W / v.x).min(WORLD_SPRITE_H / v.y))
+        .unwrap_or(MAX_SCALE)
+}
 use crate::{CameraCommand, SandboxRes};
 
 #[inline]
@@ -48,7 +56,7 @@ fn apply_zoom_at_cursor(
     target_scale: f32,
 ) {
     let old_scale = proj.scale;
-    let new_scale = target_scale.clamp(0.18, MAX_SCALE);
+    let new_scale = target_scale.clamp(0.18, cover_scale(camera).max(0.18));
     if (new_scale - old_scale).abs() < f32::EPSILON {
         return;
     }
@@ -113,7 +121,7 @@ pub fn camera_controls(
             CameraCommand::FitWorld => {
                 cam_tf.translation.x = 0.0;
                 cam_tf.translation.y = 0.0;
-                proj.scale = FIT_SCALE;
+                proj.scale = cover_scale(camera);
             }
         }
     }
@@ -157,7 +165,7 @@ pub fn camera_controls(
     if keys.just_pressed(KeyCode::Digit0) {
         cam_tf.translation.x = 0.0;
         cam_tf.translation.y = 0.0;
-        proj.scale = FIT_SCALE;
+        proj.scale = cover_scale(camera);
     }
     if keys.just_pressed(KeyCode::Digit1) {
         sandbox.sim_speed = 1;
@@ -314,9 +322,19 @@ pub fn camera_controls(
         cam_tf.translation.y += drag.y * proj.scale;
     }
 
-    // Keep camera reasonably anchored near the world
-    cam_tf.translation.x = cam_tf.translation.x.clamp(-WORLD_SPRITE_W * 0.55, WORLD_SPRITE_W * 0.55);
-    cam_tf.translation.y = cam_tf.translation.y.clamp(-WORLD_SPRITE_H * 0.55, WORLD_SPRITE_H * 0.55);
+    // Never show past the map's edge: zoomed out no further than the map filling the window,
+    // and the view kept on the map (re-checked every frame, so resizing the window holds too)
+    if let Some(view) = camera.logical_viewport_size().filter(|v| v.x > 0.0 && v.y > 0.0) {
+        proj.scale = proj.scale.min(cover_scale(camera));
+        let half = view * proj.scale * 0.5;
+        let max_x = (WORLD_SPRITE_W * 0.5 - half.x).max(0.0);
+        let max_y = (WORLD_SPRITE_H * 0.5 - half.y).max(0.0);
+        cam_tf.translation.x = cam_tf.translation.x.clamp(-max_x, max_x);
+        cam_tf.translation.y = cam_tf.translation.y.clamp(-max_y, max_y);
+    } else {
+        cam_tf.translation.x = cam_tf.translation.x.clamp(-WORLD_SPRITE_W * 0.55, WORLD_SPRITE_W * 0.55);
+        cam_tf.translation.y = cam_tf.translation.y.clamp(-WORLD_SPRITE_H * 0.55, WORLD_SPRITE_H * 0.55);
+    }
     sandbox.zoom_scale = proj.scale;
 }
 
@@ -358,8 +376,8 @@ pub fn map_pointer_input(
         return;
     };
 
-    let top_guard = if sandbox.show_top_bar { 76.0 } else { 36.0 };
-    let bot_guard = if sandbox.show_dock { 126.0 } else { 42.0 };
+    let top_guard = if sandbox.show_top_bar { 76.0 } else { 0.0 };
+    let bot_guard = if sandbox.show_dock { 126.0 } else { 0.0 };
     if over_ui || cursor.y < top_guard || cursor.y > window.height() - bot_guard {
         sandbox.hover_tile = None;
         clear_drag_if_released(&mut sandbox);

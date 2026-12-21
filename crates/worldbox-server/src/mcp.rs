@@ -14,6 +14,18 @@ use crate::db::{
     DEFAULT_WORLD_ID,
 };
 use crate::sim::{action_from_json, action_to_params_json, WorldManager};
+use worldbox_core::village::residents::{is_resident_name, RESIDENT_USER_ID};
+
+/// The town's own residents' names are theirs: nobody else can take one.
+fn check_name_is_free(name: &str, user_id: &str) -> Result<(), String> {
+    if user_id != RESIDENT_USER_ID && is_resident_name(name) {
+        return Err(format!(
+            "{} already lives in this town; pick another name.",
+            name.trim()
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcRequest {
@@ -187,6 +199,7 @@ async fn dispatch_tool(
                 .chars()
                 .take(32)
                 .collect::<String>();
+            check_name_is_free(&char_name, user_id)?;
             let race = args
                 .get("race")
                 .and_then(Value::as_str)
@@ -268,7 +281,11 @@ async fn dispatch_tool(
             let mut rec = require_owned_character(store, char_id, user_id).await?;
             if let Some(n) = args.get("name").and_then(Value::as_str).map(str::trim) {
                 if !n.is_empty() {
-                    rec.name = n.chars().take(32).collect();
+                    let name: String = n.chars().take(32).collect();
+                    if !name.eq_ignore_ascii_case(&rec.name) {
+                        check_name_is_free(&name, user_id)?;
+                    }
+                    rec.name = name;
                 }
             }
             if let Some(b) = args.get("bio").and_then(Value::as_str) {

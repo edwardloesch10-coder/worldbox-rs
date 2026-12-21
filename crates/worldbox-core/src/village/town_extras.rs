@@ -1,7 +1,7 @@
 //! The rest of the Northern California town: a car dealership on the highway, the town park,
 //! the elementary school, a steel water tower, the ball field, a white steepled church, a
 //! run-down antique shop, a junky single-wide trailer, the loggers' bar, three houses
-//! (a Craftsman bungalow, a yellow cottage and a 1960s ranch house), the Town Hall and the gun
+//! (the Lurves' mansion, a yellow cottage and a 1960s ranch house), the Town Hall and the gun
 //! shop. Each is a 48x48 exterior
 //! plus a 48x48 top-down cutaway interior, drawn with the same `Canvas` as the downtown shops.
 
@@ -1543,144 +1543,191 @@ pub(super) fn loggers_bar_interior() -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Craftsman House (footprint 3): low front gable, deep porch, tapered columns on stone piers
+// Lurve Mansion (footprint 4): the Lurves' white Georgian mansion: a hipped slate roof with two
+// chimneys and dormers, a pediment with the family's gold L, two storeys of tall green-shuttered
+// windows, a columned portico with a balcony over it, and wide stone steps between topiaries
 // ---------------------------------------------------------------------------
-pub(super) fn craftsman_house_exterior() -> String {
-    // 1 outline 2 olive siding 3 siding shadow 4 cream trim 5 trim shadow 6 roof dark
-    // 7 roof mid 8 roof light 9 stone 10 stone dark 11 window bright 12 window glow 13 door
-    // 14 shrub 15 chimney brick
+pub(super) fn mansion_exterior() -> String {
+    // 1 outline 2 cream 3 cream shadow 4 white trim 5 trim shadow 6 roof dark 7 roof mid
+    // 8 roof light 9 window bright 10 window glow 11 shutter green 12 gold 13 stone
+    // 14 stone dark 15 topiary green
     let mut c = Canvas::new(
         48,
         48,
         &[
-            OUTLINE, "#7a8a5a", "#5e6c44", "#efe3c4", "#cbbf9f", "#4a3a30", "#6e5444", "#8e7058",
-            "#8a8478", "#66615a", "#fff3b8", "#eaa944", "#87593a", "#3f7a45", "#a8543a",
+            OUTLINE, "#f1e6cf", "#d2c3a6", "#fbf8f0", "#cfcabd", "#2e3540", "#46505e", "#67727f",
+            "#fff3b8", "#eaa944", "#24493a", "#e2b64c", "#aaa69c", "#7b786f", "#4f7d45",
         ],
     );
-    // Chimney (behind the roof)
-    c.rect(35, 4, 5, 12, 1);
-    c.rect(36, 5, 3, 11, 15);
-    c.hline(34, 40, 4, 1);
-    // Walls
-    c.rect(4, 20, 40, 23, 1);
-    lap_siding(&mut c, 5, 21, 42, 42, 2, 3, 2);
-    // Main front gable: wide eaves, shingled gable, attic vent window
-    front_gable(&mut c, 23, 7, 21, 23, 1, 7, 2);
-    for y in (10..21isize).step_by(2) {
-        recolor(&mut c, 3, y, 44, y, 2, 3);
+    // Two stone chimneys behind the roof
+    for x in [7isize, 36] {
+        c.rect(x - 1, 1, 7, 3, 1);
+        c.hline(x, x + 4, 2, 13);
+        c.rect(x, 4, 5, 6, 1);
+        c.rect(x + 1, 4, 3, 6, 13);
+        c.vline(x + 3, 4, 9, 14);
     }
-    c.rect(18, 14, 12, 5, 1);
-    c.rect(19, 15, 10, 3, 12);
-    c.vline(22, 15, 17, 1);
-    c.vline(25, 15, 17, 1);
-    // Knee braces under the eaves
-    for (x, dx) in [(3isize, 1isize), (44, -1)] {
-        c.set(x, 22, 4);
-        c.set(x + dx, 22, 4);
-        c.set(x + dx, 23, 4);
+    // Hipped slate roof, with a dormer either side
+    c.shingled_roof(24, 6, 16, 15, 23, 1, 6, 7, 8, 4);
+    for x in [9isize, 33] {
+        c.hline(x + 2, x + 3, 8, 1);
+        c.hline(x + 1, x + 4, 9, 1);
+        c.hline(x + 2, x + 3, 9, 4);
+        c.rect(x, 10, 6, 5, 1);
+        c.rect(x + 1, 10, 4, 4, 4);
+        c.rect(x + 2, 11, 2, 3, 10);
+        c.hline(x + 2, x + 3, 11, 9);
     }
-    // Porch roof across the front
-    c.rect(1, 23, 46, 4, 1);
-    c.hline(2, 45, 24, 8);
-    c.hline(2, 45, 25, 7);
-    c.hline(1, 46, 26, 4);
-    // Windows either side of the door: craftsman upper sashes
-    for x in [8isize, 30] {
-        c.rect(x, 29, 10, 9, 1);
-        c.rect(x + 1, 30, 8, 7, 12);
-        c.rect(x + 1, 30, 8, 3, 11);
-        c.hline(x + 1, x + 8, 33, 4);
-        for k in [3isize, 6] {
-            c.vline(x + k, 30, 32, 4);
-        }
-        c.rect(x, 29, 10, 1, 1);
+    // The house: two storeys of cream stucco, a cornice under the roof, a belt course between
+    // the floors and white quoins up the corners
+    c.rect(2, 17, 44, 27, 1);
+    c.rect(3, 18, 42, 25, 2);
+    c.vline(44, 18, 42, 3);
+    c.hline(3, 44, 18, 4);
+    c.hline(3, 44, 19, 5);
+    c.hline(3, 44, 30, 4);
+    c.hline(3, 44, 31, 5);
+    for y in (21..42isize).step_by(3) {
+        c.rect(3, y, 2, 2, 4);
+        c.rect(43, y, 2, 2, 4);
     }
-    // Front door with a row of lights
-    c.rect(20, 28, 8, 15, 1);
-    c.rect(21, 29, 6, 14, 13);
-    c.rect(21, 30, 6, 2, 11);
-    c.vline(23, 30, 31, 1);
-    c.vline(25, 30, 31, 1);
-    c.set(25, 36, 12);
-    // Tapered porch columns on stone piers
-    for x in [2isize, 42] {
-        c.rect(x + 1, 27, 2, 4, 4);
-        c.rect(x, 31, 4, 4, 4);
-        c.vline(x + 3, 27, 34, 5);
-        c.rect(x - 1, 35, 6, 9, 1);
-        c.rect(x, 36, 4, 7, 9);
-        c.hline(x, x + 3, 38, 10);
-        c.hline(x, x + 3, 41, 10);
-        c.vline(x + 2, 36, 37, 10);
-        c.vline(x + 1, 39, 40, 10);
+    // Pediment over the middle, with the Lurves' gold L in it
+    front_gable(&mut c, 23, 9, 18, 10, 1, 4, 2);
+    c.hline(13, 34, 18, 4);
+    c.circle(23.5, 14.5, 2.8, 2.4, 1);
+    c.circle(23.5, 14.5, 2.0, 1.6, 12);
+    c.text(23, 13, "L", 1);
+    // Tall green-shuttered windows: four upstairs, two down
+    for (x, y, h) in [(7isize, 21isize, 8isize), (14, 21, 8), (29, 21, 8), (36, 21, 8), (7, 32, 9), (36, 32, 9)] {
+        glow_window(&mut c, x, y, 5, h, 1, 4, 9, 10);
+        c.vline(x - 1, y, y + h - 1, 11);
+        c.vline(x + 5, y, y + h - 1, 11);
     }
-    // Porch rail, porch floor, stone steps
-    for (x0, x1) in [(7isize, 18isize), (29, 40)] {
-        c.hline(x0, x1, 38, 4);
-        for x in (x0..=x1).step_by(2) {
-            c.vline(x, 39, 42, 5);
-        }
+    // French doors onto the balcony
+    c.rect(20, 21, 8, 8, 1);
+    c.rect(21, 22, 6, 7, 4);
+    c.rect(22, 23, 4, 6, 10);
+    c.rect(22, 23, 4, 2, 9);
+    // Portico: a balustered balcony on an entablature, on four white columns
+    c.hline(13, 34, 25, 1);
+    c.hline(14, 33, 26, 4);
+    for x in (14..=33isize).step_by(2) {
+        c.vline(x, 27, 28, 4);
     }
-    c.rect(1, 43, 46, 2, 1);
-    c.hline(2, 45, 43, 13);
-    c.rect(18, 44, 12, 2, 9);
-    c.hline(18, 29, 46, 1);
-    c.hline(18, 29, 45, 10);
-    // Shrubs
-    for sx in [12.0f32, 35.0] {
-        c.circle(sx, 44.0, 3.0, 2.0, 1);
-        c.circle(sx, 44.0, 2.2, 1.4, 14);
+    c.rect(13, 29, 22, 3, 1);
+    c.hline(14, 33, 30, 4);
+    for x in (15..=32isize).step_by(3) {
+        c.set(x, 31, 12);
+    }
+    // The front door: green double doors with gold knobs under a fanlight
+    c.rect(21, 32, 6, 11, 1);
+    c.rect(22, 33, 4, 10, 11);
+    c.rect(22, 33, 4, 2, 9);
+    c.hline(22, 25, 35, 1);
+    c.set(23, 38, 12);
+    c.set(24, 38, 12);
+    for x in [15isize, 19, 27, 31] {
+        c.rect(x - 1, 32, 4, 11, 1);
+        c.vline(x, 32, 42, 4);
+        c.vline(x + 1, 32, 42, 5);
+        c.hline(x - 1, x + 2, 32, 4);
+    }
+    // Wide stone steps
+    c.rect(12, 43, 24, 2, 13);
+    c.hline(12, 35, 43, 14);
+    c.rect(10, 45, 28, 2, 13);
+    c.hline(10, 37, 45, 14);
+    c.hline(10, 37, 47, 1);
+    // Clipped topiaries in stone urns at the corners
+    for x in [5.0f32, 42.0] {
+        c.circle(x, 42.0, 3.2, 3.0, 1);
+        c.circle(x, 42.0, 2.4, 2.2, 15);
+        c.rect(x as isize - 2, 45, 5, 2, 1);
+        c.hline(x as isize - 1, x as isize + 1, 45, 13);
     }
     c.encode()
 }
 
-pub(super) fn craftsman_house_interior() -> String {
-    let mut c = make_interior_shell_48(
+pub(super) fn mansion_interior() -> String {
+    // 1 dark wall 2 burgundy damask 3 white wainscot 4 marble light 5 marble dark 6 gold
+    // 7 velvet red 8 piano black 9 stair stone 10 dark wood 11 fire orange 12 lamp yellow
+    // 13 palm green 14 portrait skin 15 white
+    let mut c = Canvas::new(
+        48,
+        48,
         &[
-            "#2a1f1a", "#a8b48a", "#7a5034", "#c08850", "#b27c48", "#5a3a24", "#6e3e22",
-            "#8a8478", "#f29a3a", "#ffd860", "#5e6c44", "#e6d8b0", "#8e4a2a", "#3f7a45",
-            "#e8b860",
+            "#241a1a", "#7a2430", "#efe8da", "#e0d9cc", "#d3ccbe", "#e2b64c", "#a33040",
+            "#2b2b33", "#bdb6a8", "#5a3a24", "#f29a3a", "#ffd860", "#3f7a45", "#d9a77c",
+            "#fbf8f0",
         ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
     );
-    // River-rock fireplace with a fire, built-in bookcases either side
-    c.rect(18, 0, 12, 10, 1);
-    c.rect(19, 1, 10, 8, 8);
-    for (x, y) in [(20isize, 2isize), (24, 1), (27, 3), (19, 6), (28, 7)] {
-        c.set(x, y, 7);
+    // Burgundy damask walls flecked with gold, over a white wainscot
+    c.rect(0, 0, 48, 48, 1);
+    c.rect(2, 2, 44, 4, 2);
+    for x in (3..45isize).step_by(4) {
+        c.set(x, 3, 6);
+        c.set(x + 2, 5, 6);
     }
-    c.rect(21, 4, 6, 5, 1);
-    c.rect(22, 6, 4, 3, 9);
-    c.rect(23, 7, 2, 2, 10);
-    for x0 in [8isize, 32] {
-        c.rect(x0, 1, 8, 7, 6);
-        for (i, x) in (x0 + 1..x0 + 7).enumerate() {
-            c.vline(x, 2, 3, [12u8, 13, 14, 11, 15, 12][i]);
-            c.vline(x, 5, 6, [14u8, 11, 12, 13, 12, 15][i]);
+    c.rect(2, 6, 44, 2, 3);
+    c.hline(2, 45, 8, 1);
+    // Chequered marble floor, and the doorway
+    for y in 9..46isize {
+        for x in 2..46isize {
+            c.set(x, y, if ((x - 2) / 3 + (y - 9) / 3) % 2 == 0 { 4 } else { 5 });
         }
     }
-    // Rug, leather sofa and a pair of Morris chairs round the hearth
-    c.rect(14, 14, 20, 11, 11);
-    c.stroke_rect(15, 15, 18, 9, 12);
-    c.rect(16, 27, 16, 5, 1);
-    c.rect(17, 28, 14, 3, 13);
-    c.hline(17, 30, 28, 6);
-    for x in [7isize, 36] {
-        c.rect(x, 14, 6, 6, 1);
-        c.rect(x + 1, 15, 4, 4, 13);
+    c.rect(20, 46, 8, 2, 4);
+    c.rect(19, 45, 1, 3, 1);
+    c.rect(28, 45, 1, 3, 1);
+    // The grand staircase sweeping down from the back wall between gold banisters
+    for (i, y) in (9..18isize).enumerate() {
+        let half = 4 + i as isize / 2;
+        c.hline(23 - half, 24 + half, y, if y % 2 == 0 { 9 } else { 15 });
+        c.set(22 - half, y, 6);
+        c.set(25 + half, y, 6);
     }
-    // Lamp, plant, dining table with chairs
-    c.circle(43.0, 23.0, 2.0, 2.0, 15);
-    c.circle(4.5, 23.5, 2.2, 2.2, 14);
-    c.rect(32, 35, 11, 6, 1);
-    c.rect(33, 36, 9, 4, 6);
-    for (x, y) in [(34isize, 33isize), (39, 33), (34, 41), (39, 41)] {
-        c.rect(x, y, 2, 2, 3);
+    c.rect(13, 17, 2, 2, 10);
+    c.rect(33, 17, 2, 2, 10);
+    // Grandfather Don Lurve's portrait in a gold frame, and the marble fireplace
+    c.rect(5, 1, 8, 7, 6);
+    c.rect(6, 2, 6, 5, 10);
+    c.hline(7, 10, 2, 15);
+    c.circle(8.5, 3.8, 1.5, 1.2, 14);
+    c.rect(7, 5, 4, 2, 1);
+    c.set(8, 5, 15);
+    c.rect(35, 1, 9, 8, 1);
+    c.rect(36, 2, 7, 6, 15);
+    c.rect(37, 4, 5, 4, 1);
+    c.rect(38, 5, 3, 3, 11);
+    c.set(39, 5, 12);
+    c.set(39, 2, 6);
+    // Lamps on side tables at the foot of the stairs
+    for x in [9isize, 37] {
+        c.rect(x, 11, 3, 3, 10);
+        c.set(x + 1, 12, 12);
+    }
+    // A grand piano and its bench
+    c.rect(4, 29, 11, 9, 1);
+    c.rect(5, 30, 9, 7, 8);
+    c.circle(9.5, 37.5, 4.0, 2.0, 8);
+    c.hline(5, 13, 30, 15);
+    for x in (6..13isize).step_by(2) {
+        c.set(x, 30, 1);
+    }
+    c.rect(7, 26, 5, 2, 10);
+    // Red velvet sofas facing each other across a low table
+    for y in [21isize, 33] {
+        c.rect(33, y, 11, 4, 1);
+        c.rect(34, y + 1, 9, 2, 7);
+    }
+    c.rect(35, 27, 7, 4, 1);
+    c.rect(36, 28, 5, 2, 10);
+    c.hline(36, 40, 28, 6);
+    // Potted palms in the corners
+    for (x, y) in [(4.5f32, 12.0f32), (43.5, 12.0), (4.5, 42.5), (43.5, 42.5)] {
+        c.circle(x, y, 2.4, 2.4, 1);
+        c.circle(x, y, 1.8, 1.8, 13);
+        c.set(x as isize, y as isize, 10);
     }
     c.encode()
 }
@@ -2260,8 +2307,8 @@ mod tests {
             old_trailer_interior(),
             loggers_bar_exterior(),
             loggers_bar_interior(),
-            craftsman_house_exterior(),
-            craftsman_house_interior(),
+            mansion_exterior(),
+            mansion_interior(),
             yellow_cottage_exterior(),
             yellow_cottage_interior(),
             ranch_house_exterior(),
@@ -2290,6 +2337,8 @@ mod tests {
             ("town_hall_interior", town_hall_interior()),
             ("gun_shop_exterior", gun_shop_exterior()),
             ("gun_shop_interior", gun_shop_interior()),
+            ("mansion_exterior", mansion_exterior()),
+            ("mansion_interior", mansion_interior()),
         ] {
             let p = parse_pixel_art(&art, MAX_STRUCT_ART_DIM).unwrap();
             let s = 8;

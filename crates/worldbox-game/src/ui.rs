@@ -161,7 +161,10 @@ pub fn setup_ui(mut commands: Commands) {
         })
         .with_children(|root| {
             // ---- COMPACT UI COLLAPSE TOGGLE STRIP (sits flush left of 'Spawn your agent here' CTA on top row) ----
+            // Hidden: the town is shown without the editor's toolbars (as are the top bar, the
+            // zoom controls and the god-powers dock, see `SandboxRes::show_top_bar`/`show_dock`).
             root.spawn(Node {
+                display: Display::None,
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::FlexEnd,
                 align_items: AlignItems::Center,
@@ -273,12 +276,18 @@ pub fn setup_ui(mut commands: Commands) {
             });
 
             // ---- MIDDLE OVERLAYS (Left: Event Log + Villager Chat, Right: Inspector) ----
+            // With the toolbars hidden these sit at the top; the extra top padding keeps the
+            // Inspector clear of the page's 'Spawn your agent here' button (top right, 10-40px).
             root.spawn(Node {
                 width: Val::Percent(100.0),
                 flex_grow: 1.0,
                 justify_content: JustifyContent::SpaceBetween,
                 align_items: AlignItems::FlexStart,
-                padding: UiRect::vertical(Val::Px(8.0)),
+                padding: UiRect {
+                    top: Val::Px(34.0),
+                    bottom: Val::Px(8.0),
+                    ..default()
+                },
                 ..default()
             })
             .with_children(|mid| {
@@ -525,7 +534,9 @@ pub fn setup_ui(mut commands: Commands) {
             });
 
             // ---- EXCALIDRAW-STYLE BOTTOM-LEFT HAND & ZOOM CONTROLS ----
+            // Hidden (see the toggle strip above); scroll, pinch, +/- and 0 still zoom.
             root.spawn(Node {
+                display: Display::None,
                 width: Val::Percent(100.0),
                 justify_content: JustifyContent::FlexStart,
                 align_items: AlignItems::Center,

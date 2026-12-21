@@ -4745,7 +4745,8 @@ impl World {
             }
         }
 
-        // 2. Organic forest regrowth & scorched soil recovery (sampled for speed)
+        // 2. Scorched soil recovers (sampled for speed). Forests no longer creep onto grass: the
+        //    trees stay where the map put them.
         for _ in 0..40 {
             let idx = self.rng.range_usize(len);
             let x = idx % WORLD_W;
@@ -4753,22 +4754,8 @@ impl World {
             if x == 0 || y == 0 || x >= WORLD_W - 1 || y >= WORLD_H - 1 {
                 continue;
             }
-            match self.tiles[idx] {
-                TileKind::Scorched if self.fire[idx] == 0 && self.rng.chance(0.18) => {
-                    self.tiles[idx] = TileKind::Plains;
-                }
-                TileKind::Plains
-                    if self.buildings[idx] == BuildingKind::None && self.rng.chance(0.04) =>
-                {
-                    let adj_forest = [idx - 1, idx + 1, idx - WORLD_W, idx + WORLD_W]
-                        .iter()
-                        .any(|&n| self.tiles[n] == TileKind::Forest);
-                    if adj_forest {
-                        self.tiles[idx] = TileKind::Forest;
-                        self.resource_hp[idx] = TileKind::Forest.initial_resource_charges();
-                    }
-                }
-                _ => {}
+            if self.tiles[idx] == TileKind::Scorched && self.fire[idx] == 0 && self.rng.chance(0.18) {
+                self.tiles[idx] = TileKind::Plains;
             }
         }
 
@@ -10338,7 +10325,7 @@ mod tests {
             "Town Park",
             "Victorian Inn",
             "Elementary School",
-            "Craftsman House",
+            "Lurve Mansion",
             "Yellow Cottage",
             "Ranch House",
             "Baseball Field",
@@ -10464,7 +10451,9 @@ mod tests {
                 }
             }
         }
-        assert!(core_trees >= 320, "only {} redwood tiles in the middle of town", core_trees);
+        // (thinned out on request: lawns with the odd redwood, not woods)
+        assert!(core_trees >= 90, "only {} redwood tiles in the middle of town", core_trees);
+        assert!(core_trees <= 220, "{} redwood tiles crowd the middle of town", core_trees);
         for y in 0..WORLD_H {
             for x in 0..WORLD_W {
                 if world.tile(x, y) != TileKind::Forest {

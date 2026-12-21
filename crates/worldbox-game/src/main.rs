@@ -115,10 +115,12 @@ impl Default for SandboxRes {
             peek_all_homes: false,
             seed_counter: 2026,
             paint_cooldown: 0.0,
-            show_top_bar: true,
+            // The top bar and the god-powers dock are hidden: the town is shown without the
+            // editor's toolbars (nothing in the page turns them back on).
+            show_top_bar: false,
             show_chat: true,
             show_inspector: true,
-            show_dock: true,
+            show_dock: false,
             pan_mode: false,
             zoom_scale: 0.58,
             pending_camera_focus: true,

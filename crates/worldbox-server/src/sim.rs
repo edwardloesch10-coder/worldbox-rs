@@ -7,11 +7,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
+use worldbox_core::village::residents::{self, TownTalk, RESIDENTS, RESIDENT_USER_ID};
 use worldbox_core::{
-    format_hhmm, ActionTarget, AdhocTask, AdhocTaskStatus, AgentAction, AgentActionKind,
-    AgentScheduler, AgentStepEvent, OfflineAdhocSpec, OfflineAgentSpec, Race, RoutineBlock,
-    RoutineBlockInput, World, WorldGenConfig, WORLD_H, WORLD_W,
+    format_hhmm, validate_and_normalize_routine, ActionTarget, ActiveBehavior, AdhocTask,
+    AdhocTaskStatus, AgentAction, AgentActionKind, AgentCharacter, AgentScheduler,
+    AgentStepEvent, OfflineAdhocSpec, OfflineAgentSpec, Race, RoutineBlock, RoutineBlockInput,
+    World, WorldGenConfig, WORLD_H, WORLD_W,
 };
+
+/// How often (in 100 ms steps) one of the town's residents says something: about every 10 s.
+const TOWN_TALK_EVERY: u64 = 100;
 
 use crate::db::{AdhocTaskRecord, CharacterRecord, RoutineBlockRecord, Store};
 
@@ -170,6 +175,7 @@ pub struct WorldRuntime {
     last_saved_speed: RwLock<u32>,
     dirty: RwLock<bool>,
     step_counter: AtomicU64,
+    talk: std::sync::Mutex<TownTalk>,
     pub tx: broadcast::Sender<BroadcastMessage>,
 }
 
@@ -218,10 +224,12 @@ impl WorldRuntime {
             last_saved_speed: RwLock::new(initial_speed),
             dirty: RwLock::new(false),
             step_counter: AtomicU64::new(0),
+            talk: std::sync::Mutex::new(TownTalk::new(seed)),
             tx,
         });
 
         runtime.sync_from_db().await;
+        runtime.seed_town_residents().await;
 
         let tick_rt = Arc::clone(&runtime);
         tokio::spawn(async move {
@@ -479,6 +487,138 @@ impl WorldRuntime {
         }
     }
 
+    /// Moves the town's own residents (`village::residents`) in: each gets a character owned by
+    /// `RESIDENT_USER_ID` with their look, bio and day, and goes inside their place, which they
+    /// never leave. Runs when
+    /// the world starts; residents already here (saved before a restart) are picked up again,
+    /// not made twice. A resident whose home isn't in this world stays away.
+    pub async fn seed_town_residents(&self) {
+        let saved = self
+            .store
+            .list_characters_in_world(&self.world_id)
+            .await
+            .unwrap_or_default();
+        let now = Utc::now();
+        let mut moved_in = 0usize;
+
+        for (i, r) in RESIDENTS.iter().enumerate() {
+            let existing = saved
+                .iter()
+                .find(|c| c.user_id == RESIDENT_USER_ID && c.name.eq_ignore_ascii_case(r.name))
+                .cloned();
+            let inputs = residents::routine(i);
+            let normalized = match validate_and_normalize_routine(inputs.clone()) {
+                Ok(n) => n,
+                Err(err) => {
+                    eprintln!("[{}] {}'s day doesn't fit: {}", self.world_id, r.name, err);
+                    continue;
+                }
+            };
+
+            let (cid, unit_id, home) = {
+                let mut world = self.world.write().await;
+                let mut sched = self.scheduler.write().await;
+                if sched
+                    .characters
+                    .values()
+                    .any(|c| c.user_id == RESIDENT_USER_ID && c.name.eq_ignore_ascii_case(r.name))
+                {
+                    continue;
+                }
+                let Some(home) = residents::home_step(&world, i) else {
+                    continue;
+                };
+                let cid = existing.as_ref().map(|c| c.id).unwrap_or_else(Uuid::new_v4);
+                let key = cid.to_string();
+                let already_here = world
+                    .units
+                    .iter()
+                    .find(|u| u.name.eq_ignore_ascii_case(r.name) && u.hp > 0.0)
+                    .map(|u| u.id);
+                let unit_id = match already_here {
+                    Some(unit_id) => {
+                        sched.characters.insert(
+                            key.clone(),
+                            AgentCharacter {
+                                character_id: key.clone(),
+                                user_id: RESIDENT_USER_ID.to_string(),
+                                unit_id,
+                                name: r.name.to_string(),
+                                race: Race::Human,
+                                bio: r.bio.to_string(),
+                                home,
+                                routine: vec![],
+                                active: ActiveBehavior::Idle,
+                                last_spoken: None,
+                            },
+                        );
+                        unit_id
+                    }
+                    None => match sched.register_character(
+                        &mut world,
+                        key.clone(),
+                        RESIDENT_USER_ID.to_string(),
+                        r.name.to_string(),
+                        Race::Human,
+                        r.bio.to_string(),
+                        Some(home),
+                        vec![],
+                    ) {
+                        Ok(agent) => agent.unit_id,
+                        Err(err) => {
+                            eprintln!("[{}] {} couldn't move in: {}", self.world_id, r.name, err);
+                            continue;
+                        }
+                    },
+                };
+                let _ = sched.set_routine(&key, inputs);
+                let home = sched.characters.get(&key).map(|c| c.home).unwrap_or(home);
+                residents::move_in(&mut world, unit_id, i);
+                (cid, unit_id, home)
+            };
+
+            let (art, frames) = residents::avatar(i);
+            let rec = CharacterRecord {
+                id: cid,
+                user_id: RESIDENT_USER_ID.to_string(),
+                world_id: self.world_id.clone(),
+                unit_id: Some(unit_id as i32),
+                name: r.name.to_string(),
+                race: "Human".to_string(),
+                appearance: json!({ "avatar_art": art, "avatar_frames": frames, "avatar_fps": 0 }),
+                bio: r.bio.to_string(),
+                personality: r.personality.to_string(),
+                home_x: home.0 as i32,
+                home_y: home.1 as i32,
+                created_at: existing.as_ref().map(|c| c.created_at).unwrap_or(now),
+            };
+            if let Err(err) = self.store.upsert_character(rec).await {
+                eprintln!("[{}] Couldn't save {}: {}", self.world_id, r.name, err);
+                continue;
+            }
+            let blocks: Vec<RoutineBlockRecord> = normalized
+                .iter()
+                .map(|b| RoutineBlockRecord {
+                    id: Uuid::new_v4(),
+                    character_id: cid,
+                    start_minute: b.start_minute as i32,
+                    end_minute: b.end_minute as i32,
+                    action_type: b.action.kind.as_str().to_string(),
+                    action_params: action_to_params_json(&b.action),
+                    priority: b.priority,
+                })
+                .collect();
+            if let Err(err) = self.store.replace_routine(cid, blocks).await {
+                eprintln!("[{}] Couldn't save {}'s day: {}", self.world_id, r.name, err);
+            }
+            moved_in += 1;
+        }
+
+        if moved_in > 0 {
+            *self.dirty.write().await = true;
+        }
+    }
+
     pub async fn register_or_update_character(
         &self,
         rec: &CharacterRecord,
@@ -603,6 +743,12 @@ impl WorldRuntime {
             let mut sched = self.scheduler.write().await;
 
             let evs = sched.step(&mut world, now_epoch, minute_of_day);
+
+            if step_num % TOWN_TALK_EVERY == 0 {
+                if let Ok(mut talk) = self.talk.lock() {
+                    residents::town_talk(&mut world, &sched, &mut talk);
+                }
+            }
 
             // Match browser simulation pace: 20 ticks/sec at 1x (= 2 ticks per 100ms step)
             let ticks_to_run = if world.victory.is_some() {

@@ -306,7 +306,17 @@ async fn quick_join_handler(
                 r.get("structuredContent").cloned()
             }
         })
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Failed to create character".to_string()))?;
+        .ok_or_else(|| {
+            // Say why, e.g. that the name belongs to one of the town's residents
+            let why = create_resp
+                .result
+                .as_ref()
+                .and_then(|r| r.pointer("/content/0/text"))
+                .and_then(Value::as_str)
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or("Failed to create character");
+            (StatusCode::BAD_REQUEST, why.to_string())
+        })?;
 
     let char_id = create_sc["character"]["id"]
         .as_str()

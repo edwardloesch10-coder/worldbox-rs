@@ -858,7 +858,23 @@ impl AgentScheduler {
                 .cloned();
 
             if let Some(block) = matched_block {
-                let target_tile = resolve_action_target(world, &block.action.target, home);
+                // The town's own residents never leave their place (they're kept inside it);
+                // everyone else heads for wherever the routine says.
+                let resident = if self.characters[&char_id].user_id
+                    == crate::village::residents::RESIDENT_USER_ID
+                {
+                    crate::village::residents::resident_index(&name)
+                } else {
+                    None
+                };
+                let kept_in = match resident {
+                    Some(ri) => crate::village::residents::steer(world, unit_id, ri),
+                    None => None,
+                };
+                let target_tile = match kept_in {
+                    Some(door) => door,
+                    None => resolve_action_target(world, &block.action.target, home),
+                };
                 set_unit_target(world, self.characters[&char_id].unit_id, target_tile);
 
                 let already_in_block = matches!(

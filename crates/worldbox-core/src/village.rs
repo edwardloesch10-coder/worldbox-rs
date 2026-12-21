@@ -8,6 +8,8 @@
 //! shops are stocked with crisp 16x16 interactive items on walkable Ground floor cells.
 
 pub mod decor;
+mod resident_art;
+pub mod residents;
 mod town_extras;
 use town_extras as te;
 
@@ -1516,16 +1518,20 @@ fn dress_the_town(world: &mut World, vx: isize, vy: isize) {
     put(world, PicnicTable, &[(44, 24), (47, 22)]);
     put(world, Bench, &[(34, 23), (53, 23), (62, 23)]);
 
-    // The houses: picket-fenced front yards with flower beds and mailboxes for the cottage and
-    // the Craftsman bungalow; shrubs and a mailbox at the ranch house.
+    // The houses: a picket-fenced front yard with flower beds and a mailbox for the cottage;
+    // a clipped hedge across the front of the Lurve Mansion's grounds, lamps either side of its
+    // walk, a mailbox by the gate and flower beds by its steps; shrubs and a mailbox at the ranch house.
     yard_fence(world, vx - 24, vx - 15, vy + 15, vy + 23);
     rect(world, FlowerBed, -23, 21, -22, 22);
     rect(world, FlowerBed, -17, 21, -16, 22);
     put(world, Mailbox, &[(-21, 24)]);
-    yard_fence(world, vx - 41, vx - 32, vy + 17, vy + 25);
-    rect(world, FlowerBed, -40, 23, -39, 24);
-    rect(world, FlowerBed, -34, 23, -33, 24);
-    put(world, Mailbox, &[(-38, 26)]);
+    for dx in (-44..=-28).filter(|dx| !(-39..=-34).contains(dx)) {
+        put(world, Bush, &[(dx, 26)]);
+    }
+    put(world, LampPost, &[(-39, 26), (-34, 26)]);
+    put(world, Mailbox, &[(-41, 27)]);
+    rect(world, FlowerBed, -43, 23, -40, 24);
+    rect(world, FlowerBed, -33, 23, -30, 24);
     put(world, Bush, &[(13, 24), (18, 24)]);
     put(world, Mailbox, &[(17, 25)]);
 
@@ -1610,7 +1616,7 @@ fn plant_town_redwoods(world: &mut World, vx: isize, vy: isize) {
             let h = h ^ (h >> 32);
             let (x, y) = (cx + (h & 1) as isize, cy + ((h >> 1) & 1) as isize);
             let grove = crate::world::fbm(x as f32 * 0.075 + 17.0, y as f32 * 0.075 + 4.0, seed ^ 0x6E_D600D);
-            let in_grove = grove > 0.58 && (h >> 8) % 2 == 0;
+            let in_grove = grove > 0.64 && (h >> 8) % 2 == 0;
             let mut near_lane = false;
             'look: for ny in y - 3..=y + 3 {
                 for nx in x - 3..=x + 3 {
@@ -1620,8 +1626,8 @@ fn plant_town_redwoods(world: &mut World, vx: isize, vy: isize) {
                     }
                 }
             }
-            let by_lane = near_lane && (h >> 16) % 6 == 0;
-            let in_town = (x - vx).abs() <= 48 && (y - vy).abs() <= 36 && (h >> 24) % 5 == 0;
+            let by_lane = near_lane && (h >> 16) % 12 == 0;
+            let in_town = (x - vx).abs() <= 48 && (y - vy).abs() <= 36 && (h >> 24) % 16 == 0;
             if (in_grove || by_lane || in_town) && can_stand(world, x, y) {
                 let idx = y as usize * WORLD_W + x as usize;
                 world.tiles[idx] = TileKind::Forest;
@@ -1790,7 +1796,7 @@ const TOWN_PLAN: [Lot; 18] = [
     Lot { name: "Water Tower", dx: 36, dy: -14, footprint: 4, exterior: te::water_tower_exterior, interior: te::water_tower_interior },
     Lot { name: "Elementary School", dx: 38, dy: 19, footprint: 4, exterior: te::school_exterior, interior: te::school_interior },
     Lot { name: "Baseball Field", dx: 58, dy: 21, footprint: 4, exterior: te::baseball_field_exterior, interior: te::baseball_field_interior },
-    Lot { name: "Craftsman House", dx: -36, dy: 22, footprint: 3, exterior: te::craftsman_house_exterior, interior: te::craftsman_house_interior },
+    Lot { name: "Lurve Mansion", dx: -36, dy: 21, footprint: 4, exterior: te::mansion_exterior, interior: te::mansion_interior },
     Lot { name: "Yellow Cottage", dx: -19, dy: 19, footprint: 3, exterior: te::yellow_cottage_exterior, interior: te::yellow_cottage_interior },
     Lot { name: "Ranch House", dx: 16, dy: 23, footprint: 3, exterior: te::ranch_house_exterior, interior: te::ranch_house_interior },
     Lot { name: "Old Trailer", dx: -58, dy: 33, footprint: 3, exterior: te::old_trailer_exterior, interior: te::old_trailer_interior },
@@ -1843,7 +1849,7 @@ pub fn seed_classic_village(world: &mut World) {
             if r >= edge {
                 continue;
             }
-            let thicket = r > 0.30
+            let thicket = r > 0.50
                 && crate::world::fbm(x as f32 * 0.16 + 41.0, y as f32 * 0.16 + 3.0, seed ^ 0x6_80FE) > 0.62;
             let idx = y as usize * WORLD_W + x as usize;
             let new = if thicket { TileKind::Forest } else { TileKind::Plains };
@@ -1950,7 +1956,7 @@ pub fn seed_classic_village(world: &mut World) {
     );
     // Front walks down to the lane: houses, school, ball field; the trailer's door step.
     paint_walk(world, dirt, &[at(-20, 20), at(-20, 26)]);
-    paint_walk(world, dirt, &[at(-37, 23), at(-37, 28)]);
+    paint_walk(world, dirt, &[at(-37, 22), at(-37, 28)]);
     paint_walk(world, dirt, &[at(15, 24), at(15, 26)]);
     paint_walk(world, dirt, &[at(37, 20), at(37, 26)]);
     paint_walk(world, dirt, &[at(57, 22), at(57, 25)]);
@@ -1994,4 +2000,91 @@ pub fn seed_classic_village(world: &mut World) {
         "* Town founded — Main Street runs down from the highway to the town square and its park, with the Town Hall, the inn and the church round it and the gun shop out on the highway; the lane south of the square winds west past the houses to the old trailer and east to the school and the ball field!"
             .to_string(),
     );
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use crate::world::{TileKind, World, WorldGenConfig, WORLD_H, WORLD_W};
+
+    /// Redwoods (2x2 cells with a tree) in the middle of town, the cells there, and the trees in
+    /// the town's whole box.
+    fn trees_in_town(world: &World) -> (usize, usize, usize) {
+        let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize + 1);
+        let (mut core, mut meadow, mut cells) = (0, 0, 0);
+        for cy in (0..WORLD_H as isize).step_by(2) {
+            for cx in (0..WORLD_W as isize).step_by(2) {
+                let (dx, dy) = (cx - vx, cy - vy);
+                if dx.abs() > 64 || dy.abs() > 42 {
+                    continue;
+                }
+                let tree = (0..2).any(|oy| (0..2).any(|ox| world.tile((cx + ox) as usize, (cy + oy) as usize) == TileKind::Forest));
+                let in_core = dx.abs() <= 48 && dy.abs() <= 34;
+                if in_core {
+                    cells += 1;
+                }
+                if tree {
+                    meadow += 1;
+                    if in_core {
+                        core += 1;
+                    }
+                }
+            }
+        }
+        (core, cells, meadow)
+    }
+
+    /// Whatever the seed, no redwood stands on a building's lot or hangs over the highway or
+    /// Main Street (a crown reaches ~5 tiles above its trunk and a tile either side).
+    #[test]
+    fn no_redwood_on_a_lot_or_over_a_street() {
+        for seed in [7u64, 11, 42, 1234, 99999, 31337] {
+            let w = World::generate_empty_with_config(seed, &WorldGenConfig::classic());
+            let lots: Vec<_> = w
+                .custom_structures
+                .iter()
+                .filter_map(|cs| crate::world::custom_structure_tile_rect(cs.x, cs.y, cs.footprint).map(|r| (cs.name.clone(), r)))
+                .collect();
+            for y in 0..WORLD_H {
+                for x in 0..WORLD_W {
+                    if w.tile(x, y) != TileKind::Forest {
+                        continue;
+                    }
+                    for (name, (x0, y0, x1, y1)) in &lots {
+                        assert!(!(x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1), "seed {}: redwood on the {} lot at ({}, {})", seed, name, x, y);
+                    }
+                    for ny in y.saturating_sub(5)..=(y + 1).min(WORLD_H - 1) {
+                        for nx in x.saturating_sub(1)..=(x + 1).min(WORLD_W - 1) {
+                            assert_ne!(w.tile(nx, ny), TileKind::Road, "seed {}: redwood at ({}, {}) hangs over the street", seed, x, y);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Trees don't spread: after a long while of the world running, the town has exactly the
+    /// redwoods it started with.
+    #[test]
+    fn trees_stay_where_the_map_put_them() {
+        let mut w = World::generate_empty_with_config(7, &WorldGenConfig::classic());
+        let count = |w: &World| (0..WORLD_W * WORLD_H).filter(|&i| w.tiles[i] == TileKind::Forest).count();
+        let before = count(&w);
+        for _ in 0..3000 {
+            w.tick();
+        }
+        assert_eq!(count(&w), before);
+    }
+
+    /// The middle of town is lawns with the odd redwood (5-9% of its 2x2 cells across these
+    /// seeds), not woods (it was 13-17% before it was thinned out).
+    #[test]
+    fn the_middle_of_town_stays_open() {
+        for seed in [7u64, 11, 42, 1234, 99999] {
+            let w = World::generate_empty_with_config(seed, &WorldGenConfig::classic());
+            let (core, cells, _) = trees_in_town(&w);
+            let share = core as f32 / cells as f32;
+            assert!(share <= 0.11, "seed {}: {:.0}% of the middle of town is trees", seed, 100.0 * share);
+            assert!(core >= 40, "seed {}: only {} redwoods left in town", seed, core);
+        }
+    }
 }
