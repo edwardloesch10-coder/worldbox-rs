@@ -33,6 +33,10 @@ pub struct HudStatsText;
 #[derive(Component)]
 pub struct ChatLogText;
 
+/// The scrolling box the World Chat's lines sit in.
+#[derive(Component)]
+pub struct ChatScroll;
+
 #[derive(Component)]
 pub struct InspectorPanel;
 
@@ -314,6 +318,7 @@ pub fn setup_ui(mut commands: Commands) {
                             BackgroundColor(BG_PANEL),
                             BorderColor(BORDER_SUBTLE),
                             BorderRadius::all(Val::Px(8.0)),
+                            bevy::ui::RelativeCursorPosition::default(),
                         ))
                         .with_children(|chat_box| {
                             chat_box.spawn((
@@ -324,23 +329,39 @@ pub fn setup_ui(mut commands: Commands) {
                                 },
                                 TextColor(TEXT_MUTED),
                             ));
-                            chat_box.spawn((
-                                ChatLogText,
-                                Text::new("Listening to nearby civilians..."),
-                                TextFont {
-                                    font_size: 11.5,
-                                    ..default()
-                                },
-                                TextColor(TEXT_MAIN),
-                            ));
+                            // The lines scroll (mouse wheel or trackpad over the panel), and
+                            // follow new messages while scrolled to the bottom.
+                            chat_box
+                                .spawn((
+                                    ChatScroll,
+                                    Node {
+                                        flex_direction: FlexDirection::Column,
+                                        max_height: Val::Px(260.0),
+                                        overflow: Overflow::scroll_y(),
+                                        ..default()
+                                    },
+                                    ScrollPosition::default(),
+                                ))
+                                .with_children(|scroll| {
+                                    scroll.spawn((
+                                        ChatLogText,
+                                        Text::new("Listening to nearby civilians..."),
+                                        TextFont {
+                                            font_size: 11.5,
+                                            ..default()
+                                        },
+                                        TextColor(TEXT_MAIN),
+                                    ));
+                                });
                         });
                 });
 
-                // Unit & Kingdom Inspector Card (visible when Inspect selects a unit, kingdom, or block)
+                // Unit & Kingdom Inspector Card: hidden (left in place, so it's easy to bring back)
                 mid.spawn((
                     InspectorPanel,
                     CollapsiblePanel(UiSection::Inspector),
                     Node {
+                        display: Display::None,
                         width: Val::Px(308.0),
                         padding: UiRect::all(Val::Px(12.0)),
                         border: UiRect::all(Val::Px(1.0)),
@@ -1163,9 +1184,6 @@ pub fn sync_hud(
             let lines: Vec<String> = world
                 .chat_messages
                 .iter()
-                .rev()
-                .take(6)
-                .rev()
                 .map(|m| {
                     if m.target_name.is_empty() {
                         format!("[{}] {}: \"{}\"", m.clock_hhmm, m.speaker_name, m.text)
@@ -1938,5 +1956,47 @@ pub fn sync_minecraft_inventory(
         } else {
             **cap = "Click & drag items between Hand (1x1) and Inventory (4x4)".to_string();
         }
+    }
+}
+
+/// Scrolls the World Chat with the mouse wheel or trackpad while the pointer is over it (and
+/// tells the camera to leave the wheel alone then). Keeps the newest lines in view as they come
+/// in, unless you've scrolled up to read back.
+pub fn scroll_world_chat(
+    mut wheel: EventReader<bevy::input::mouse::MouseWheel>,
+    panel_q: Query<&bevy::ui::RelativeCursorPosition>,
+    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<ChatScroll>>,
+    text_q: Query<&ComputedNode, (With<ChatLogText>, Without<ChatScroll>)>,
+    mut sandbox: ResMut<SandboxRes>,
+    mut reading_back: Local<bool>,
+) {
+    let over = sandbox.show_chat && panel_q.iter().any(|r| r.mouse_over());
+    sandbox.pointer_over_chat = over;
+    let (Ok((mut scroll, view)), Ok(text)) = (scroll_q.get_single_mut(), text_q.get_single()) else {
+        wheel.clear();
+        return;
+    };
+    // How far it can scroll, in logical pixels: the lines' height less the box's
+    let max = ((text.size().y - view.size().y) * view.inverse_scale_factor()).max(0.0);
+    let mut dy = 0.0f32;
+    for ev in wheel.read() {
+        if over {
+            dy += match ev.unit {
+                bevy::input::mouse::MouseScrollUnit::Line => ev.y * 24.0,
+                bevy::input::mouse::MouseScrollUnit::Pixel => ev.y,
+            };
+        }
+    }
+    let mut offset = scroll.offset_y.clamp(0.0, max);
+    if dy != 0.0 {
+        offset = (offset - dy).clamp(0.0, max);
+        // Scrolled up off the bottom: stay put while reading back; back at the bottom: follow
+        *reading_back = offset < max - 2.0;
+    }
+    if !*reading_back {
+        offset = max;
+    }
+    if scroll.offset_y != offset {
+        scroll.offset_y = offset;
     }
 }

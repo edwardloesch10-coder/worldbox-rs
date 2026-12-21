@@ -199,6 +199,10 @@ pub fn camera_controls(
 
     let mut wheel_zoom_mul = 1.0f32;
     let mut wheel_pan = Vec2::ZERO;
+    if sandbox.pointer_over_chat {
+        // The wheel is scrolling the World Chat
+        wheel.clear();
+    }
     for ev in wheel.read() {
         match ev.unit {
             MouseScrollUnit::Line => {
@@ -347,9 +351,10 @@ pub fn map_pointer_input(
     ui_buttons: Query<&Interaction, With<Button>>,
     mut sandbox: ResMut<SandboxRes>,
 ) {
-    let over_ui = ui_buttons
-        .iter()
-        .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
+    let over_ui = sandbox.pointer_over_chat
+        || ui_buttons
+            .iter()
+            .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
 
     let clear_drag_if_released = |sandbox: &mut SandboxRes| {
         if !mouse.pressed(MouseButton::Left) {

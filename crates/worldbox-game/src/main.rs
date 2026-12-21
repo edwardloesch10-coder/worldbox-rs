@@ -82,6 +82,8 @@ pub struct SandboxRes {
     pub show_top_bar: bool,
     pub show_chat: bool,
     pub show_inspector: bool,
+    /// The pointer is over the World Chat panel: the wheel scrolls the chat, not the map.
+    pub pointer_over_chat: bool,
     pub show_dock: bool,
     pub pan_mode: bool,
     pub zoom_scale: f32,
@@ -119,7 +121,8 @@ impl Default for SandboxRes {
             // editor's toolbars (nothing in the page turns them back on).
             show_top_bar: false,
             show_chat: true,
-            show_inspector: true,
+            show_inspector: false,
+            pointer_over_chat: false,
             show_dock: false,
             pan_mode: false,
             zoom_scale: 0.58,
@@ -181,6 +184,7 @@ fn main() {
                     persist::poll_authoritative_frame,
                     persist::poll_world_restore,
                     persist::poll_live_agent_sync,
+                    ui::scroll_world_chat,
                     input::camera_controls,
                     input::map_pointer_input,
                     step_simulation,
