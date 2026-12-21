@@ -1415,3 +1415,98 @@ pub fn sync_tree_sprites(
         pool.map.insert((gx, gy), e);
     }
 }
+
+/// Town decor sprites (street lamps, benches, planters, shrubs, the welcome sign, ...), one image
+/// per decor kind and look, drawn at the redwoods' and the people's scale.
+#[derive(Resource)]
+pub struct DecorSpriteBank {
+    /// (decor kind, look) -> (image, world size, world units from the image's bottom edge up to
+    /// where the object stands)
+    pub sprites: HashMap<(worldbox_core::TileKind, usize), (Handle<Image>, Vec2, f32)>,
+}
+
+#[derive(Resource, Default)]
+pub struct DecorVisualPool {
+    pub map: HashMap<(usize, usize), (worldbox_core::TileKind, Entity)>,
+    pub last_tick: u64,
+}
+
+pub fn setup_decor_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    use worldbox_core::village::decor;
+    let scale = decor::DECOR_UNITS_PER_PX;
+    let mut sprites = HashMap::new();
+    for kind in worldbox_core::TileKind::DECOR {
+        for v in 0..decor::decor_variants(kind) {
+            if let Some(s) = decor::decor_sprite(kind, v) {
+                let size = Vec2::new(s.w as f32 * scale, s.h as f32 * scale);
+                let foot = s.foot as f32 * scale;
+                let img = make_rgba_image(&mut images, s.w, s.h, s.px);
+                sprites.insert((kind, v), (img, size, foot));
+            }
+        }
+    }
+    commands.insert_resource(DecorSpriteBank { sprites });
+}
+
+/// Stands the town's decor sprites on their tiles, Y-sorted with the people and the redwoods so
+/// characters pass in front of and behind lamp posts, benches and shrubs. Each object stands a
+/// little below its tile's centre.
+pub fn sync_decor_sprites(
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    bank: Res<DecorSpriteBank>,
+    mut pool: ResMut<DecorVisualPool>,
+) {
+    let world = &sandbox.world;
+    if pool.last_tick == world.tick_count && pool.last_tick != 0 {
+        return;
+    }
+    pool.last_tick = world.tick_count;
+
+    let mut desired: HashMap<(usize, usize), worldbox_core::TileKind> = HashMap::new();
+    for gy in 0..WORLD_H {
+        for gx in 0..WORLD_W {
+            let t = world.tiles[gy * WORLD_W + gx];
+            if t.is_sprite_decor() {
+                desired.insert((gx, gy), t);
+            }
+        }
+    }
+
+    let mut to_remove = Vec::new();
+    for (&pos, &(kind, e)) in &pool.map {
+        if desired.get(&pos) != Some(&kind) {
+            commands.entity(e).despawn_recursive();
+            to_remove.push(pos);
+        }
+    }
+    for pos in to_remove {
+        pool.map.remove(&pos);
+    }
+
+    for (&(gx, gy), &kind) in &desired {
+        if pool.map.contains_key(&(gx, gy)) {
+            continue;
+        }
+        let v = worldbox_core::village::decor::decor_variant_for_tile(kind, gx, gy);
+        let Some((img, size, foot)) = bank.sprites.get(&(kind, v)) else {
+            continue;
+        };
+        let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
+        // Stand the object 2.5 units below the tile centre (the tile is 10 units tall)
+        let ground_y = base.y - 2.5;
+        let center = Vec2::new(base.x, ground_y - foot + size.y * 0.5);
+        let z = 2.0 + (gy as f32 / WORLD_H as f32) * 0.5;
+        let e = commands
+            .spawn((
+                Sprite {
+                    image: img.clone(),
+                    custom_size: Some(*size),
+                    ..default()
+                },
+                Transform::from_xyz(center.x, center.y, z),
+            ))
+            .id();
+        pool.map.insert((gx, gy), (kind, e));
+    }
+}

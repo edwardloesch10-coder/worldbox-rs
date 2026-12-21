@@ -154,6 +154,7 @@ fn main() {
         .init_resource::<buildings::CustomStructurePool>()
         .init_resource::<buildings::WorldItemPool>()
         .init_resource::<buildings::TreeVisualPool>()
+        .init_resource::<buildings::DecorVisualPool>()
         .init_resource::<ui::InventoryUiRes>()
         .add_systems(
             Startup,
@@ -161,6 +162,7 @@ fn main() {
                 render::setup_world_canvas,
                 buildings::setup_building_sprites,
                 buildings::setup_tree_sprites,
+                buildings::setup_decor_sprites,
                 sprites::setup_unit_sprites,
                 dragons::setup_dragon_sprites,
                 ui::setup_ui,
@@ -188,6 +190,7 @@ fn main() {
                     render::update_world_texture,
                     buildings::sync_building_sprites,
                     buildings::sync_tree_sprites,
+                    buildings::sync_decor_sprites,
                     buildings::sync_custom_structures,
                     buildings::sync_world_items,
                     sprites::sync_unit_sprites,

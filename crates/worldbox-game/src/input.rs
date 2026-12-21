@@ -3,6 +3,11 @@ use bevy::prelude::*;
 use worldbox_core::{GodPower, World, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
+
+/// Zoom that shows the whole map (1.48 fitted the old 160-tile-wide map).
+const FIT_SCALE: f32 = 1.48 * WORLD_SPRITE_W / 1600.0;
+/// Furthest the camera may zoom out: a little past the whole map.
+const MAX_SCALE: f32 = 2.20 * WORLD_SPRITE_W / 1600.0;
 use crate::{CameraCommand, SandboxRes};
 
 #[inline]
@@ -43,7 +48,7 @@ fn apply_zoom_at_cursor(
     target_scale: f32,
 ) {
     let old_scale = proj.scale;
-    let new_scale = target_scale.clamp(0.18, 2.20);
+    let new_scale = target_scale.clamp(0.18, MAX_SCALE);
     if (new_scale - old_scale).abs() < f32::EPSILON {
         return;
     }
@@ -108,7 +113,7 @@ pub fn camera_controls(
             CameraCommand::FitWorld => {
                 cam_tf.translation.x = 0.0;
                 cam_tf.translation.y = 0.0;
-                proj.scale = 1.48;
+                proj.scale = FIT_SCALE;
             }
         }
     }
@@ -152,7 +157,7 @@ pub fn camera_controls(
     if keys.just_pressed(KeyCode::Digit0) {
         cam_tf.translation.x = 0.0;
         cam_tf.translation.y = 0.0;
-        proj.scale = 1.48;
+        proj.scale = FIT_SCALE;
     }
     if keys.just_pressed(KeyCode::Digit1) {
         sandbox.sim_speed = 1;

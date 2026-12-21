@@ -112,6 +112,10 @@ pub fn draw_tile_16x16(
     draw_terrain_16x16(&mut px, tile, x, y, h, anim_tick, th);
     if tile == TileKind::Road {
         draw_road_markings(&mut px, road_mask, x, y);
+    } else if tile == TileKind::Path {
+        draw_path_edges(&mut px, road_mask, x, y, th);
+    } else if tile.is_decor() {
+        draw_flat_decor(&mut px, tile, road_mask, x, y, th);
     }
 
     // 2. Kingdom territory tint overlay (before building so roofs/stone stay crisp)
@@ -252,7 +256,22 @@ fn draw_terrain_16x16(
                 }
             }
         }
-        TileKind::Plains => {
+        // Town decor stands on (or is planted in) the same grass
+        TileKind::Plains
+        | TileKind::LampPost
+        | TileKind::Bench
+        | TileKind::FlowerBed
+        | TileKind::PicketFence
+        | TileKind::Planter
+        | TileKind::Barrel
+        | TileKind::Bush
+        | TileKind::Mailbox
+        | TileKind::WelcomeSign
+        | TileKind::Wildflowers
+        | TileKind::Boulder
+        | TileKind::PicnicTable
+        | TileKind::Woodpile
+        | TileKind::Flagpole => {
             // Coastal grass, turning golden in broad dry summer patches (Northern California)
             let grass = blend_rgb(
                 th.plains,
@@ -339,6 +358,24 @@ fn draw_terrain_16x16(
                 rect(px, sx, sy, 3, 1, [62, 62, 66]);
             }
         }
+        TileKind::Path => {
+            // Packed-dirt footpath: warm tan earth with darker grit and pale pebbles
+            fill_textured(px, PATH_DIRT, 2);
+            for i in 0..6usize {
+                let sx = (h.wrapping_shr((i * 4) as u32) + i * 5) % 14 + 1;
+                let sy = (h.wrapping_shr((i * 3 + 2) as u32) + i * 7) % 14 + 1;
+                let c = match i % 3 {
+                    0 => shade(PATH_DIRT, -26),
+                    1 => shade(PATH_DIRT, 24),
+                    _ => shade(PATH_DIRT, -14),
+                };
+                set(px, sx, sy, c);
+                if i == 1 {
+                    set(px, sx + 1, sy, shade(PATH_DIRT, 14));
+                    set(px, sx, sy + 1, shade(PATH_DIRT, -20));
+                }
+            }
+        }
         TileKind::Hills => {
             fill_textured(px, th.hills, 3);
             let hi = shade(th.hills, 22);
@@ -407,7 +444,8 @@ fn draw_terrain_16x16(
                 set(px, sx + 1, sy + 1, [74, 58, 48]);
             }
         }
-        TileKind::Farmland => {
+        // The scarecrow stands in the crops
+        TileKind::Farmland | TileKind::Scarecrow => {
             fill_textured(px, [132, 92, 50], 2);
             // Dark soil furrows + lush wheat stalks
             for row in [2usize, 6, 10, 14] {
@@ -503,6 +541,213 @@ fn draw_terrain_16x16(
                 rect(px, cx, cy, 3, 3, shade([252, 212, 92], pulse));
                 set(px, cx + 1, cy + 1, [255, 250, 194]);
             }
+        }
+    }
+}
+
+const PATH_DIRT: [u8; 3] = [184, 160, 118];
+
+/// Paints the flat town decor into its grass (the standing decor is drawn as sprites):
+/// flower beds and picket fences use `mask` (see `render::same_kind_mask_at`: bit 0 = joins the
+/// tile above, 1 = below, 2 = left, 3 = right) to edge the bed and run the fence on.
+fn draw_flat_decor(
+    px: &mut [[u8; 3]; 256],
+    tile: TileKind,
+    mask: u8,
+    x: usize,
+    y: usize,
+    th: &WorldTheme,
+) {
+    let grass = blend_rgb(
+        th.plains,
+        worldbox_core::norcal::GOLDEN_GRASS,
+        worldbox_core::norcal::meadow_gold(x, y),
+    );
+    match tile {
+        TileKind::FlowerBed => {
+            // Dark loam planted in rows of tulips, each row one colour, edged in stone
+            let loam = [98, 68, 46];
+            for sy in 0..16 {
+                for sx in 0..16 {
+                    let k = hash2(x * 16 + sx, y * 16 + sy);
+                    px[sy * 16 + sx] = shade(loam, (k & 7) as i16 - 3);
+                }
+            }
+            const BLOOMS: [([u8; 3], [u8; 3]); 5] = [
+                ([214, 52, 60], [246, 110, 110]),
+                ([244, 192, 52], [255, 230, 120]),
+                ([236, 112, 164], [252, 172, 206]),
+                ([142, 88, 204], [188, 150, 240]),
+                ([246, 244, 232], [255, 255, 255]),
+            ];
+            let leaf = [62, 128, 56];
+            let leaf_dark = [40, 94, 42];
+            // Four clumps a tile, staggered, with soil between them; each clump row (two a tile)
+            // is one colour, so a bed reads as rows of tulips
+            for (k, &(cx, cy)) in [(1usize, 1usize), (9, 2), (4, 9), (11, 8)].iter().enumerate() {
+                let row = y * 2 + k / 2;
+                let (bloom, hi) = BLOOMS[(row * 3 + x / 7) % BLOOMS.len()];
+                rect(px, cx, cy + 2, 5, 1, leaf);
+                rect(px, cx, cy + 3, 5, 1, leaf_dark);
+                set(px, cx + 2, cy + 1, leaf);
+                for bx in [cx, cx + 3] {
+                    set(px, bx, cy, hi);
+                    set(px, bx + 1, cy, bloom);
+                    set(px, bx, cy + 1, bloom);
+                    set(px, bx + 1, cy + 1, shade(bloom, -34));
+                }
+            }
+            let stone = [168, 160, 146];
+            let stone_dark = [118, 110, 98];
+            let edges: [(u8, fn(usize) -> (usize, usize), fn(usize) -> (usize, usize)); 4] = [
+                (1, |s| (s, 0), |s| (s, 1)),
+                (2, |s| (s, 15), |s| (s, 14)),
+                (4, |s| (0, s), |s| (1, s)),
+                (8, |s| (15, s), |s| (14, s)),
+            ];
+            for (bit, outer, inner) in edges {
+                if mask & bit != 0 {
+                    continue;
+                }
+                for s in 0..16 {
+                    let (ox, oy) = outer(s);
+                    let (ix, iy) = inner(s);
+                    let joint = (s + x + y) % 4 == 0;
+                    set(px, ox, oy, if joint { stone_dark } else { stone });
+                    set(px, ix, iy, stone_dark);
+                }
+            }
+        }
+        TileKind::Wildflowers => {
+            // California poppies, lupine spikes and the odd buttercup in the grass
+            let poppy = [242, 128, 34];
+            let poppy_hi = [255, 188, 76];
+            let lupine = [124, 94, 204];
+            let lupine_hi = [176, 150, 236];
+            let butter = [246, 220, 84];
+            let stem = shade(grass, -26);
+            for i in 0..11usize {
+                let k = hash2(x * 31 + i * 17, y * 29 + i * 13);
+                let sx = 1 + k % 13;
+                let sy = 2 + (k >> 5) % 12;
+                match (k >> 11) % 5 {
+                    0 | 1 => {
+                        set(px, sx, sy, poppy);
+                        set(px, sx + 1, sy, poppy_hi);
+                        set(px, sx, sy + 1, poppy);
+                        set(px, sx + 1, sy + 1, stem);
+                    }
+                    2 | 3 => {
+                        set(px, sx, sy.saturating_sub(2), lupine_hi);
+                        set(px, sx, sy.saturating_sub(1), lupine);
+                        set(px, sx, sy, lupine);
+                        set(px, sx, sy + 1, stem);
+                    }
+                    _ => {
+                        set(px, sx, sy, butter);
+                        set(px, sx, sy + 1, stem);
+                    }
+                }
+            }
+        }
+        TileKind::PicketFence => {
+            let white = [244, 242, 232];
+            let shade_w = [198, 194, 182];
+            let dark = [72, 66, 58];
+            let shadow = shade(grass, -34);
+            let (n, s, w, e) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0);
+            let across = w || e || !(n || s);
+            if across {
+                // Front-on run: two rails and pointed pickets, with a shadow on the grass
+                let x0 = if w { 0 } else { 5 };
+                let x1 = if e { 15 } else { 10 };
+                for sx in x0..=x1 {
+                    set(px, sx, 15, shadow);
+                    set(px, sx, 7, shade_w);
+                    set(px, sx, 11, shade_w);
+                }
+                for &p in &[1usize, 5, 9, 13] {
+                    if p + 1 < x0 || p > x1 {
+                        continue;
+                    }
+                    set(px, p, 3, dark);
+                    set(px, p, 4, white);
+                    set(px, p + 1, 4, dark);
+                    for sy in 5..15 {
+                        set(px, p, sy, white);
+                        set(px, p + 1, sy, shade_w);
+                    }
+                }
+            }
+            if n || s {
+                // Run towards/away from the viewer: an outlined rail with picket heads along it
+                let y0 = if n { 0 } else { 5 };
+                let y1 = if s { 15 } else { 12 };
+                for sy in y0..=y1 {
+                    set(px, 6, sy, dark);
+                    set(px, 7, sy, white);
+                    set(px, 8, sy, shade_w);
+                    set(px, 9, sy, dark);
+                    set(px, 10, sy, shadow);
+                }
+                for &p in &[2usize, 6, 10, 14] {
+                    if p < y0 + 1 || p + 1 > y1 {
+                        continue;
+                    }
+                    for sx in 6..=9 {
+                        set(px, sx, p - 1, dark);
+                        set(px, sx, p, white);
+                        set(px, sx, p + 1, shade_w);
+                    }
+                    set(px, 5, p, dark);
+                    set(px, 5, p + 1, dark);
+                    set(px, 10, p, dark);
+                    set(px, 10, p + 1, dark);
+                    set(px, 11, p + 1, shadow);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+/// Finishes the edges of a dirt path where it meets other ground (see
+/// `render::path_edge_mask_at` for the bits): the grass creeps in through a ragged fringe of
+/// tufts, with a darker band where it meets the dirt.
+fn draw_path_edges(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize, th: &WorldTheme) {
+    if mask == 0 {
+        return;
+    }
+    // (edge bit, pixel at position s along the edge and depth d into the tile)
+    let edges: [(u8, fn(usize, usize) -> (usize, usize)); 4] = [
+        (1, |s, d| (s, d)),
+        (2, |s, d| (s, 15 - d)),
+        (4, |s, d| (d, s)),
+        (8, |s, d| (15 - d, s)),
+    ];
+    let grass = blend_rgb(
+        th.plains,
+        worldbox_core::norcal::GOLDEN_GRASS,
+        worldbox_core::norcal::meadow_gold(x, y),
+    );
+    for (bit, at) in edges {
+        if mask & bit == 0 {
+            continue;
+        }
+        for s in 0..16 {
+            let k = hash2(x * 16 + s * 3 + bit as usize, y * 16 + s * 7);
+            let depth = 1 + k % 3;
+            for d in 0..depth {
+                let (gx, gy) = at(s, d);
+                let tone = if d + 1 == depth && k & 8 != 0 { 14 } else { ((k >> 4) & 3) as i16 * 4 - 6 };
+                set(px, gx, gy, shade(grass, tone));
+            }
+            let (ex, ey) = at(s, depth);
+            set(px, ex, ey, shade(PATH_DIRT, -22));
+        }
+    }
+    for (bit, cx, cy) in [(16u8, 0usize, 0usize), (32, 15, 0), (64, 0, 15), (128, 15, 15)] {
+        if mask & bit != 0 {
+            set(px, cx, cy, grass);
         }
     }
 }

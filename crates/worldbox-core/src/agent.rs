@@ -916,18 +916,26 @@ pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, us
         }
         best.map(|(p, _)| p)
     };
+    // The middle of town: the village square, or in a kingdom world the nearest town hall.
+    let square = || {
+        if !world.custom_structures.is_empty() {
+            world.village_square_tile()
+        } else {
+            find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall))
+                .or_else(|| find_walkable_tile(world, (WORLD_W / 2, WORLD_H / 2)))
+                .unwrap_or(home)
+        }
+    };
     match norm.as_str() {
         "home" | "house" => home,
-        "village" | "village_square" | "town_hall" | "townhall" | "square" | "town_square"
-        | "center" => {
-            if !world.custom_structures.is_empty() {
-                world.village_square_tile()
-            } else {
-                find_nearest_building(world, home, |b| matches!(b, BuildingKind::TownHall))
-                    .or_else(|| find_walkable_tile(world, (WORLD_W / 2, WORLD_H / 2)))
-                    .unwrap_or(home)
-            }
+        // A village with a Town Hall building sends people to its door; otherwise to the square.
+        "town_hall" | "townhall" | "city_hall" => {
+            find_struct(&["town hall", "city hall"]).unwrap_or_else(square)
         }
+        "gun_shop" | "gun_store" | "guns" | "gunsmith" | "sporting_goods" => {
+            find_struct(&["gun"]).unwrap_or_else(|| world.village_square_tile())
+        }
+        "village" | "village_square" | "square" | "town_square" | "center" => square(),
         "cafe" | "bakery" | "coffee" | "village_cafe" => {
             find_struct(&["cafe", "bakery", "coffee"]).unwrap_or_else(|| world.village_square_tile())
         }

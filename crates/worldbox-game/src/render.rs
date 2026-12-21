@@ -7,14 +7,17 @@ use worldbox_core::{AttackAnimKind, BuildingKind, TileKind, WORLD_H, WORLD_W};
 use crate::pixel_art::{self, is_animated_tile};
 use crate::SandboxRes;
 
-pub const PX_PER_TILE: usize = pixel_art::PX_PER_TILE; // 16x16 per tile (2560x1600 total)
-pub const WORLD_SPRITE_W: f32 = 1600.0;
-pub const WORLD_SPRITE_H: f32 = 1000.0;
+pub const PX_PER_TILE: usize = pixel_art::PX_PER_TILE; // 16x16 per tile
+/// 10 world units per tile.
+pub const WORLD_SPRITE_W: f32 = WORLD_W as f32 * 10.0;
+pub const WORLD_SPRITE_H: f32 = WORLD_H as f32 * 10.0;
 
-const CHUNK_COLS: usize = 8;
-const CHUNK_ROWS: usize = 4;
-const CHUNK_TILES_W: usize = WORLD_W / CHUNK_COLS; // 20 tiles
-const CHUNK_TILES_H: usize = WORLD_H / CHUNK_ROWS; // 25 tiles
+/// The terrain is drawn in chunks of 20x25 tiles (320x400 px); the map must divide into them.
+const CHUNK_TILES_W: usize = 20;
+const CHUNK_TILES_H: usize = 25;
+const CHUNK_COLS: usize = WORLD_W / CHUNK_TILES_W;
+const CHUNK_ROWS: usize = WORLD_H / CHUNK_TILES_H;
+const _: () = assert!(WORLD_W % CHUNK_TILES_W == 0 && WORLD_H % CHUNK_TILES_H == 0);
 const CHUNK_PX_W: usize = CHUNK_TILES_W * PX_PER_TILE; // 320 px
 const CHUNK_PX_H: usize = CHUNK_TILES_H * PX_PER_TILE; // 400 px
 const CHUNK_WORLD_W: f32 = WORLD_SPRITE_W / CHUNK_COLS as f32; // 200.0
@@ -46,6 +49,68 @@ impl TileSig {
             road_mask: 0,
         }
     }
+}
+
+/// Edges of a dirt-path tile, where it meets other ground:
+/// bit 0 = top, 1 = bottom, 2 = left, 3 = right; bits 4-7 = the top-left, top-right,
+/// bottom-left and bottom-right corners, set when both sides of that corner are path but the
+/// tile across the corner is not (an inside corner). A path that runs into asphalt has no edge
+/// there (the road takes over).
+fn path_edge_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    let joins = |dx: isize, dy: isize| -> bool {
+        let nx = x as isize + dx;
+        let ny = y as isize + dy;
+        if nx < 0 || ny < 0 || nx as usize >= WORLD_W || ny as usize >= WORLD_H {
+            return true;
+        }
+        matches!(
+            world.tiles[ny as usize * WORLD_W + nx as usize],
+            TileKind::Path | TileKind::Road
+        )
+    };
+    let (n, s, w, e) = (joins(0, -1), joins(0, 1), joins(-1, 0), joins(1, 0));
+    let mut m = 0u8;
+    if !n {
+        m |= 1;
+    }
+    if !s {
+        m |= 2;
+    }
+    if !w {
+        m |= 4;
+    }
+    if !e {
+        m |= 8;
+    }
+    if n && w && !joins(-1, -1) {
+        m |= 16;
+    }
+    if n && e && !joins(1, -1) {
+        m |= 32;
+    }
+    if s && w && !joins(-1, 1) {
+        m |= 64;
+    }
+    if s && e && !joins(1, 1) {
+        m |= 128;
+    }
+    m
+}
+
+/// Which neighbours are the same kind as this tile (flower beds edge where they stop, fences
+/// run on): bit 0 = above, 1 = below, 2 = left, 3 = right.
+fn same_kind_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    let me = world.tiles[y * WORLD_W + x];
+    let same = |dx: isize, dy: isize| -> bool {
+        let nx = x as isize + dx;
+        let ny = y as isize + dy;
+        nx >= 0
+            && ny >= 0
+            && (nx as usize) < WORLD_W
+            && (ny as usize) < WORLD_H
+            && world.tiles[ny as usize * WORLD_W + nx as usize] == me
+    };
+    (same(0, -1) as u8) | (same(0, 1) as u8) << 1 | (same(-1, 0) as u8) << 2 | (same(1, 0) as u8) << 3
 }
 
 /// Lane markings for a road tile:
@@ -237,10 +302,11 @@ fn compute_tile_sig(
     } else {
         0
     };
-    let road_mask = if tile == TileKind::Road {
-        road_mask_at(world, x, y)
-    } else {
-        0
+    let road_mask = match tile {
+        TileKind::Road => road_mask_at(world, x, y),
+        TileKind::Path => path_edge_mask_at(world, x, y),
+        TileKind::FlowerBed | TileKind::PicketFence => same_kind_mask_at(world, x, y),
+        _ => 0,
     };
     TileSig {
         tile,

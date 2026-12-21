@@ -140,6 +140,14 @@ impl Canvas {
 fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
     let h = ((gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263))) & 7;
     let d: i16 = (h as i16) - 3;
+    // Town decor stands on grass (the scarecrow in the crops); only flower beds and wildflowers
+    // colour the ground itself
+    let t = match t {
+        TileKind::Scarecrow => TileKind::Farmland,
+        TileKind::FlowerBed | TileKind::Wildflowers => t,
+        _ if t.is_decor() => TileKind::Plains,
+        _ => t,
+    };
     let base: [u8; 3] = match t {
         TileKind::DeepOcean => [22, 60, 96],
         TileKind::ShallowWater => [46, 106, 140],
@@ -156,6 +164,9 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
         }
         TileKind::Forest => [88, 92, 56],
         TileKind::Road => [74, 74, 78],
+        TileKind::Path => [184, 160, 118],
+        TileKind::FlowerBed => [176, 92, 96],
+        TileKind::Wildflowers => [150, 150, 72],
         TileKind::Hills => [138, 132, 118],
         TileKind::Mountain => [98, 96, 102],
         TileKind::Lava => [236, 86, 28],

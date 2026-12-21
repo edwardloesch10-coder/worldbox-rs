@@ -1,7 +1,8 @@
 //! The rest of the Northern California town: a car dealership on the highway, the town park,
 //! the elementary school, a steel water tower, the ball field, a white steepled church, a
-//! run-down antique shop, a junky single-wide trailer, the loggers' bar and three houses
-//! (a Craftsman bungalow, a yellow cottage and a 1960s ranch house). Each is a 48x48 exterior
+//! run-down antique shop, a junky single-wide trailer, the loggers' bar, three houses
+//! (a Craftsman bungalow, a yellow cottage and a 1960s ranch house), the Town Hall and the gun
+//! shop. Each is a 48x48 exterior
 //! plus a 48x48 top-down cutaway interior, drawn with the same `Canvas` as the downtown shops.
 
 use super::{make_interior_shell_48, Canvas};
@@ -1947,6 +1948,292 @@ pub(super) fn ranch_house_interior() -> String {
     c.encode()
 }
 
+// ---------------------------------------------------------------------------
+// Town Hall (footprint 4): white clapboard civic hall with a clock tower on the ridge, its name
+// across the frieze, a columned doorway and stone steps
+// ---------------------------------------------------------------------------
+pub(super) fn town_hall_exterior() -> String {
+    // 1 outline 2 white 3 white shadow 4 roof dark 5 roof mid 6 roof light 7 sign green
+    // 8 gold 9 window bright 10 window glow 11 shutter green 12 clock face 13 stone
+    // 14 stone dark 15 shrub green
+    let mut c = Canvas::new(
+        48,
+        48,
+        &[
+            OUTLINE, "#efebe0", "#cfc8b8", "#39434f", "#56626f", "#7c8a98", "#2d4f3e", "#e2b64c",
+            "#fff3b8", "#eaa944", "#2f5d4a", "#f7f2df", "#aaa69c", "#7b786f", "#4f7d45",
+        ],
+    );
+    // Hipped slate roof
+    c.shingled_roof(24, 9, 17, 14, 22, 1, 4, 5, 6, 2);
+    // Clapboard hall
+    c.rect(2, 17, 44, 27, 1);
+    lap_siding(&mut c, 3, 18, 44, 42, 2, 3, 3);
+    c.vline(44, 18, 42, 3);
+    // Name board across the frieze, with a cornice under it
+    c.rect(3, 18, 42, 9, 1);
+    c.rect(4, 19, 40, 7, 7);
+    let tw = Canvas::text_width("TOWN HALL");
+    c.text(4 + (40 - tw) / 2, 20, "TOWN HALL", 8);
+    c.hline(2, 45, 27, 1);
+    c.hline(3, 44, 28, 3);
+    // A tall window with green shutters each side of the door
+    for x in [5isize, 36] {
+        glow_window(&mut c, x, 30, 7, 11, 1, 2, 9, 10);
+        c.vline(x - 1, 30, 40, 11);
+        c.vline(x + 7, 30, 40, 11);
+    }
+    // Doorway: two columns, a fanlight and green double doors
+    for x in [16isize, 29] {
+        c.rect(x - 1, 29, 4, 13, 1);
+        c.vline(x, 29, 41, 2);
+        c.vline(x + 1, 29, 41, 3);
+        c.hline(x - 1, x + 2, 29, 2);
+    }
+    c.rect(19, 29, 9, 3, 1);
+    c.rect(20, 30, 7, 1, 9);
+    c.rect(19, 31, 9, 13, 1);
+    c.rect(20, 32, 7, 11, 11);
+    c.vline(23, 32, 42, 1);
+    c.rect(20, 33, 3, 3, 10);
+    c.rect(24, 33, 3, 3, 10);
+    c.set(22, 37, 8);
+    c.set(24, 37, 8);
+    // Stone steps
+    c.rect(12, 42, 23, 2, 13);
+    c.hline(12, 34, 42, 14);
+    c.rect(10, 44, 27, 2, 13);
+    c.hline(10, 36, 46, 1);
+    c.hline(12, 34, 44, 14);
+    // Clipped shrubs at the corners
+    for x in [6.0f32, 41.0] {
+        c.circle(x, 43.0, 3.2, 2.4, 1);
+        c.circle(x, 43.0, 2.4, 1.6, 15);
+    }
+    // Clock tower on the ridge, under a pyramid cap
+    c.rect(18, 4, 12, 10, 1);
+    c.rect(19, 5, 10, 9, 2);
+    c.vline(28, 5, 13, 3);
+    c.circle(23.5, 9.0, 3.6, 3.6, 8);
+    c.circle(23.5, 9.0, 2.9, 2.9, 12);
+    c.vline(23, 7, 9, 1);
+    c.hline(24, 25, 9, 1);
+    for (i, y) in (0..4isize).enumerate() {
+        let half = i as isize * 2 + 1;
+        let (x0, x1) = (23 - half, 24 + half);
+        c.hline(x0, x1, y, if y == 0 { 1 } else { 5 });
+        c.set(x0, y, 1);
+        c.set(x1, y, 1);
+        if y > 0 {
+            c.hline(x0 + 1, 23, y, 6);
+        }
+    }
+    c.encode()
+}
+
+pub(super) fn town_hall_interior() -> String {
+    let mut c = make_interior_shell_48(
+        &[
+            "#241c18", "#e9e2cf", "#6e4a30", "#b8875a", "#a97a50", "#2d4f3e", "#e2b64c",
+            "#f4f1e8", "#8a2f2a", "#2f5d8a", "#5a3a24", "#c8c2b4", "#87593a", "#4f7d45",
+            "#d8cfb8",
+        ],
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    );
+    // Town seal between two flags, a notice board and the wall clock
+    c.circle(23.5, 4.0, 3.2, 3.2, 1);
+    c.circle(23.5, 4.0, 2.4, 2.4, 7);
+    c.circle(23.5, 4.0, 1.4, 1.4, 6);
+    c.vline(16, 1, 12, 11);
+    c.rect(17, 1, 4, 3, 9);
+    c.hline(17, 20, 2, 8);
+    c.vline(31, 1, 12, 11);
+    c.rect(27, 1, 4, 3, 10);
+    c.hline(27, 30, 2, 8);
+    c.rect(3, 1, 9, 6, 11);
+    c.rect(4, 2, 7, 4, 15);
+    for (x, y) in [(5isize, 3isize), (8, 2), (9, 4)] {
+        c.set(x, y, 9);
+    }
+    c.circle(40.5, 3.5, 2.4, 2.4, 1);
+    c.circle(40.5, 3.5, 1.7, 1.7, 8);
+    c.set(40, 3, 1);
+    c.set(40, 2, 1);
+    // The council's long desk on its dais, with name plates and the gavel
+    c.rect(7, 10, 34, 6, 1);
+    c.rect(8, 11, 32, 4, 11);
+    c.hline(8, 39, 11, 13);
+    for x in (10..38isize).step_by(6) {
+        c.rect(x, 13, 3, 1, 15);
+    }
+    c.set(23, 12, 7);
+    c.set(24, 12, 13);
+    // Podium facing the desk
+    c.rect(21, 18, 6, 4, 1);
+    c.rect(22, 19, 4, 2, 13);
+    // Public benches either side of the aisle to the door
+    for y in [25isize, 31, 37] {
+        for x in [5isize, 27] {
+            c.rect(x, y, 16, 3, 1);
+            c.rect(x + 1, y + 1, 14, 1, 13);
+        }
+    }
+    // Potted plants in the corners
+    for x in [4.0f32, 43.0] {
+        c.circle(x, 12.0, 2.2, 2.2, 1);
+        c.circle(x, 12.0, 1.5, 1.5, 14);
+    }
+    c.encode()
+}
+
+// ---------------------------------------------------------------------------
+// Gun Shop (footprint 3): forest-green board-and-batten false front with a mounted elk rack,
+// a big GUNS sign, a blaze-orange awning and barred display windows
+// ---------------------------------------------------------------------------
+pub(super) fn gun_shop_exterior() -> String {
+    // 1 outline 2 forest green 3 green shadow 4 batten 5 sign cream 6 sign red 7 wood dark
+    // 8 wood mid 9 dark glass 10 window glow 11 iron 12 antler 13 blaze orange 14 orange dark
+    // 15 gunmetal
+    let mut c = Canvas::new(
+        48,
+        48,
+        &[
+            OUTLINE, "#4e5b3a", "#3b4630", "#66744b", "#e8dcbc", "#a3322a", "#5a3a24", "#87593a",
+            "#2c3438", "#d9a04a", "#8a8f94", "#e9dfc6", "#e2742a", "#b0521e", "#5d646b",
+        ],
+    );
+    // Board-and-batten false front, stepped at the top, with a wooden cap
+    c.rect(4, 15, 40, 29, 1);
+    c.rect(5, 16, 38, 27, 2);
+    c.rect(7, 7, 34, 9, 1);
+    c.rect(8, 8, 32, 8, 2);
+    for x in (7..42isize).step_by(4) {
+        c.vline(x, 16, 42, 4);
+        c.vline(x + 1, 16, 42, 3);
+        if (8..=38).contains(&x) {
+            c.vline(x, 8, 15, 4);
+            c.vline(x + 1, 8, 15, 3);
+        }
+    }
+    c.rect(6, 6, 36, 2, 1);
+    c.hline(7, 40, 7, 8);
+    // Elk rack mounted on a plaque on top
+    c.rect(22, 3, 4, 3, 1);
+    c.rect(23, 4, 2, 1, 8);
+    for (dir, base) in [(-1isize, 22isize), (1, 25)] {
+        c.line(base, 3, base + dir * 7, 0, 12);
+        for k in [2isize, 4, 6] {
+            c.set(base + dir * k, 1 - (k / 4), 12);
+            c.set(base + dir * (k + 1), 0, 12);
+        }
+    }
+    // The sign
+    c.rect(6, 9, 36, 14, 1);
+    c.rect(7, 10, 34, 12, 5);
+    let tw = Canvas::text_width_scaled("GUNS", 2);
+    c.text_scaled(7 + (34 - tw) / 2, 11, "GUNS", 6, 2);
+    // Blaze-orange striped awning
+    c.rect(3, 24, 42, 4, 1);
+    for x in 4..=43isize {
+        c.vline(x, 25, 26, if (x / 3) % 2 == 0 { 13 } else { 14 });
+    }
+    for x in (4..44isize).step_by(3) {
+        c.set(x, 27, 14);
+    }
+    // Display windows behind iron bars: a rifle on its stand, and a target
+    for x in [6isize, 30] {
+        c.rect(x, 29, 12, 11, 1);
+        c.rect(x + 1, 30, 10, 9, 9);
+        c.rect(x + 1, 35, 10, 4, 10);
+    }
+    c.line(8, 33, 15, 32, 15);
+    c.rect(14, 32, 3, 2, 7);
+    c.vline(11, 34, 37, 7);
+    c.circle(35.5, 34.0, 3.2, 3.2, 5);
+    c.circle(35.5, 34.0, 2.2, 2.2, 6);
+    c.circle(35.5, 34.0, 1.2, 1.2, 5);
+    c.set(35, 34, 6);
+    for x in [6isize, 30] {
+        for bx in (x + 2..x + 11).step_by(2) {
+            c.vline(bx, 30, 38, 11);
+        }
+    }
+    // Door with a lit window
+    c.rect(19, 28, 10, 16, 1);
+    c.rect(20, 29, 8, 14, 8);
+    c.rect(21, 30, 6, 5, 9);
+    c.rect(21, 32, 6, 3, 10);
+    c.hline(20, 27, 37, 7);
+    c.set(26, 38, 12);
+    // Boardwalk, and a barrel by the wall
+    c.rect(1, 43, 46, 4, 1);
+    c.hline(2, 45, 44, 8);
+    c.hline(2, 45, 45, 7);
+    for x in (4..46isize).step_by(5) {
+        c.vline(x, 44, 45, 1);
+    }
+    c.rect(0, 36, 4, 7, 1);
+    c.rect(1, 37, 2, 5, 8);
+    c.hline(1, 2, 39, 7);
+    c.encode()
+}
+
+pub(super) fn gun_shop_interior() -> String {
+    let mut c = make_interior_shell_48(
+        &[
+            "#221a14", "#a89878", "#5a4630", "#b08a60", "#a17c54", "#4e5b3a", "#5d646b",
+            "#87593a", "#e9dfc6", "#e2742a", "#a3322a", "#e8dcbc", "#2c3438", "#8a8f94",
+            "#c9a040",
+        ],
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    );
+    // Rifles standing in the rack along the back wall
+    for x in (13..36isize).step_by(3) {
+        c.vline(x, 1, 7, 7);
+        c.rect(x, 5, 2, 3, 8);
+    }
+    // A mounted deer head over the door to the back
+    c.circle(5.5, 4.5, 2.0, 2.0, 8);
+    c.line(4, 3, 2, 0, 9);
+    c.line(7, 3, 9, 0, 9);
+    c.set(3, 0, 9);
+    c.set(8, 0, 9);
+    c.set(5, 6, 1);
+    // Glass counter with boxes of shells and the till
+    c.rect(12, 12, 24, 5, 1);
+    c.rect(13, 13, 22, 3, 13);
+    for x in (15..34isize).step_by(4) {
+        c.rect(x, 14, 2, 1, 15);
+    }
+    c.rect(30, 10, 5, 3, 1);
+    c.rect(31, 11, 3, 1, 14);
+    // Shelves of ammunition and gear along the east wall
+    c.rect(40, 10, 6, 30, 1);
+    c.rect(41, 11, 4, 28, 8);
+    for y in (12..38isize).step_by(4) {
+        c.hline(41, 44, y + 2, 1);
+        c.rect(41, y, 2, 2, [11u8, 10, 12][((y / 4) % 3) as usize]);
+        c.set(44, y + 1, 15);
+    }
+    // A rack of blaze-orange vests on the west side
+    c.rect(3, 20, 2, 18, 1);
+    for y in [21isize, 26, 31] {
+        c.rect(5, y, 5, 4, 1);
+        c.rect(6, y + 1, 3, 2, 10);
+    }
+    c.encode()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1979,11 +2266,45 @@ mod tests {
             yellow_cottage_interior(),
             ranch_house_exterior(),
             ranch_house_interior(),
+            town_hall_exterior(),
+            town_hall_interior(),
+            gun_shop_exterior(),
+            gun_shop_interior(),
         ];
         for (i, art) in all.iter().enumerate() {
             let parsed = parse_pixel_art(art, MAX_STRUCT_ART_DIM)
                 .unwrap_or_else(|e| panic!("art #{i} does not parse: {e}"));
             assert_eq!((parsed.width, parsed.height), (48, 48), "art #{i}");
+        }
+    }
+
+    /// Writes the Town Hall and Gun Shop pictures as 8x-scaled PPM files into `$WB_ART_DIR`, for
+    /// checking them by eye: `WB_ART_DIR=/tmp/x cargo test -p worldbox-core preview_new_town_art
+    /// -- --ignored`.
+    #[test]
+    #[ignore]
+    fn preview_new_town_art() {
+        let dir = std::env::var("WB_ART_DIR").expect("set WB_ART_DIR");
+        for (name, art) in [
+            ("town_hall_exterior", town_hall_exterior()),
+            ("town_hall_interior", town_hall_interior()),
+            ("gun_shop_exterior", gun_shop_exterior()),
+            ("gun_shop_interior", gun_shop_interior()),
+        ] {
+            let p = parse_pixel_art(&art, MAX_STRUCT_ART_DIM).unwrap();
+            let s = 8;
+            let mut out = format!("P6 {} {} 255\n", p.width * s, p.height * s).into_bytes();
+            for y in 0..p.height * s {
+                for x in 0..p.width * s {
+                    let px = p.pixels[(y / s) * p.width + x / s];
+                    let bg = if ((x / 32) + (y / 32)) % 2 == 0 { 200u16 } else { 230 };
+                    for ch in 0..3 {
+                        let a = px[3] as u16;
+                        out.push(((px[ch] as u16 * a + bg * (255 - a)) / 255) as u8);
+                    }
+                }
+            }
+            std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
         }
     }
 }

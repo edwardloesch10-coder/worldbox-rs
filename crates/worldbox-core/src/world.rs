@@ -1,7 +1,7 @@
 use crate::rng::Rng;
 
-pub const WORLD_W: usize = 160;
-pub const WORLD_H: usize = 100;
+pub const WORLD_W: usize = 240;
+pub const WORLD_H: usize = 150;
 pub const MAX_UNITS: usize = 550;
 pub const MAX_DRAGONS: usize = 8;
 pub const TICKS_PER_YEAR: u64 = 60;
@@ -25,7 +25,7 @@ const DRAGON_NAMES: &[&str] = &[
     "Scorch",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TileKind {
     DeepOcean = 0,
@@ -49,8 +49,42 @@ pub enum TileKind {
     Clay = 17,
     Netherrack = 18,
     Glowstone = 19,
-    /// Paved asphalt street (Main Street, the highway, the harbor road).
+    /// Paved asphalt street (Main Street, the highway, Valley Lane).
     Road = 20,
+    /// Packed-dirt footpath: the town square, the lanes and walks, the track out to the trailer.
+    Path = 21,
+    // Town decor. All of it is grass underneath and can be walked over; the game draws the flat
+    // kinds (flower beds, fences, wildflowers) into the ground and the rest as standing sprites.
+    /// Cast-iron street lamp.
+    LampPost = 23,
+    /// Wooden park bench.
+    Bench = 24,
+    /// Edged bed of garden flowers.
+    FlowerBed = 25,
+    /// White picket fence (joins up with its neighbours).
+    PicketFence = 26,
+    /// Half-barrel planter of flowers.
+    Planter = 27,
+    /// Oak barrel.
+    Barrel = 28,
+    /// Round garden shrub (some flowering).
+    Bush = 29,
+    /// Rural mailbox on a post.
+    Mailbox = 30,
+    /// The town's wooden welcome sign.
+    WelcomeSign = 31,
+    /// Patch of California poppies and lupine.
+    Wildflowers = 32,
+    /// Granite boulder.
+    Boulder = 33,
+    /// Wooden picnic table.
+    PicnicTable = 34,
+    /// Stacked firewood.
+    Woodpile = 35,
+    /// Flagpole with the Stars and Stripes.
+    Flagpole = 36,
+    /// Straw scarecrow.
+    Scarecrow = 37,
 }
 
 impl TileKind {
@@ -77,8 +111,53 @@ impl TileKind {
             Self::Netherrack => "Netherrack",
             Self::Glowstone => "Glowstone",
             Self::Road => "Road",
+            Self::Path => "Dirt Path",
+            Self::LampPost => "Lamp Post",
+            Self::Bench => "Bench",
+            Self::FlowerBed => "Flower Bed",
+            Self::PicketFence => "Picket Fence",
+            Self::Planter => "Planter",
+            Self::Barrel => "Barrel",
+            Self::Bush => "Bush",
+            Self::Mailbox => "Mailbox",
+            Self::WelcomeSign => "Welcome Sign",
+            Self::Wildflowers => "Wildflowers",
+            Self::Boulder => "Boulder",
+            Self::PicnicTable => "Picnic Table",
+            Self::Woodpile => "Woodpile",
+            Self::Flagpole => "Flagpole",
+            Self::Scarecrow => "Scarecrow",
         }
     }
+
+    /// Town decor: grass underneath, walkable, drawn by the game on top of the ground.
+    pub fn is_decor(self) -> bool {
+        (self as u8) >= Self::LampPost as u8 && (self as u8) <= Self::Scarecrow as u8
+    }
+
+    /// Decor the game draws as a standing, depth-sorted sprite (the rest is painted into the ground).
+    pub fn is_sprite_decor(self) -> bool {
+        self.is_decor() && !matches!(self, Self::FlowerBed | Self::PicketFence | Self::Wildflowers)
+    }
+
+    /// Every decor kind, in tile-code order.
+    pub const DECOR: [TileKind; 15] = [
+        Self::LampPost,
+        Self::Bench,
+        Self::FlowerBed,
+        Self::PicketFence,
+        Self::Planter,
+        Self::Barrel,
+        Self::Bush,
+        Self::Mailbox,
+        Self::WelcomeSign,
+        Self::Wildflowers,
+        Self::Boulder,
+        Self::PicnicTable,
+        Self::Woodpile,
+        Self::Flagpole,
+        Self::Scarecrow,
+    ];
 
     pub fn is_walkable(self) -> bool {
         !matches!(self, Self::DeepOcean | Self::Mountain | Self::Lava)
@@ -3274,12 +3353,12 @@ impl World {
                 )
             })?;
 
-        // Clear any trees inside the newly occupied building footprint so trees never poke through roofs
+        // Clear any trees and town decor inside the newly occupied footprint so nothing pokes through roofs
         if let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(x, y, fp) {
             for ty in y0..=y1 {
                 for tx in x0..=x1 {
                     let tidx = ty * WORLD_W + tx;
-                    if self.tiles[tidx] == TileKind::Forest {
+                    if self.tiles[tidx] == TileKind::Forest || self.tiles[tidx].is_decor() {
                         self.tiles[tidx] = TileKind::Plains;
                         self.resource_hp[tidx] = 0;
                     }
@@ -10188,8 +10267,58 @@ mod tests {
         assert!(world.units[ui].avatar_frames.is_empty());
     }
 
+    /// Prints the Classic Village as text, for checking the layout by eye:
+    /// `cargo test -p worldbox-core town_map_preview -- --ignored --nocapture`
     #[test]
-    fn classic_village_seeds_sixteen_enterable_buildings_without_overlap_or_npcs() {
+    #[ignore]
+    fn town_map_preview() {
+        let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
+        let mut grid: Vec<Vec<char>> = (0..WORLD_H)
+            .map(|y| {
+                (0..WORLD_W)
+                    .map(|x| match world.tile(x, y) {
+                        TileKind::Road => '=',
+                        TileKind::Path => ':',
+                        TileKind::Forest => 'T',
+                        TileKind::Farmland => '%',
+                        TileKind::Plains => '.',
+                        TileKind::LampPost => 'l',
+                        TileKind::Bench => 'b',
+                        TileKind::FlowerBed => 'f',
+                        TileKind::PicketFence => '#',
+                        TileKind::Planter => 'p',
+                        TileKind::Barrel => 'o',
+                        TileKind::Bush => 'u',
+                        TileKind::Mailbox => 'm',
+                        TileKind::WelcomeSign => 'W',
+                        TileKind::Wildflowers => ',',
+                        TileKind::Boulder => 'r',
+                        TileKind::PicnicTable => 't',
+                        TileKind::Woodpile => 'w',
+                        TileKind::Flagpole => '!',
+                        TileKind::Scarecrow => 's',
+                        _ => '?',
+                    })
+                    .collect()
+            })
+            .collect();
+        for (i, cs) in world.custom_structures.iter().enumerate() {
+            let (x0, y0, x1, y1) = custom_structure_tile_rect(cs.x, cs.y, cs.footprint).unwrap();
+            let tag = (b'A' + i as u8) as char;
+            for row in grid.iter_mut().take(y1 + 1).skip(y0) {
+                for c in row.iter_mut().take(x1 + 1).skip(x0) {
+                    *c = tag;
+                }
+            }
+            println!("{} {} ({}, {})", tag, cs.name, cs.x, cs.y);
+        }
+        for row in grid {
+            println!("{}", row.into_iter().collect::<String>());
+        }
+    }
+
+    #[test]
+    fn classic_village_seeds_eighteen_enterable_buildings_without_overlap_or_npcs_and_dresses_the_town() {
         let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
         // Zero NPCs — 100% AI-agent controlled
         assert!(world.units.is_empty());
@@ -10213,6 +10342,8 @@ mod tests {
             "Yellow Cottage",
             "Ranch House",
             "Baseball Field",
+            "Town Hall",
+            "Gun Shop",
         ];
         assert_eq!(world.custom_structures.len(), expected.len());
         for name in expected {
@@ -10235,30 +10366,157 @@ mod tests {
                 "{} interior must have walkable Ground floor",
                 name
             );
-            // A paved drive or street just below every door
+            // A walk, drive or street just below every door
             let drive = (cs.y + 1..=cs.y + 2).any(|y| {
-                (cs.x - 1..=cs.x).any(|x| world.tile(x, y) == TileKind::Road)
+                (cs.x - 1..=cs.x).any(|x| {
+                    matches!(world.tile(x, y), TileKind::Road | TileKind::Path)
+                })
             });
-            assert!(drive, "{} at ({}, {}) needs a driveway", name, cs.x, cs.y);
+            assert!(drive, "{} at ({}, {}) needs a walk from its door", name, cs.x, cs.y);
         }
 
-        // Main, 2nd and 3rd Streets are two full lanes their whole length
-        let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize - 2);
-        for (row, x0, x1) in [
-            (vy - 3, vx - 32, vx + 32),
-            (vy + 8, vx - 22, vx + 23),
-            (vy + 19, vx - 22, vx + 23),
+        // The highway runs edge to edge; Main Street is dirt, two tiles wide, from the highway to the
+        // square; the square's dirt ring is unbroken
+        let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize + 1);
+        let full = |x0: isize, y0: isize, x1: isize, y1: isize, kind: TileKind, what: &str| {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    assert_eq!(world.tile(x as usize, y as usize), kind, "{} gap at ({}, {})", what, x, y);
+                }
+            }
+        };
+        full(3, vy - 32, WORLD_W as isize - 4, vy - 31, TileKind::Road, "highway");
+        full(vx - 1, vy - 30, vx, vy - 11, TileKind::Path, "Main Street");
+        full(vx - 16, vy - 10, vx + 16, vy - 9, TileKind::Path, "square (north side)");
+        full(vx - 16, vy + 10, vx + 16, vy + 11, TileKind::Path, "square (south side)");
+        full(vx - 16, vy - 10, vx - 15, vy + 11, TileKind::Path, "square (west side)");
+        full(vx + 15, vy - 10, vx + 16, vy + 11, TileKind::Path, "square (east side)");
+
+        // Every door is joined to the highway by asphalt or dirt path, so nobody is
+        // stranded on a lawn: flood out from the highway over paved tiles.
+        let paved = |t: TileKind| matches!(t, TileKind::Road | TileKind::Path);
+        let mut reached = vec![false; WORLD_W * WORLD_H];
+        let start = (vy - 32) as usize * WORLD_W + vx as usize;
+        let mut queue = std::collections::VecDeque::from([start]);
+        reached[start] = true;
+        while let Some(i) = queue.pop_front() {
+            let (x, y) = ((i % WORLD_W) as isize, (i / WORLD_W) as isize);
+            for (nx, ny) in [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                if nx < 0 || ny < 0 || nx >= WORLD_W as isize || ny >= WORLD_H as isize {
+                    continue;
+                }
+                let ni = ny as usize * WORLD_W + nx as usize;
+                if !reached[ni] && paved(world.tiles[ni]) {
+                    reached[ni] = true;
+                    queue.push_back(ni);
+                }
+            }
+        }
+        for cs in &world.custom_structures {
+            let linked = (cs.y + 1..=cs.y + 2)
+                .any(|y| (cs.x - 1..=cs.x).any(|x| reached[y * WORLD_W + x]));
+            assert!(linked, "{}'s walk doesn't reach the highway", cs.name);
+        }
+
+        // The town is dressed: lamps along Main Street and round the square, benches and
+        // flower beds on its lawns, the welcome sign, fenced front yards, flagpoles, and
+        // wildflowers and boulders out in the meadows. None of it sits inside a lot.
+        let count = |k: TileKind| world.tiles.iter().filter(|&&t| t == k).count();
+        for (kind, at_least) in [
+            (TileKind::LampPost, 18),
+            (TileKind::Bench, 10),
+            (TileKind::FlowerBed, 50),
+            (TileKind::PicketFence, 50),
+            (TileKind::Planter, 5),
+            (TileKind::Barrel, 5),
+            (TileKind::Bush, 12),
+            (TileKind::Mailbox, 3),
+            (TileKind::WelcomeSign, 1),
+            (TileKind::Wildflowers, 60),
+            (TileKind::Boulder, 8),
+            (TileKind::PicnicTable, 2),
+            (TileKind::Woodpile, 2),
+            (TileKind::Flagpole, 2),
+            (TileKind::Scarecrow, 1),
         ] {
-            for x in x0..=x1 {
-                for y in [row, row + 1] {
-                    assert_eq!(
-                        world.tile(x as usize, y as usize),
-                        TileKind::Road,
-                        "street gap at ({}, {})",
+            assert!(count(kind) >= at_least, "only {} {:?} (want {})", count(kind), kind, at_least);
+        }
+        for y in vy - 30..=vy - 11 {
+            assert_eq!(world.tile((vx - 2) as usize, y as usize) == TileKind::LampPost, [vy - 27, vy - 19, vy - 14].contains(&y));
+        }
+        for cs in &world.custom_structures {
+            let (x0, y0, x1, y1) = custom_structure_tile_rect(cs.x, cs.y, cs.footprint).unwrap();
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    assert!(!world.tile(x, y).is_decor(), "decor inside {} at ({}, {})", cs.name, x, y);
+                }
+            }
+        }
+
+        // Redwoods stand about the middle of town (outside the square), and none hangs over a
+        // street, stands in front of a building, or hides a lamp, bench or other standing decor
+        let mut core_trees = 0;
+        for y in (vy - 36) as usize..=(vy + 36) as usize {
+            for x in (vx - 48) as usize..=(vx + 48) as usize {
+                let in_square = (x as isize - vx).abs() <= 18 && (y as isize - vy).abs() <= 13;
+                if world.tile(x, y) == TileKind::Forest && !in_square {
+                    core_trees += 1;
+                }
+            }
+        }
+        assert!(core_trees >= 320, "only {} redwood tiles in the middle of town", core_trees);
+        for y in 0..WORLD_H {
+            for x in 0..WORLD_W {
+                if world.tile(x, y) != TileKind::Forest {
+                    continue;
+                }
+                for ny in y.saturating_sub(5)..=(y + 1).min(WORLD_H - 1) {
+                    for nx in x.saturating_sub(1)..=(x + 1).min(WORLD_W - 1) {
+                        assert_ne!(world.tile(nx, ny), TileKind::Road, "redwood at ({}, {}) hangs over the street", x, y);
+                    }
+                }
+                for ny in y.saturating_sub(5)..y {
+                    for nx in x.saturating_sub(1)..=(x + 1).min(WORLD_W - 1) {
+                        assert!(
+                            !world.tile(nx, ny).is_sprite_decor(),
+                            "redwood at ({}, {}) hides the {:?} at ({}, {})",
+                            x,
+                            y,
+                            world.tile(nx, ny),
+                            nx,
+                            ny
+                        );
+                    }
+                }
+                for cs in &world.custom_structures {
+                    let (x0, y0, x1, y1) = custom_structure_tile_rect(cs.x, cs.y, cs.footprint).unwrap();
+                    assert!(
+                        !(x + 1 >= x0 && x <= x1 + 1 && y + 1 >= y0 && y <= y1 + 5),
+                        "redwood at ({}, {}) stands in front of {}",
                         x,
-                        y
+                        y,
+                        cs.name
                     );
                 }
+            }
+        }
+
+        // Buildings stand apart on their own lawns: at least three tiles of open ground between
+        // any two lots
+        for i in 0..world.custom_structures.len() {
+            let a = &world.custom_structures[i];
+            let ra = custom_structure_tile_rect(a.x, a.y, a.footprint).unwrap();
+            for b in &world.custom_structures[i + 1..] {
+                let rb = custom_structure_tile_rect(b.x, b.y, b.footprint).unwrap();
+                let gap_x = (rb.0 as isize - ra.2 as isize).max(ra.0 as isize - rb.2 as isize) - 1;
+                let gap_y = (rb.1 as isize - ra.3 as isize).max(ra.1 as isize - rb.3 as isize) - 1;
+                assert!(
+                    gap_x.max(gap_y) >= 3,
+                    "'{}' and '{}' are crowded together ({} tiles apart)",
+                    a.name,
+                    b.name,
+                    gap_x.max(gap_y)
+                );
             }
         }
 
@@ -10309,6 +10567,10 @@ mod tests {
             ("antique", "Antique Shop"),
             ("baseball", "Baseball Field"),
             ("water tower", "Water Tower"),
+            ("town hall", "Town Hall"),
+            ("city hall", "Town Hall"),
+            ("gun shop", "Gun Shop"),
+            ("guns", "Gun Shop"),
         ] {
             let p = crate::agent::resolve_poi(&world, poi, sq);
             let cs = world
