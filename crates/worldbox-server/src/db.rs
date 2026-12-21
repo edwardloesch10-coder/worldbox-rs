@@ -92,6 +92,65 @@ pub(crate) struct MemState {
     events: Vec<WorldEventRecord>,
     snapshots: HashMap<String, WorldSnapshotRecord>,
     next_event_id: i64,
+    /// Where tokens, characters and their days are kept between runs (no database). The world
+    /// itself isn't kept: it's made fresh from the code each start, and the characters come back
+    /// into it.
+    save_path: Option<std::path::PathBuf>,
+}
+
+/// What the in-memory store keeps on disk.
+#[derive(Serialize, Deserialize, Default)]
+struct SavedStore {
+    #[serde(default)]
+    tokens: HashMap<String, String>,
+    #[serde(default)]
+    characters: Vec<CharacterRecord>,
+    #[serde(default)]
+    routines: HashMap<Uuid, Vec<RoutineBlockRecord>>,
+}
+
+impl MemState {
+    /// Writes tokens, characters and days to the save file (to a temporary file first, then
+    /// moved over the old one, so a crash mid-write never leaves half a file).
+    fn save(&self) {
+        let Some(path) = &self.save_path else {
+            return;
+        };
+        let saved = SavedStore {
+            tokens: self.tokens.clone(),
+            characters: self.characters.values().cloned().collect(),
+            routines: self.routines.clone(),
+        };
+        let Ok(body) = serde_json::to_vec_pretty(&saved) else {
+            return;
+        };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let tmp = path.with_extension("json.tmp");
+        if let Err(err) = std::fs::write(&tmp, body).and_then(|_| std::fs::rename(&tmp, path)) {
+            eprintln!("Couldn't save {}: {}", path.display(), err);
+        }
+    }
+
+    fn load(&mut self, path: &std::path::Path) {
+        let Ok(body) = std::fs::read(path) else {
+            return;
+        };
+        match serde_json::from_slice::<SavedStore>(&body) {
+            Ok(saved) => {
+                self.tokens = saved.tokens;
+                self.characters = saved.characters.into_iter().map(|c| (c.id, c)).collect();
+                self.routines = saved.routines;
+                println!(
+                    "Loaded {} saved characters from {}",
+                    self.characters.len(),
+                    path.display()
+                );
+            }
+            Err(err) => eprintln!("Couldn't read {} ({}); starting without it", path.display(), err),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -134,6 +193,14 @@ impl Store {
 
         let mut mem = MemState::default();
         mem.next_event_id = 1;
+        // Characters are kept in a file between runs: WORLDBOX_STORE_FILE, or data/worldbox-store.json
+        let save_path = std::env::var("WORLDBOX_STORE_FILE")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(|| "data/worldbox-store.json".to_string());
+        let save_path = std::path::PathBuf::from(save_path);
+        mem.load(&save_path);
+        mem.save_path = Some(save_path);
         mem.worlds.insert(
             DEFAULT_WORLD_ID.to_string(),
             WorldRecord {
@@ -173,10 +240,9 @@ impl Store {
                 .map_err(|e| format!("DB error issuing token: {}", e))?;
             }
             Self::Memory(mem) => {
-                mem.write()
-                    .await
-                    .tokens
-                    .insert(token_hash, user_id.to_string());
+                let mut guard = mem.write().await;
+                guard.tokens.insert(token_hash, user_id.to_string());
+                guard.save();
             }
         }
         Ok(raw_token)
@@ -348,9 +414,11 @@ impl Store {
                     let mut updated = rec;
                     updated.id = existing_id;
                     guard.characters.insert(existing_id, updated.clone());
+                    guard.save();
                     Ok(updated)
                 } else {
                     guard.characters.insert(rec.id, rec.clone());
+                    guard.save();
                     Ok(rec)
                 }
             }
@@ -470,10 +538,9 @@ impl Store {
                 Ok(blocks)
             }
             Self::Memory(mem) => {
-                mem.write()
-                    .await
-                    .routines
-                    .insert(character_id, blocks.clone());
+                let mut guard = mem.write().await;
+                guard.routines.insert(character_id, blocks.clone());
+                guard.save();
                 Ok(blocks)
             }
         }

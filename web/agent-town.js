@@ -308,6 +308,323 @@
     spawnModal.classList.add("open");
   });
 
+  // ── Your own characters: "+ New character" and "My characters" ──
+  // A character made here is saved with the game (on this server) and stands still until you
+  // connect an AI to it with its token. Its sheet shows gold, gems, experience, attributes,
+  // stats and what it carries.
+  const pcStyle = document.createElement("style");
+  pcStyle.textContent = `
+    .pc-top-btn {
+      position: fixed; top: 10px; height: 30px; z-index: 46; padding: 0 12px;
+      border-radius: 8px; background: rgba(42, 44, 48, 0.94); color: #fafafa;
+      border: 1px solid rgba(97, 102, 112, 0.88);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 0.76rem; font-weight: 700; white-space: nowrap; cursor: pointer;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35); backdrop-filter: blur(10px);
+    }
+    .pc-top-btn:hover { background: rgba(56, 59, 65, 0.97); border-color: #8a8f9a; }
+    #pc-new-btn { right: 192px; }
+    #pc-list-btn { right: 320px; }
+    .pc-backdrop {
+      position: fixed; inset: 0; z-index: 60; background: rgba(24, 25, 28, 0.72);
+      backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center;
+      padding: 16px; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .pc-backdrop.open { display: flex; }
+    .pc-card { max-width: 520px; max-height: calc(100vh - 32px); overflow-y: auto; }
+    .pc-label { font-size: 0.72rem; color: #c2c6ce; font-weight: 600; margin-bottom: 4px; display: block; }
+    .pc-input, .pc-select, .pc-text {
+      width: 100%; box-sizing: border-box; background: #1f2125; color: #fafafa;
+      border: 1px solid #454852; border-radius: 6px; padding: 8px 10px; font: inherit; font-size: 0.85rem;
+    }
+    .pc-text { min-height: 56px; resize: vertical; }
+    .pc-input:focus, .pc-select:focus, .pc-text:focus { outline: none; border-color: #9aa0ab; }
+    .pc-err { color: #ff8f8f; font-size: 0.8rem; min-height: 1em; }
+    .pc-note { font-size: 0.78rem; color: #c2c6ce; line-height: 1.45; }
+    .pc-row { display: flex; gap: 8px; align-items: center; }
+    .pc-pill { font-size: 0.7rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+    .pc-pill.wait { background: #4a3b1c; color: #ffd27a; }
+    .pc-pill.live { background: #1c4a2a; color: #8ff0ae; }
+    .pc-section { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; color: #9aa0ab; text-transform: uppercase; margin-top: 4px; }
+    .pc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .pc-tile { background: #1f2125; border: 1px solid #3c3f47; border-radius: 8px; padding: 8px 10px; }
+    .pc-tile .k { font-size: 0.68rem; color: #9aa0ab; }
+    .pc-tile .v { font-size: 1.05rem; font-weight: 700; color: #fafafa; margin-top: 2px; }
+    .pc-money { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .pc-money .v.gold { color: #ffd45e; }
+    .pc-money .v.gems { color: #8fd8ff; }
+    .pc-money .v.xp { color: #c7a8ff; }
+    .pc-bar { height: 6px; background: #3a3d45; border-radius: 3px; overflow: hidden; margin-top: 6px; }
+    .pc-bar > i { display: block; height: 100%; background: #c7a8ff; }
+    .pc-attr { display: grid; grid-template-columns: 92px 1fr 26px; gap: 8px; align-items: center; font-size: 0.8rem; }
+    .pc-attr .bar { height: 8px; background: #3a3d45; border-radius: 4px; overflow: hidden; }
+    .pc-attr .bar > i { display: block; height: 100%; background: #9fd36b; }
+    .pc-attr .n { text-align: right; font-weight: 700; }
+    .pc-slot { background: #1f2125; border: 1px dashed #4a4e58; border-radius: 8px; padding: 7px 9px; min-height: 40px; }
+    .pc-slot .k { font-size: 0.66rem; color: #9aa0ab; text-transform: capitalize; }
+    .pc-slot .v { font-size: 0.8rem; color: #fafafa; margin-top: 2px; }
+    .pc-slot .v.empty { color: #6d727d; }
+    .pc-list-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      background: #1f2125; border: 1px solid #3c3f47; border-radius: 8px; padding: 10px 12px; cursor: pointer;
+      color: #fafafa; text-align: left; width: 100%; font: inherit;
+    }
+    .pc-list-item:hover { border-color: #8a8f9a; }
+    .pc-list-item .nm { font-weight: 700; font-size: 0.9rem; }
+    .pc-list-item .sub { font-size: 0.74rem; color: #9aa0ab; margin-top: 2px; }
+  `;
+  document.head.appendChild(pcStyle);
+
+  const pcNewBtn = document.createElement("button");
+  pcNewBtn.id = "pc-new-btn";
+  pcNewBtn.className = "pc-top-btn";
+  pcNewBtn.textContent = "+ New character";
+  document.body.appendChild(pcNewBtn);
+  const pcListBtn = document.createElement("button");
+  pcListBtn.id = "pc-list-btn";
+  pcListBtn.className = "pc-top-btn";
+  pcListBtn.textContent = "My characters";
+  document.body.appendChild(pcListBtn);
+
+  const pcModal = document.createElement("div");
+  pcModal.className = "pc-backdrop";
+  pcModal.setAttribute("role", "dialog");
+  pcModal.setAttribute("aria-modal", "true");
+  document.body.appendChild(pcModal);
+  // Typing in the form mustn't move the map or reach the game
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown"]) {
+    pcModal.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  let pcTimer = null;
+  function closePc() {
+    pcModal.classList.remove("open");
+    if (pcTimer) { clearInterval(pcTimer); pcTimer = null; }
+  }
+  pcModal.addEventListener("click", (e) => { if (e.target === pcModal) closePc(); });
+  // Escape closes it wherever the focus is (a button that just went disabled drops it)
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && pcModal.classList.contains("open")) closePc();
+  }, true);
+
+  const pcApi = (path) => `${apiBase}/api/worlds/${encodeURIComponent(getCurrentServerId())}/my-characters${path || ""}`;
+  const tokenKey = (id) => `wb-player-token-${id}`;
+  const fmt = (n) => Number(n || 0).toLocaleString();
+
+  function openPc(html) {
+    if (pcTimer) { clearInterval(pcTimer); pcTimer = null; }
+    pcModal.innerHTML = `<div class="at-modal-card pc-card">${html}</div>`;
+    pcModal.classList.add("open");
+    pcModal.querySelectorAll("[data-pc-close]").forEach((b) => b.addEventListener("click", closePc));
+  }
+  const head = (title) => `
+    <div class="at-modal-head">
+      <h2 class="at-modal-title">${escapeHtml(title)}</h2>
+      <button class="at-close" data-pc-close aria-label="Close">&times;</button>
+    </div>`;
+
+  function connectBox(token) {
+    const mcp = `${apiBase}/mcp`;
+    const text = `MCP server: ${mcp}\nAuthorization: Bearer ${token}`;
+    return `
+      <div class="pc-section">Connect an AI</div>
+      <div class="pc-note">Give your AI this MCP server and token. Until then this character does nothing.</div>
+      <div class="at-copy-box" style="white-space: pre-wrap">${escapeHtml(text)}</div>
+      <div class="at-btn-row"><button class="at-btn-sec" data-pc-copy="${escapeHtml(text)}">Copy connection</button></div>`;
+  }
+  function wireCopy() {
+    const btn = pcModal.querySelector("[data-pc-copy]");
+    if (btn) btn.addEventListener("click", () => {
+      navigator.clipboard?.writeText(btn.getAttribute("data-pc-copy"));
+      btn.textContent = "Copied!";
+    });
+  }
+
+  function renderNewCharacter() {
+    openPc(`
+      ${head("New character")}
+      <div class="pc-note">Your character is saved with the game and stands on the town square, doing nothing, until you connect an AI to it.</div>
+      <div><label class="pc-label" for="pc-name">Name</label><input id="pc-name" class="pc-input" maxlength="32" placeholder="e.g. Juniper Hale" autocomplete="off"></div>
+      <div><label class="pc-label" for="pc-race">Race</label>
+        <select id="pc-race" class="pc-select"><option>Human</option><option>Elf</option><option>Dwarf</option><option>Orc</option></select></div>
+      <div><label class="pc-label" for="pc-bio">Bio (optional)</label><textarea id="pc-bio" class="pc-text" maxlength="240" placeholder="Who they are, where they're from"></textarea></div>
+      <div><label class="pc-label" for="pc-pers">Personality (optional)</label><textarea id="pc-pers" class="pc-text" maxlength="240" placeholder="How they talk and act"></textarea></div>
+      <div class="pc-err" id="pc-err"></div>
+      <div class="at-btn-row"><button class="at-btn-sec" data-pc-close>Cancel</button><button class="at-btn" id="pc-create">Create character</button></div>
+    `);
+    const nameEl = pcModal.querySelector("#pc-name");
+    nameEl.focus();
+    const go = async () => {
+      const err = pcModal.querySelector("#pc-err");
+      const btn = pcModal.querySelector("#pc-create");
+      const name = nameEl.value.trim();
+      if (!name) { err.textContent = "Give your character a name."; return; }
+      btn.disabled = true; btn.textContent = "Creating...";
+      try {
+        const res = await fetch(pcApi(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            race: pcModal.querySelector("#pc-race").value,
+            bio: pcModal.querySelector("#pc-bio").value.trim(),
+            personality: pcModal.querySelector("#pc-pers").value.trim(),
+          }),
+        });
+        if (!res.ok) throw new Error((await res.text()) || `Error ${res.status}`);
+        const data = await res.json();
+        try { localStorage.setItem(tokenKey(data.character.id), data.token); } catch {}
+        renderSheet(data.character.id, data.character);
+      } catch (e) {
+        err.textContent = String(e.message || e);
+        btn.disabled = false; btn.textContent = "Create character";
+      }
+    };
+    pcModal.querySelector("#pc-create").addEventListener("click", go);
+    nameEl.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  }
+
+  function sheetHtml(c) {
+    const status = c.ai_connected
+      ? `<span class="pc-pill live">Following its AI</span>`
+      : `<span class="pc-pill wait">Waiting for an AI</span>`;
+    const pct = Math.round((100 * (c.level_progress || 0)) / Math.max(1, c.level_needs || 100));
+    const attrs = Object.entries(c.attributes || {}).map(([k, v]) => `
+      <div class="pc-attr"><span style="text-transform:capitalize">${escapeHtml(k)}</span>
+        <span class="bar"><i style="width:${Math.min(100, (Number(v) / 20) * 100)}%"></i></span>
+        <span class="n">${escapeHtml(v)}</span></div>`).join("");
+    const st = c.stats;
+    const stats = st ? `
+      <div class="pc-grid">
+        <div class="pc-tile"><div class="k">Health</div><div class="v">${fmt(st.hp)} / ${fmt(st.max_hp)}</div></div>
+        <div class="pc-tile"><div class="k">Attack</div><div class="v">${escapeHtml(st.attack)}</div></div>
+        <div class="pc-tile"><div class="k">Defence</div><div class="v">${escapeHtml(st.defence_pct)}%</div></div>
+        <div class="pc-tile"><div class="k">Speed</div><div class="v">${escapeHtml(st.speed)}</div></div>
+        <div class="pc-tile"><div class="k">Kills</div><div class="v">${fmt(st.kills)}</div></div>
+        <div class="pc-tile"><div class="k">Age</div><div class="v">${fmt(st.age)}</div></div>
+      </div>
+      <div class="pc-note">Traits: ${escapeHtml(st.traits || "none")}</div>`
+      : `<div class="pc-note">Not in the world right now.</div>`;
+    const inv = c.inventory;
+    let invHtml = `<div class="pc-note">Nothing to show.</div>`;
+    if (inv) {
+      const slots = Object.entries(inv.equipped || {}).map(([k, v]) => `
+        <div class="pc-slot"><div class="k">${escapeHtml(k)}</div>
+          <div class="v ${v ? "" : "empty"}">${v ? escapeHtml(v) : "Empty"}</div></div>`).join("");
+      const items = (inv.items || []).map((it) => `
+        <div class="pc-slot"><div class="k">${escapeHtml(it.category || "item")}</div>
+          <div class="v">${escapeHtml(it.name)}${Number(it.qty) > 1 ? ` x${fmt(it.qty)}` : ""}</div></div>`).join("");
+      invHtml = `
+        <div class="pc-grid">${slots}</div>
+        <div class="pc-grid">
+          <div class="pc-slot"><div class="k">Wood</div><div class="v">${fmt(inv.wood)}</div></div>
+          <div class="pc-slot"><div class="k">Stone</div><div class="v">${fmt(inv.stone)}</div></div>
+          <div class="pc-slot"><div class="k">Boat</div><div class="v ${inv.boat ? "" : "empty"}">${inv.boat ? "Yes" : "No"}</div></div>
+        </div>
+        ${items ? `<div class="pc-section">Items</div><div class="pc-grid">${items}</div>` : `<div class="pc-note">No other items.</div>`}`;
+    }
+    let token = null;
+    try { token = localStorage.getItem(tokenKey(c.id)); } catch {}
+    return `
+      ${head(c.name)}
+      <div class="pc-row" style="justify-content:space-between">
+        <div class="pc-note">${escapeHtml(c.race)} &middot; Level ${fmt(c.level)}</div>${status}
+      </div>
+      ${c.bio ? `<div class="pc-note">${escapeHtml(c.bio)}</div>` : ""}
+      <div class="pc-money">
+        <div class="pc-tile"><div class="k">Gold</div><div class="v gold">${fmt(c.gold)}</div></div>
+        <div class="pc-tile"><div class="k">Gems</div><div class="v gems">${fmt(c.gems)}</div></div>
+        <div class="pc-tile"><div class="k">Experience</div><div class="v xp">${fmt(c.experience)}</div>
+          <div class="pc-bar"><i style="width:${pct}%"></i></div>
+          <div class="k" style="margin-top:4px">${fmt(c.level_progress)} / ${fmt(c.level_needs)} to level ${fmt(c.level + 1)}</div></div>
+      </div>
+      <div class="pc-section">Attributes</div>
+      <div style="display:flex;flex-direction:column;gap:6px">${attrs}</div>
+      <div class="pc-section">Stats</div>
+      ${stats}
+      <div class="pc-section">Inventory</div>
+      ${invHtml}
+      ${token && !c.ai_connected ? connectBox(token) : ""}
+      <div class="at-btn-row"><button class="at-btn-sec" id="pc-back">All my characters</button><button class="at-btn" data-pc-close>Done</button></div>`;
+  }
+
+  async function renderSheet(id, first) {
+    let lastJson = "";
+    const show = (c) => {
+      const j = JSON.stringify(c);
+      const card = pcModal.querySelector(".pc-card");
+      if (card && pcModal.querySelector("#pc-back")) {
+        if (j === lastJson) return;
+        // Same layout as before: just update the words and bars in place, so nothing moves
+        // under the pointer. A different layout (e.g. an item picked up) is drawn afresh.
+        const fresh = document.createElement("div");
+        fresh.innerHTML = sheetHtml(c);
+        const texts = (root) => {
+          const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          const out = [];
+          while (w.nextNode()) out.push(w.currentNode);
+          return out;
+        };
+        const oldEls = card.querySelectorAll("*");
+        const newEls = fresh.querySelectorAll("*");
+        const oldT = texts(card);
+        const newT = texts(fresh);
+        if (oldEls.length === newEls.length && oldT.length === newT.length) {
+          oldT.forEach((t, i) => { if (t.nodeValue !== newT[i].nodeValue) t.nodeValue = newT[i].nodeValue; });
+          oldEls.forEach((el, i) => {
+            const st = newEls[i].getAttribute("style");
+            if (st !== null && el.getAttribute("style") !== st) el.setAttribute("style", st);
+          });
+          lastJson = j;
+          return;
+        }
+      }
+      lastJson = j;
+      const scroll = pcModal.querySelector(".pc-card")?.scrollTop || 0;
+      const keepTimer = pcTimer;
+      pcTimer = null;
+      openPc(sheetHtml(c));
+      pcTimer = keepTimer;
+      pcModal.querySelector(".pc-card").scrollTop = scroll;
+      pcModal.querySelector("#pc-back")?.addEventListener("click", renderList);
+      wireCopy();
+    };
+    const load = async () => {
+      try {
+        const res = await fetch(pcApi(`/${encodeURIComponent(id)}`));
+        if (res.ok) show((await res.json()).character);
+      } catch {}
+    };
+    if (first) show(first); else await load();
+    // Keep it up to date while it's open
+    if (pcTimer) clearInterval(pcTimer);
+    pcTimer = setInterval(() => { if (pcModal.classList.contains("open")) load(); }, 4000);
+  }
+
+  async function renderList() {
+    openPc(`${head("My characters")}<div class="pc-note">Loading...</div>`);
+    let list = [];
+    try {
+      const res = await fetch(pcApi());
+      if (res.ok) list = (await res.json()).characters || [];
+    } catch {}
+    const items = list.map((c) => `
+      <button class="pc-list-item" data-pc-id="${escapeHtml(c.id)}">
+        <span><div class="nm">${escapeHtml(c.name)}</div>
+          <div class="sub">${escapeHtml(c.race)} &middot; Level ${fmt(c.level)} &middot; ${fmt(c.gold)} gold &middot; ${fmt(c.gems)} gems</div></span>
+        ${c.ai_connected ? `<span class="pc-pill live">Following its AI</span>` : `<span class="pc-pill wait">Waiting for an AI</span>`}
+      </button>`).join("");
+    openPc(`
+      ${head("My characters")}
+      ${items || `<div class="pc-note">You haven't made any characters yet.</div>`}
+      <div class="at-btn-row"><button class="at-btn" id="pc-make">+ New character</button></div>`);
+    pcModal.querySelector("#pc-make").addEventListener("click", renderNewCharacter);
+    pcModal.querySelectorAll("[data-pc-id]").forEach((b) =>
+      b.addEventListener("click", () => renderSheet(b.getAttribute("data-pc-id"))));
+  }
+
+  pcNewBtn.addEventListener("click", renderNewCharacter);
+  pcListBtn.addEventListener("click", renderList);
+
   // ── World Server Registration & Persistent Snapshot / Live Agent Sync ──
 
   async function ensureWorldExists(slug, displayName) {

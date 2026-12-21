@@ -1,6 +1,7 @@
 mod db;
 mod mcp;
 mod selfie;
+mod sheet;
 mod sim;
 
 use std::env;
@@ -163,6 +164,14 @@ fn build_router(state: AppState) -> Router {
         )
         .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
         .route("/api/worlds/:world_id/chat", get(list_chat_handler))
+        .route(
+            "/api/worlds/:world_id/my-characters",
+            get(list_player_characters_handler).post(create_player_character_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/my-characters/:char_id",
+            get(player_character_handler),
+        )
         .route("/ws/worlds/:world_id", get(ws_world_handler))
         .route("/api/chat", post(chat_proxy_handler))
         .route("/api/build_decision", post(build_decision_proxy_handler))
@@ -1876,6 +1885,193 @@ fn call_llama_server(addr: &str, json_body: &str) -> Option<String> {
         .as_str()
         .map(|s| s.to_string())
 }
+
+#[derive(Debug, Deserialize)]
+struct NewPlayerCharacterReq {
+    name: String,
+    race: Option<String>,
+    bio: Option<String>,
+    personality: Option<String>,
+}
+
+/// The page's "New character" button: makes a character that is saved with the game and stands
+/// still until an AI is connected to it. It gets its own token (returned once, here) for that AI
+/// to use, and a character sheet (gold, gems, experience, attributes).
+async fn create_player_character_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Json(body): Json<NewPlayerCharacterReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let bad = |m: &str| (StatusCode::BAD_REQUEST, m.to_string());
+    let name: String = body.name.trim().chars().take(32).collect();
+    if name.is_empty() {
+        return Err(bad("Give your character a name."));
+    }
+    let rt = state
+        .worlds
+        .get_or_start(&wid, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    // Names find characters in the world, so no two may share one
+    let saved = state
+        .store
+        .list_characters_in_world(&wid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let taken = saved.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
+        || rt
+            .world
+            .read()
+            .await
+            .units
+            .iter()
+            .any(|u| u.hp > 0.0 && u.name.eq_ignore_ascii_case(&name));
+    if taken {
+        return Err(bad(&format!(
+            "Someone called {} is already in this world; pick another name.",
+            name
+        )));
+    }
+
+    // They start on the town square, spread round it so they don't stand on each other
+    let players = saved.iter().filter(|c| sheet::is_player(&c.user_id)).count();
+    let angle = players as f32 * 2.399; // golden angle
+    let (cx, cy) = (worldbox_core::WORLD_W as f32 / 2.0, worldbox_core::WORLD_H as f32 / 2.0 + 1.0);
+    let home_x = (cx + 7.0 * angle.cos()).round() as i64;
+    let home_y = (cy + 5.0 * angle.sin()).round() as i64;
+
+    let user_id = format!(
+        "{}{}",
+        sheet::PLAYER_USER_PREFIX,
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
+    let token = state
+        .store
+        .issue_token(&user_id, &format!("Player character {}", name))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let resp = handle_mcp_request(
+        JsonRpcRequest {
+            jsonrpc: Some("2.0".into()),
+            id: Some(json!(1)),
+            method: "tools/call".into(),
+            params: json!({
+                "name": "create_character",
+                "arguments": {
+                    "world_id": wid,
+                    "name": name,
+                    "race": body.race.unwrap_or_else(|| "Human".to_string()),
+                    "bio": body.bio.unwrap_or_default(),
+                    "personality": body.personality.unwrap_or_default(),
+                    "home_x": home_x,
+                    "home_y": home_y,
+                }
+            }),
+        },
+        user_id.clone(),
+        &state.store,
+        &state.worlds,
+    )
+    .await;
+    let made = resp
+        .result
+        .as_ref()
+        .filter(|r| r.get("isError").and_then(Value::as_bool) != Some(true))
+        .and_then(|r| r.get("structuredContent"))
+        .and_then(|sc| sc["character"]["id"].as_str())
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let Some(char_id) = made else {
+        let why = resp
+            .result
+            .as_ref()
+            .and_then(|r| r.pointer("/content/0/text"))
+            .and_then(Value::as_str)
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or("Couldn't make the character")
+            .to_string();
+        return Err((StatusCode::BAD_REQUEST, why));
+    };
+
+    // Give them their sheet and save it with them
+    let mut rec = state
+        .store
+        .get_character(char_id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "Character went missing".to_string()))?;
+    let (new_sheet, _) = sheet::sheet_of(&rec);
+    if !rec.appearance.is_object() {
+        rec.appearance = json!({});
+    }
+    rec.appearance["sheet"] = new_sheet;
+    let rec = state
+        .store
+        .upsert_character(rec)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let unit = rt.unit_of(&rec).await;
+    Ok(Json(json!({
+        "character": sheet::sheet_view(&rec, unit.as_ref(), false),
+        "token": token,
+    })))
+}
+
+async fn player_sheets(
+    state: &AppState,
+    wid: &str,
+    only: Option<Uuid>,
+) -> Result<Vec<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(wid, None)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let mut chars: Vec<_> = state
+        .store
+        .list_characters_in_world(wid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .into_iter()
+        .filter(|c| sheet::is_player(&c.user_id) && only.map_or(true, |id| id == c.id))
+        .collect();
+    chars.sort_by_key(|c| c.created_at);
+    let mut out = Vec::with_capacity(chars.len());
+    for rec in chars {
+        let unit = rt.unit_of(&rec).await;
+        let has_day = !state.store.list_routine(rec.id).await.unwrap_or_default().is_empty();
+        out.push(sheet::sheet_view(&rec, unit.as_ref(), has_day));
+    }
+    Ok(out)
+}
+
+async fn list_player_characters_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let list = player_sheets(&state, &wid, None).await?;
+    Ok(Json(json!({ "world_id": wid, "characters": list })))
+}
+
+async fn player_character_handler(
+    State(state): State<AppState>,
+    AxumPath((world_id, char_id)): AxumPath<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let id = Uuid::parse_str(&char_id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid character id".to_string()))?;
+    let found = player_sheets(&state, &wid, Some(id)).await?;
+    found
+        .into_iter()
+        .next()
+        .map(|c| Json(json!({ "character": c })))
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "No such character".to_string()))
+}
+
 
 #[cfg(test)]
 mod tests {

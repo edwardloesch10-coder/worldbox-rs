@@ -638,17 +638,74 @@ impl WorldRuntime {
             return Ok((existing.unit_id, existing.home.0, existing.home.1));
         }
 
-        let agent = sched.register_character(
-            &mut world,
-            cid,
-            rec.user_id.clone(),
-            rec.name.clone(),
-            race,
-            rec.bio.clone(),
-            Some((rec.home_x.max(1) as usize, rec.home_y.max(1) as usize)),
-            vec![],
-        )?;
-        Ok((agent.unit_id, agent.home.0, agent.home.1))
+        // Already standing in the world under this name (brought back from the saved store when
+        // the server started): take that one over rather than making a second.
+        let player = crate::sheet::is_player(&rec.user_id);
+        let already_here = world
+            .units
+            .iter()
+            .find(|u| u.name.eq_ignore_ascii_case(&rec.name) && u.hp > 0.0)
+            .map(|u| (u.id, u.x as usize, u.y as usize));
+        let (unit_id, home) = match already_here {
+            Some((unit_id, x, y)) if player => {
+                sched.characters.insert(
+                    cid.clone(),
+                    AgentCharacter {
+                        character_id: cid.clone(),
+                        user_id: rec.user_id.clone(),
+                        unit_id,
+                        name: rec.name.clone(),
+                        race,
+                        bio: rec.bio.clone(),
+                        home: (x, y),
+                        routine: vec![],
+                        active: ActiveBehavior::Idle,
+                        last_spoken: None,
+                    },
+                );
+                (unit_id, (x, y))
+            }
+            _ => {
+                let agent = sched.register_character(
+                    &mut world,
+                    cid,
+                    rec.user_id.clone(),
+                    rec.name.clone(),
+                    race,
+                    rec.bio.clone(),
+                    Some((rec.home_x.max(1) as usize, rec.home_y.max(1) as usize)),
+                    vec![],
+                )?;
+                (agent.unit_id, agent.home)
+            }
+        };
+        // A player's character does nothing (stands where it is) until an AI gives it a day
+        if player {
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
+                u.agent_controlled = true;
+                u.target_x = u.x;
+                u.target_y = u.y;
+            }
+        }
+        Ok((unit_id, home.0, home.1))
+    }
+
+    /// The live unit of a character: the one the scheduler drives, or else the one by that name.
+    pub async fn unit_of(&self, rec: &CharacterRecord) -> Option<worldbox_core::Unit> {
+        let world = self.world.read().await;
+        let sched = self.scheduler.read().await;
+        let by_sched = sched
+            .characters
+            .get(&rec.id.to_string())
+            .and_then(|c| world.units.iter().find(|u| u.id == c.unit_id));
+        by_sched
+            .or_else(|| {
+                world
+                    .units
+                    .iter()
+                    .find(|u| u.name.eq_ignore_ascii_case(&rec.name) && u.hp > 0.0)
+            })
+            .cloned()
     }
 
     pub async fn apply_routine(
@@ -656,8 +713,18 @@ impl WorldRuntime {
         character_id: Uuid,
         inputs: Vec<RoutineBlockInput>,
     ) -> Result<Vec<RoutineBlock>, String> {
+        let mut world = self.world.write().await;
         let mut sched = self.scheduler.write().await;
-        sched.set_routine(&character_id.to_string(), inputs)
+        let blocks = sched.set_routine(&character_id.to_string(), inputs)?;
+        // With a day to follow they get on with it; with none they stand still again
+        if let Some(c) = sched.characters.get(&character_id.to_string()) {
+            if crate::sheet::is_player(&c.user_id) {
+                if let Some(u) = world.units.iter_mut().find(|u| u.id == c.unit_id) {
+                    u.agent_controlled = blocks.is_empty();
+                }
+            }
+        }
+        Ok(blocks)
     }
 
     pub async fn enqueue_adhoc(&self, task: &AdhocTaskRecord) -> Result<(), String> {

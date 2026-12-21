@@ -867,7 +867,7 @@ pub struct WorldItem {
     pub inside_home: Option<(usize, usize, f32, f32)>,
 }
 
-pub const MAX_CHAT_MESSAGES: usize = 32;
+pub const MAX_CHAT_MESSAGES: usize = 100;
 
 /// Authoritative, persisted world chat message sent by an AI agent character.
 #[derive(Debug, Clone, PartialEq, Eq)]
