@@ -172,6 +172,10 @@ fn build_router(state: AppState) -> Router {
             "/api/worlds/:world_id/my-characters/:char_id",
             get(player_character_handler),
         )
+        .route(
+            "/api/worlds/:world_id/my-characters/:char_id/talk",
+            get(get_talk_handler).post(post_talk_handler),
+        )
         .route("/ws/worlds/:world_id", get(ws_world_handler))
         .route("/api/chat", post(chat_proxy_handler))
         .route("/api/build_decision", post(build_decision_proxy_handler))
@@ -2070,6 +2074,129 @@ async fn player_character_handler(
         .next()
         .map(|c| Json(json!({ "character": c })))
         .ok_or_else(|| (StatusCode::NOT_FOUND, "No such character".to_string()))
+}
+
+
+/// The character a talk request is about, if the request carries that character's token
+/// (the browser keeps it from when the character was made).
+async fn talk_owner(
+    state: &AppState,
+    headers: &HeaderMap,
+    char_id: &str,
+) -> Result<crate::db::CharacterRecord, (StatusCode, String)> {
+    let id = Uuid::parse_str(char_id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid character id".to_string()))?;
+    let rec = state
+        .store
+        .get_character(id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "No such character".to_string()))?;
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer ").or_else(|| s.strip_prefix("bearer ")))
+        .map(str::trim)
+        .unwrap_or("");
+    match state.store.resolve_token(bearer).await {
+        Some(uid) if uid == rec.user_id => Ok(rec),
+        _ => Err((
+            StatusCode::UNAUTHORIZED,
+            "This browser doesn't have this character's token".to_string(),
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct TalkPoll {
+    /// Wait up to this many seconds for something to change (0 = answer now)
+    wait: Option<u64>,
+    /// The `key` from the last answer: what the window already shows
+    known: Option<String>,
+}
+
+/// The talk so far and whether the AI is around. With `wait` and `known`, holds the request
+/// open until something changes (a line arrives, the AI reads lines, the AI comes or goes), so
+/// the game's chat window shows it the moment it happens.
+async fn get_talk_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+    Query(poll): Query<TalkPoll>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rec = talk_owner(&state, &headers, &char_id).await?;
+    let bell = crate::db::talk_bell(rec.id);
+    let until = std::time::Instant::now()
+        + Duration::from_secs(poll.wait.unwrap_or(0).min(30));
+    loop {
+        let rung = bell.notified();
+        tokio::pin!(rung);
+        rung.as_mut().enable();
+
+        let lines = state
+            .store
+            .list_talk(rec.id, 100)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let presence = state.store.agent_presence(&rec.user_id).await;
+        let now = chrono::Utc::now();
+        let (listening, ago) = match presence {
+            Some((at, listening)) => {
+                let ago = (now - at).num_seconds().max(0);
+                (listening || ago < 5, Some(ago))
+            }
+            None => (false, None),
+        };
+        let band = match ago {
+            None => "none",
+            Some(a) if a < 120 => "recent",
+            Some(_) => "away",
+        };
+        let key = format!(
+            "{}:{}:{}:{}:{}",
+            lines.len(),
+            lines.last().map(|m| m.id.to_string()).unwrap_or_default(),
+            lines.iter().filter(|m| m.seen).count(),
+            listening,
+            band
+        );
+        let changed = poll.known.as_deref() != Some(key.as_str());
+        let t = std::time::Instant::now();
+        if changed || t >= until {
+            return Ok(Json(json!({
+                "messages": lines,
+                "ai": { "listening": listening, "last_seen_secs": ago },
+                "key": key,
+            })));
+        }
+        // A new line or a read wakes this at once; the AI coming or going is checked each second
+        let nap = (until - t).min(Duration::from_secs(1));
+        let _ = tokio::time::timeout(nap, rung).await;
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct TalkReq {
+    text: String,
+}
+
+async fn post_talk_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+    Json(body): Json<TalkReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rec = talk_owner(&state, &headers, &char_id).await?;
+    let text: String = body.text.trim().chars().take(1000).collect();
+    if text.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Type something first".to_string()));
+    }
+    let msg = state
+        .store
+        .add_talk(rec.id, "you", &text)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(json!({ "message": msg })))
 }
 
 

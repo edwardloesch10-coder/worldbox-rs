@@ -82,6 +82,37 @@ pub struct WorldSnapshotRecord {
     pub saved_at: DateTime<Utc>,
 }
 
+/// A line in the talk between a player and the AI that controls their character: `from` is
+/// "you" (the player, typed in the game) or "agent" (the AI's answer).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TalkMessage {
+    pub id: Uuid,
+    pub character_id: Uuid,
+    pub from: String,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+    /// The AI has picked this one up (only meaningful for the player's lines)
+    #[serde(default)]
+    pub seen: bool,
+}
+
+/// Rings when a character's talk changes (a new line, or the AI picking lines up), so whoever
+/// is waiting on it (the AI in wait_for_messages, the game's chat window) hears it at once.
+pub fn talk_bell(character_id: Uuid) -> Arc<tokio::sync::Notify> {
+    static BELLS: std::sync::OnceLock<std::sync::Mutex<HashMap<Uuid, Arc<tokio::sync::Notify>>>> =
+        std::sync::OnceLock::new();
+    let bells = BELLS.get_or_init(Default::default);
+    let mut map = bells.lock().unwrap();
+    map.entry(character_id).or_default().clone()
+}
+
+fn ring(character_id: Uuid) {
+    talk_bell(character_id).notify_waiters();
+}
+
+/// Most lines kept per character.
+pub const MAX_TALK_PER_CHARACTER: usize = 200;
+
 #[derive(Default)]
 pub(crate) struct MemState {
     worlds: HashMap<String, WorldRecord>,
@@ -96,6 +127,10 @@ pub(crate) struct MemState {
     /// itself isn't kept: it's made fresh from the code each start, and the characters come back
     /// into it.
     save_path: Option<std::path::PathBuf>,
+    talk: Vec<TalkMessage>,
+    /// When each user's AI last called a tool, and whether it is waiting for messages right now
+    /// (not saved: it's about the running server).
+    agent_seen: HashMap<String, (DateTime<Utc>, bool)>,
 }
 
 /// What the in-memory store keeps on disk.
@@ -107,6 +142,8 @@ struct SavedStore {
     characters: Vec<CharacterRecord>,
     #[serde(default)]
     routines: HashMap<Uuid, Vec<RoutineBlockRecord>>,
+    #[serde(default)]
+    talk: Vec<TalkMessage>,
 }
 
 impl MemState {
@@ -120,6 +157,7 @@ impl MemState {
             tokens: self.tokens.clone(),
             characters: self.characters.values().cloned().collect(),
             routines: self.routines.clone(),
+            talk: self.talk.clone(),
         };
         let Ok(body) = serde_json::to_vec_pretty(&saved) else {
             return;
@@ -142,6 +180,7 @@ impl MemState {
                 self.tokens = saved.tokens;
                 self.characters = saved.characters.into_iter().map(|c| (c.id, c)).collect();
                 self.routines = saved.routines;
+                self.talk = saved.talk;
                 println!(
                     "Loaded {} saved characters from {}",
                     self.characters.len(),
@@ -452,6 +491,124 @@ impl Store {
                 }))
             }
             Self::Memory(mem) => Ok(mem.read().await.characters.get(&id).cloned()),
+        }
+    }
+
+    /// The characters a user owns (in every world).
+    pub async fn characters_of_user(&self, user_id: &str) -> Result<Vec<CharacterRecord>, String> {
+        match self {
+            Self::Postgres(_) => Err("Talking to your character needs the local store".to_string()),
+            Self::Memory(mem) => {
+                let mut v: Vec<CharacterRecord> = mem
+                    .read()
+                    .await
+                    .characters
+                    .values()
+                    .filter(|c| c.user_id == user_id)
+                    .cloned()
+                    .collect();
+                v.sort_by_key(|c| c.created_at);
+                Ok(v)
+            }
+        }
+    }
+
+    /// Adds a line to a character's talk (and saves it).
+    pub async fn add_talk(
+        &self,
+        character_id: Uuid,
+        from: &str,
+        text: &str,
+    ) -> Result<TalkMessage, String> {
+        match self {
+            Self::Postgres(_) => Err("Talking to your character needs the local store".to_string()),
+            Self::Memory(mem) => {
+                let msg = TalkMessage {
+                    id: Uuid::new_v4(),
+                    character_id,
+                    from: from.to_string(),
+                    text: text.to_string(),
+                    created_at: Utc::now(),
+                    seen: false,
+                };
+                let mut guard = mem.write().await;
+                guard.talk.push(msg.clone());
+                let mine = guard.talk.iter().filter(|m| m.character_id == character_id).count();
+                if mine > MAX_TALK_PER_CHARACTER {
+                    let mut drop = mine - MAX_TALK_PER_CHARACTER;
+                    guard.talk.retain(|m| {
+                        if drop > 0 && m.character_id == character_id {
+                            drop -= 1;
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+                guard.save();
+                drop(guard);
+                ring(character_id);
+                Ok(msg)
+            }
+        }
+    }
+
+    /// A character's talk, oldest first (the last `limit` lines).
+    pub async fn list_talk(&self, character_id: Uuid, limit: usize) -> Result<Vec<TalkMessage>, String> {
+        match self {
+            Self::Postgres(_) => Ok(vec![]),
+            Self::Memory(mem) => {
+                let guard = mem.read().await;
+                let all: Vec<TalkMessage> = guard
+                    .talk
+                    .iter()
+                    .filter(|m| m.character_id == character_id)
+                    .cloned()
+                    .collect();
+                let skip = all.len().saturating_sub(limit);
+                Ok(all.into_iter().skip(skip).collect())
+            }
+        }
+    }
+
+    /// The player's lines the AI hasn't picked up yet; they're marked as picked up.
+    pub async fn take_unseen_talk(&self, character_id: Uuid) -> Result<Vec<TalkMessage>, String> {
+        match self {
+            Self::Postgres(_) => Ok(vec![]),
+            Self::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let mut out = Vec::new();
+                for m in guard.talk.iter_mut() {
+                    if m.character_id == character_id && m.from == "you" && !m.seen {
+                        m.seen = true;
+                        out.push(m.clone());
+                    }
+                }
+                if !out.is_empty() {
+                    guard.save();
+                    drop(guard);
+                    ring(character_id);
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// Notes that a user's AI just called a tool (`listening`: it's waiting for messages now).
+    pub async fn touch_agent(&self, user_id: &str, listening: bool) {
+        if let Self::Memory(mem) = self {
+            mem.write()
+                .await
+                .agent_seen
+                .insert(user_id.to_string(), (Utc::now(), listening));
+        }
+    }
+
+    /// When a user's AI was last heard from, and whether it's waiting for messages.
+    pub async fn agent_presence(&self, user_id: &str) -> Option<(DateTime<Utc>, bool)> {
+        match self {
+            Self::Postgres(_) => None,
+            Self::Memory(mem) => mem.read().await.agent_seen.get(user_id).copied(),
         }
     }
 
