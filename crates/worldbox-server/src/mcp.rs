@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
+use worldbox_core::village::residents::{is_resident_name, RESIDENT_USER_ID};
 use worldbox_core::{
     format_hhmm, parse_hhmm, validate_and_normalize_routine, RoutineBlockInput,
     DEFAULT_ADHOC_TTL_SECS,
@@ -14,6 +15,17 @@ use crate::db::{
     DEFAULT_WORLD_ID,
 };
 use crate::sim::{action_from_json, action_to_params_json, WorldManager};
+
+/// The town's own residents' names are theirs: nobody else can take one.
+fn check_resident_name(user_id: &str, name: &str) -> Result<(), String> {
+    if user_id != RESIDENT_USER_ID && is_resident_name(name) {
+        return Err(format!(
+            "{} is one of the town's residents; pick another name.",
+            name.trim()
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 pub struct JsonRpcRequest {
@@ -197,6 +209,7 @@ async fn dispatch_tool(
                 .chars()
                 .take(32)
                 .collect::<String>();
+            check_resident_name(user_id, &char_name)?;
             let race = args
                 .get("race")
                 .and_then(Value::as_str)
@@ -278,6 +291,7 @@ async fn dispatch_tool(
             let mut rec = require_owned_character(store, char_id, user_id).await?;
             if let Some(n) = args.get("name").and_then(Value::as_str).map(str::trim) {
                 if !n.is_empty() {
+                    check_resident_name(user_id, n)?;
                     rec.name = n.chars().take(32).collect();
                 }
             }

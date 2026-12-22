@@ -524,7 +524,8 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
             let mut map = HashMap::new();
             for emo in [
                 "happy", "excited", "chill", "love", "proud", "sleepy", "focused", "surprised",
-                "sad", "angry",
+                "sad", "angry", "task_brew", "task_read", "task_music", "task_work",
+                "task_science", "task_aim", "task_pray", "task_eat", "task_chat", "task_chalk",
             ] {
                 map.insert(emo.to_string(), build_emote_badge_10x10(&mut images, emo));
             }
@@ -715,11 +716,226 @@ fn build_emote_badge_10x10(images: &mut Assets<Image>, emotion: &str) -> Handle<
             srect(&mut px, W, H, 4, 2, 2, 6, cyan);
             srect(&mut px, W, H, 2, 4, 6, 2, cyan);
         }
+        "task_brew" => {
+            // Steaming coffee cup / mug
+            let mug = [166, 108, 62, 255];
+            let steam = [235, 240, 248, 255];
+            spx(&mut px, W, H, 3, 1, steam);
+            spx(&mut px, W, H, 5, 2, steam);
+            srect(&mut px, W, H, 2, 4, 5, 4, mug);
+            srect(&mut px, W, H, 3, 4, 3, 1, [92, 54, 28, 255]);
+            spx(&mut px, W, H, 7, 5, mug);
+            spx(&mut px, W, H, 7, 6, mug);
+            srect(&mut px, W, H, 2, 8, 5, 1, white);
+        }
+        "task_read" => {
+            // Open book
+            let cover = [176, 62, 58, 255];
+            let page = [248, 242, 224, 255];
+            let ink = [110, 104, 96, 255];
+            srect(&mut px, W, H, 1, 3, 8, 5, cover);
+            srect(&mut px, W, H, 2, 2, 3, 5, page);
+            srect(&mut px, W, H, 5, 2, 3, 5, page);
+            spx(&mut px, W, H, 3, 4, ink);
+            spx(&mut px, W, H, 6, 4, ink);
+        }
+        "task_music" => {
+            // Golden beamed music note
+            srect(&mut px, W, H, 3, 2, 5, 1, gold);
+            srect(&mut px, W, H, 3, 2, 1, 5, gold);
+            srect(&mut px, W, H, 7, 2, 1, 4, gold);
+            srect(&mut px, W, H, 2, 6, 2, 2, gold);
+            srect(&mut px, W, H, 6, 5, 2, 2, gold);
+        }
+        "task_work" => {
+            // Crisp wrench / hammer tool spark
+            let steel = [200, 212, 226, 255];
+            let wood = [164, 108, 54, 255];
+            srect(&mut px, W, H, 2, 2, 5, 2, steel);
+            srect(&mut px, W, H, 4, 4, 2, 4, wood);
+            spx(&mut px, W, H, 7, 2, gold);
+        }
+        "task_chalk" => {
+            // Classroom chalkboard / pencil spark
+            let board = [58, 128, 86, 255];
+            srect(&mut px, W, H, 1, 2, 8, 5, board);
+            srect(&mut px, W, H, 2, 3, 3, 1, white);
+            srect(&mut px, W, H, 2, 5, 5, 1, gold);
+            spx(&mut px, W, H, 6, 3, white);
+        }
+        "task_science" => {
+            // Bubbling cyan flask
+            let glass = [196, 238, 255, 255];
+            srect(&mut px, W, H, 4, 2, 2, 2, glass);
+            srect(&mut px, W, H, 3, 4, 4, 2, glass);
+            srect(&mut px, W, H, 2, 6, 6, 2, cyan);
+            spx(&mut px, W, H, 5, 1, mint);
+            spx(&mut px, W, H, 3, 6, white);
+        }
+        "task_aim" => {
+            // Red/gold target reticle
+            srect(&mut px, W, H, 3, 1, 4, 1, red);
+            srect(&mut px, W, H, 3, 8, 4, 1, red);
+            srect(&mut px, W, H, 1, 3, 1, 4, red);
+            srect(&mut px, W, H, 8, 3, 1, 4, red);
+            srect(&mut px, W, H, 3, 3, 4, 4, white);
+            srect(&mut px, W, H, 4, 4, 2, 2, red);
+        }
+        "task_pray" => {
+            // Warm golden cross / halo spark
+            srect(&mut px, W, H, 4, 1, 2, 8, gold);
+            srect(&mut px, W, H, 2, 3, 6, 2, gold);
+            spx(&mut px, W, H, 4, 3, white);
+        }
+        "task_eat" => {
+            // Warm golden plate & pie slice
+            srect(&mut px, W, H, 2, 5, 6, 3, white);
+            srect(&mut px, W, H, 3, 3, 4, 3, [232, 162, 68, 255]);
+            spx(&mut px, W, H, 4, 4, red);
+        }
+        "task_chat" => {
+            // Compact warm speech bubble
+            srect(&mut px, W, H, 2, 2, 6, 4, white);
+            spx(&mut px, W, H, 3, 6, white);
+            spx(&mut px, W, H, 3, 4, [66, 74, 92, 255]);
+            spx(&mut px, W, H, 5, 4, [66, 74, 92, 255]);
+            spx(&mut px, W, H, 7, 4, [66, 74, 92, 255]);
+        }
         // Normal "happy" (mildly happy): clean silhouette without a floating badge
         _ => {}
     }
     outline_opaque(&mut px, W, H);
     make_rgba_image(images, W, H, px)
+}
+
+/// Maps an indoor room waypoint description to a task animation category.
+fn classify_indoor_task(activity: &str) -> &'static str {
+    let s = activity.to_ascii_lowercase();
+    if s.is_empty() {
+        return "";
+    }
+    if s.contains("sleep") || s.contains("nap") || s.contains("honeymoon") || s.contains("resting in") {
+        "sleep"
+    } else if s.contains("coffee") || s.contains("tea") || s.contains("brew") || s.contains("barista") {
+        "brew"
+    } else if s.contains("experiment") || s.contains("science") || s.contains("cistern") || s.contains("herb") {
+        "science"
+    } else if s.contains("equation") || s.contains("homeroom") || s.contains("notes") || s.contains("deeds")
+        || s.contains("permit") || s.contains("financ") || s.contains("radio") || s.contains("weather")
+    {
+        "chalk"
+    } else if s.contains("music") || s.contains("hymn") || s.contains("choir") || s.contains("stage")
+        || s.contains("chime") || s.contains("bandstand") || s.contains("cheering") || s.contains("dance")
+    {
+        "music"
+    } else if s.contains("target") || s.contains("sight") || s.contains("shot") || s.contains("billiard")
+        || s.contains("diamond") || s.contains("gearing") || s.contains("warming up")
+    {
+        "aim"
+    } else if s.contains("read") || s.contains("book") || s.contains("atlas") || s.contains("study")
+        || s.contains("storytime") || s.contains("maps") || s.contains("reference") || s.contains("paint")
+    {
+        "read"
+    } else if s.contains("sanctuary") || s.contains("pray") || s.contains("reflect") || s.contains("stained") {
+        "pray"
+    } else if s.contains("eat") || s.contains("lunch") || s.contains("pie") || s.contains("hot dog")
+        || s.contains("picnic") || s.contains("cook") || s.contains("concession") || s.contains("produce")
+    {
+        "eat"
+    } else if s.contains("bar") || s.contains("stor") || s.contains("hearth") || s.contains("lounge")
+        || s.contains("council") || s.contains("mayor") || s.contains("gallery") || s.contains("patio")
+        || s.contains("garden") || s.contains("koi") || s.contains("bloom")
+    {
+        "chat"
+    } else if s.contains("restor") || s.contains("garage") || s.contains("lift") || s.contains("valve")
+        || s.contains("gauge") || s.contains("inventory") || s.contains("barrel") || s.contains("parts")
+        || s.contains("locker") || s.contains("craft") || s.contains("supply") || s.contains("hardware")
+        || s.contains("telescope") || s.contains("unpack") || s.contains("bath") || s.contains("gear")
+        || s.contains("curio") || s.contains("heirloom") || s.contains("coupe")
+    {
+        "work"
+    } else {
+        "chat"
+    }
+}
+
+/// Computes a smooth, distinct 60 FPS indoor task animation `(dx, dy, rot, scale, legs, badge_key)`.
+fn indoor_task_anim(task: &str, elapsed: f32, unit_id: u32) -> (f32, f32, Quat, Vec3, bool, Option<&'static str>) {
+    let p = elapsed * 3.1 + unit_id as f32 * 1.37;
+    match task {
+        "sleep" => {
+            let breath = (p * 0.45).sin();
+            let sx = 1.0 + breath * 0.04;
+            let sy = 1.0 - breath * 0.04;
+            (0.0, 0.0, Quat::from_rotation_z(0.14), Vec3::new(sx, sy, 1.0), false, Some("sleepy"))
+        }
+        "brew" => {
+            let pour = (p * 1.25).sin();
+            let dy = pour.abs() * 0.85;
+            let rot = Quat::from_rotation_z(pour * 0.11);
+            let sx = 1.0 + (0.3 - pour.abs()) * 0.05;
+            let sy = 1.0 + (pour.abs() - 0.3) * 0.05;
+            (pour * 0.35, dy, rot, Vec3::new(sx, sy, 1.0), false, Some("task_brew"))
+        }
+        "science" => {
+            let stir = (p * 1.5).sin();
+            let hop = (p * 2.0).sin().abs() * 0.7;
+            let rot = Quat::from_rotation_z(stir * 0.09);
+            (stir * 0.4, hop, rot, Vec3::ONE, false, Some("task_science"))
+        }
+        "chalk" => {
+            let scribble = (p * 2.2).sin();
+            let dy = (p * 1.1).sin().abs() * 0.9;
+            let rot = Quat::from_rotation_z(scribble * 0.08);
+            (scribble * 0.55, dy, rot, Vec3::ONE, false, Some("task_chalk"))
+        }
+        "music" => {
+            let bounce = (p * 1.65).sin().abs();
+            let sway = (p * 0.825).sin();
+            let rot = Quat::from_rotation_z(sway * 0.14);
+            let sx = 1.0 + (0.4 - bounce) * 0.09;
+            let sy = 1.0 + (bounce - 0.4) * 0.09;
+            (sway * 1.1, bounce * 1.9, rot, Vec3::new(sx, sy, 1.0), true, Some("task_music"))
+        }
+        "aim" => {
+            // Steady aim + periodic crisp recoil/cue-shot jab
+            let cycle = (p * 0.55).sin();
+            let kick = if cycle > 0.90 { (cycle - 0.90) * 10.0 } else { 0.0 };
+            let dx = -kick * 0.9;
+            let rot = Quat::from_rotation_z(kick * 0.14);
+            (dx, kick * 0.5, rot, Vec3::new(1.0 + kick * 0.05, 1.0 - kick * 0.04, 1.0), false, Some("task_aim"))
+        }
+        "read" => {
+            let nod = (p * 0.75).sin();
+            let rot = Quat::from_rotation_z(nod * 0.06);
+            (0.0, nod.abs() * 0.35, rot, Vec3::new(1.0, 1.0 - nod.max(0.0) * 0.03, 1.0), false, Some("task_read"))
+        }
+        "pray" => {
+            let sway = (p * 0.55).sin();
+            let lift = (sway * 0.5 + 0.5) * 0.6;
+            (0.0, lift, Quat::from_rotation_z(sway * 0.06), Vec3::ONE, false, Some("task_pray"))
+        }
+        "eat" => {
+            let chew = (p * 2.1).sin().abs();
+            let sx = 1.0 + chew * 0.06;
+            let sy = 1.0 - chew * 0.05;
+            (0.0, chew * 0.45, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), false, Some("task_eat"))
+        }
+        "work" => {
+            let strike = (p * 1.8).sin().abs();
+            let lean = (p * 1.8).cos();
+            let rot = Quat::from_rotation_z(lean * 0.16);
+            let sx = 1.0 + (0.4 - strike) * 0.07;
+            let sy = 1.0 + (strike - 0.4) * 0.07;
+            (lean * 0.3, strike * 1.15, rot, Vec3::new(sx, sy, 1.0), false, Some("task_work"))
+        }
+        "chat" => {
+            let talk = (p * 1.35).sin().abs();
+            let sway = (p * 0.65).sin();
+            (sway * 0.3, talk * 0.85, Quat::from_rotation_z(sway * 0.07), Vec3::ONE, false, Some("task_chat"))
+        }
+        _ => (0.0, 0.0, Quat::IDENTITY, Vec3::ONE, false, None),
+    }
 }
 
 /// Computes exact local `(translation, rotation, size)` for a character's 1 active held item
@@ -1186,7 +1402,41 @@ pub fn sync_unit_sprites(
                 vis.move_hold = (vis.move_hold - dt).max(0.0);
             }
 
-            let moved = vis.move_hold > 0.0 || emote_legs;
+            let (task_dx, task_dy, task_rot, task_scale, task_legs, task_badge) = if let Some((hx, hy)) =
+                u.inside_home
+            {
+                if root_visible
+                    && vis.move_hold <= 0.0
+                    && u.active_anim.is_none()
+                    && u.attack_flash == 0
+                {
+                    let activity_label: &str = if !u.home_activity.is_empty()
+                        && u.home_activity != "Resting at home"
+                        && u.home_activity != "Heading to the front door"
+                    {
+                        u.home_activity
+                    } else {
+                        let spots = world.home_spots_for(hx, hy);
+                        spots
+                            .iter()
+                            .min_by(|a, b| {
+                                let da = (a.0 - interp_rx).powi(2) + (a.1 - interp_ry).powi(2);
+                                let db = (b.0 - interp_rx).powi(2) + (b.1 - interp_ry).powi(2);
+                                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                            .map(|s| s.2)
+                            .unwrap_or("")
+                    };
+                    let task_kind = classify_indoor_task(activity_label);
+                    indoor_task_anim(task_kind, elapsed, u.id)
+                } else {
+                    (0.0, 0.0, Quat::IDENTITY, Vec3::ONE, false, None)
+                }
+            } else {
+                (0.0, 0.0, Quat::IDENTITY, Vec3::ONE, false, None)
+            };
+
+            let moved = vis.move_hold > 0.0 || emote_legs || task_legs;
             if moved && !on_boat {
                 vis.walk_phase = (vis.walk_phase + dt * 11.0 * (sandbox.sim_speed.max(1) as f32).sqrt())
                     % std::f32::consts::TAU;
@@ -1263,21 +1513,26 @@ pub fn sync_unit_sprites(
                 0.0
             };
 
+            let eff_dx = emote_dx + task_dx;
+            let eff_dy = emote_dy + task_dy;
+            let eff_rot = emote_rot * task_rot;
+            let eff_scale = emote_scale * task_scale;
+
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
                 tf.translation = Vec3::new(
-                    vis.vis_wx + emote_dx * root_scale,
-                    vis.vis_wy + wave_bob + emote_dy + av_walk_dy,
+                    vis.vis_wx + eff_dx * root_scale,
+                    vis.vis_wy + wave_bob + eff_dy + av_walk_dy,
                     target_wz,
                 );
                 tf.scale = Vec3::splat(root_scale);
             }
             if let Ok(mut tf) = tf_q.get_mut(vis.body) {
-                tf.rotation = emote_rot * av_walk_rot;
-                tf.scale = emote_scale;
+                tf.rotation = eff_rot * av_walk_rot;
+                tf.scale = eff_scale;
             }
             if let Ok(mut tf) = tf_q.get_mut(vis.tunic) {
-                tf.rotation = emote_rot;
-                tf.scale = emote_scale;
+                tf.rotation = eff_rot;
+                tf.scale = eff_scale;
             }
             let emo_key = if u.emotion.is_empty() {
                 "happy"
@@ -1287,8 +1542,8 @@ pub fn sync_unit_sprites(
             if let Ok(mut tf) = tf_q.get_mut(vis.face_overlay) {
                 let frame_bob = if frame_idx == 1 { 0.8 } else { 0.0 };
                 tf.translation = Vec3::new(0.0, frame_bob, 0.015);
-                tf.rotation = emote_rot;
-                tf.scale = emote_scale;
+                tf.rotation = eff_rot;
+                tf.scale = eff_scale;
             }
             if let Ok(mut v) = vis_q.get_mut(vis.face_overlay) {
                 *v = if has_custom_avatar {
@@ -1311,10 +1566,15 @@ pub fn sync_unit_sprites(
                 let badge_bob = (elapsed * 3.6 + u.id as f32 * 0.9).sin() * 0.9;
                 tf.translation = Vec3::new(5.2, 7.6 + badge_bob, 0.095);
             }
+            let badge_key = if emo_key == "happy" {
+                task_badge.unwrap_or(emo_key)
+            } else {
+                emo_key
+            };
             if let Ok(mut sp) = sp_q.get_mut(vis.emote_badge) {
                 if let Some(h) = bank
                     .emote_badges
-                    .get(emo_key)
+                    .get(badge_key)
                     .or_else(|| bank.emote_badges.get("happy"))
                 {
                     sp.image = h.clone();

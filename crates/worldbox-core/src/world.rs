@@ -6029,7 +6029,17 @@ impl World {
                             self.units[i].home_room_x = nx;
                             self.units[i].home_room_y = ny;
                         }
-                    } else if self.units[i].home_timer > 25 && self.rng.chance(0.05) {
+                    } else if self.units[i].home_timer > 25
+                        && self.rng.chance(if room_plane
+                            .as_ref()
+                            .map(|p| p.width >= 60)
+                            .unwrap_or(false)
+                        {
+                            0.006
+                        } else {
+                            0.05
+                        })
+                    {
                         let sidx = self.rng.range_usize(spots.len());
                         let (raw_tx, raw_ty, nact) = spots[sidx];
                         let (ntx, nty) = if let Some(ref plane) = room_plane {

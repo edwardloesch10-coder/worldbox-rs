@@ -9,13 +9,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
+use worldbox_core::village::residents::{self, TownTalk, RESIDENTS, RESIDENT_USER_ID};
 use worldbox_core::{
-    format_hhmm, ActionTarget, AdhocTask, AdhocTaskStatus, AgentAction, AgentActionKind,
-    AgentScheduler, AgentStepEvent, OfflineAdhocSpec, OfflineAgentSpec, Race, RoutineBlock,
-    RoutineBlockInput, World, WorldGenConfig, WORLD_H, WORLD_W,
+    format_hhmm, validate_and_normalize_routine, ActionTarget, ActiveBehavior, AdhocTask,
+    AdhocTaskStatus, AgentAction, AgentActionKind, AgentCharacter, AgentScheduler, AgentStepEvent,
+    OfflineAdhocSpec, OfflineAgentSpec, Race, RoutineBlock, RoutineBlockInput, World,
+    WorldGenConfig, WORLD_H, WORLD_W,
 };
 
 use crate::db::{AdhocTaskRecord, CharacterRecord, RoutineBlockRecord, Store};
+
+/// How often (in 100 ms steps) one of the town's residents says something: about every 10 s.
+const TOWN_TALK_EVERY: u64 = 100;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentSnapshot {
@@ -451,6 +456,7 @@ pub struct WorldRuntime {
     last_struct_fp: AtomicU64,
     last_motion_fp: AtomicU64,
     stop_flag: AtomicBool,
+    talk: std::sync::Mutex<TownTalk>,
     pub tx: broadcast::Sender<BroadcastMessage>,
 }
 
@@ -501,6 +507,7 @@ impl WorldRuntime {
 
         let init_struct_fp = compute_structural_fp(&initial_world, initial_speed);
         let init_motion_fp = compute_motion_fp(&initial_world);
+        let init_talk_seed = initial_world.seed;
         let runtime = Arc::new(Self {
             world_id: world_id.clone(),
             store,
@@ -517,9 +524,11 @@ impl WorldRuntime {
             last_struct_fp: AtomicU64::new(init_struct_fp),
             last_motion_fp: AtomicU64::new(init_motion_fp),
             stop_flag: AtomicBool::new(false),
+            talk: std::sync::Mutex::new(TownTalk::new(init_talk_seed)),
             tx,
         });
 
+        runtime.seed_town_residents().await;
         runtime.sync_from_db().await;
         if needs_initial_save {
             runtime.flush_snapshot(true).await;
@@ -644,6 +653,135 @@ impl WorldRuntime {
         *self.dirty.write().await = false;
     }
 
+    /// Moves the town's own 14 residents (`village::residents`) in: each gets a character owned by
+    /// `RESIDENT_USER_ID` with their look, bio, and Pacific-time day, and goes inside their
+    /// assigned building, which they never leave. Existing saved residents are picked up again
+    /// rather than duplicated. A resident whose building isn't in this world stays away.
+    pub async fn seed_town_residents(&self) {
+        let saved = self
+            .store
+            .list_characters_in_world(&self.world_id)
+            .await
+            .unwrap_or_default();
+        let now = Utc::now();
+        let mut moved_in = 0usize;
+
+        for (i, r) in RESIDENTS.iter().enumerate() {
+            let existing = saved
+                .iter()
+                .find(|c| c.user_id == RESIDENT_USER_ID && c.name.eq_ignore_ascii_case(r.name))
+                .cloned();
+            let inputs = residents::routine(i);
+            let normalized = match validate_and_normalize_routine(inputs.clone()) {
+                Ok(n) => n,
+                Err(err) => {
+                    eprintln!("[{}] {}'s day doesn't fit: {}", self.world_id, r.name, err);
+                    continue;
+                }
+            };
+
+            let (cid, unit_id, home) = {
+                let mut world = self.world.write().await;
+                let mut sched = self.scheduler.write().await;
+                if sched
+                    .characters
+                    .values()
+                    .any(|c| c.user_id == RESIDENT_USER_ID && c.name.eq_ignore_ascii_case(r.name))
+                {
+                    continue;
+                }
+                let Some(home) = residents::home_step(&world, i) else {
+                    continue;
+                };
+                let cid = existing.as_ref().map(|c| c.id).unwrap_or_else(Uuid::new_v4);
+                let key = cid.to_string();
+                let already_here = world
+                    .units
+                    .iter()
+                    .find(|u| u.name.eq_ignore_ascii_case(r.name) && u.hp > 0.0)
+                    .map(|u| u.id);
+                let unit_id = match already_here {
+                    Some(unit_id) => {
+                        sched.characters.insert(
+                            key.clone(),
+                            AgentCharacter {
+                                character_id: key.clone(),
+                                user_id: RESIDENT_USER_ID.to_string(),
+                                unit_id,
+                                name: r.name.to_string(),
+                                race: Race::Human,
+                                bio: r.bio.to_string(),
+                                home,
+                                routine: vec![],
+                                active: ActiveBehavior::Idle,
+                                last_spoken: None,
+                            },
+                        );
+                        unit_id
+                    }
+                    None => match sched.register_character(
+                        &mut world,
+                        key.clone(),
+                        RESIDENT_USER_ID.to_string(),
+                        r.name.to_string(),
+                        Race::Human,
+                        r.bio.to_string(),
+                        Some(home),
+                        vec![],
+                    ) {
+                        Ok(agent) => agent.unit_id,
+                        Err(err) => {
+                            eprintln!("[{}] {} couldn't move in: {}", self.world_id, r.name, err);
+                            continue;
+                        }
+                    },
+                };
+                let _ = sched.set_routine(&key, inputs);
+                let home = sched.characters.get(&key).map(|c| c.home).unwrap_or(home);
+                residents::move_in(&mut world, unit_id, i);
+                (cid, unit_id, home)
+            };
+
+            let (art, frames) = residents::avatar(i);
+            let rec = CharacterRecord {
+                id: cid,
+                user_id: RESIDENT_USER_ID.to_string(),
+                world_id: self.world_id.clone(),
+                unit_id: Some(unit_id as i32),
+                name: r.name.to_string(),
+                race: "Human".to_string(),
+                appearance: json!({ "avatar_art": art, "avatar_frames": frames, "avatar_fps": 0 }),
+                bio: r.bio.to_string(),
+                personality: r.personality.to_string(),
+                home_x: home.0 as i32,
+                home_y: home.1 as i32,
+                created_at: existing.as_ref().map(|c| c.created_at).unwrap_or(now),
+            };
+            if let Err(err) = self.store.upsert_character(rec).await {
+                eprintln!("[{}] Couldn't save {}: {}", self.world_id, r.name, err);
+                continue;
+            }
+            let blocks: Vec<RoutineBlockRecord> = normalized
+                .iter()
+                .map(|b| RoutineBlockRecord {
+                    id: Uuid::new_v4(),
+                    character_id: cid,
+                    start_minute: b.start_minute as i32,
+                    end_minute: b.end_minute as i32,
+                    action_type: b.action.kind.as_str().to_string(),
+                    action_params: action_to_params_json(&b.action),
+                    priority: b.priority as i32,
+                })
+                .collect();
+            let _ = self.store.replace_routine(cid, blocks).await;
+            moved_in += 1;
+        }
+        if moved_in > 0 {
+            *self.dirty.write().await = true;
+            eprintln!("[{}] Moved {} town residents in", self.world_id, moved_in);
+        }
+    }
+
     /// Synchronizes characters, optional routines, and due ad-hoc tasks written via Supabase RPCs
     /// (such as SKILL.md's `join_agent_world`, `schedule_agent_adhoc`, `set_agent_routine`) into
     /// this authoritative WorldRuntime.
@@ -662,6 +800,9 @@ impl WorldRuntime {
         let mut agent_specs: Vec<OfflineAgentSpec> = Vec::with_capacity(chars.len());
         let mut char_by_id = std::collections::HashMap::new();
         for ch in &chars {
+            if ch.user_id == RESIDENT_USER_ID {
+                continue;
+            }
             char_by_id.insert(ch.id, ch);
             let routine_recs = routines_by_char.remove(&ch.id).unwrap_or_default();
             let blocks: Vec<RoutineBlock> = routine_recs
@@ -945,6 +1086,12 @@ impl WorldRuntime {
             let mut sched = self.scheduler.write().await;
 
             let evs = sched.step(&mut world, now_epoch, minute_of_day);
+
+            if step_num % TOWN_TALK_EVERY == 0 {
+                if let Ok(mut talk) = self.talk.lock() {
+                    residents::town_talk(&mut world, &sched, &mut talk);
+                }
+            }
 
             // Match browser simulation pace: 20 ticks/sec at 1x (= 2 ticks per 100ms step)
             let ticks_to_run = if world.victory.is_some() {
