@@ -89,13 +89,18 @@
   // ── Unified Top-Right "Spawn your agent here" Button & Beginner shadcn Modal ──
   const style = document.createElement("style");
   style.textContent = `
-    #at-spawn-cta {
+    #at-top-right {
       position: fixed;
       top: 10px;
       right: 10px;
-      width: 174px;
-      height: 30px;
       z-index: 46;
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      gap: 8px;
+    }
+    #at-spawn-cta {
+      height: 30px;
       padding: 0 12px;
       border-radius: 8px;
       background: rgba(42, 44, 48, 0.94);
@@ -244,99 +249,6 @@
     }
     .at-btn-sec:hover { background: #494b51; border-color: #6b707c; }
 
-    #at-server-ctrl {
-      position: fixed;
-      top: 10px;
-      right: 192px;
-      height: 30px;
-      z-index: 46;
-      padding: 0 8px 0 10px;
-      border-radius: 8px;
-      background: rgba(34, 36, 41, 0.94);
-      border: 1px solid rgba(97, 102, 112, 0.85);
-      color: #e4e4e7;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 0.72rem;
-      font-weight: 600;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
-      backdrop-filter: blur(10px);
-      user-select: none;
-    }
-    #at-server-ctrl.is-stopped {
-      border-color: rgba(245, 158, 11, 0.85);
-      background: rgba(44, 34, 20, 0.95);
-      box-shadow: 0 2px 14px rgba(0, 0, 0, 0.42), 0 0 14px rgba(245, 158, 11, 0.22);
-    }
-    .at-srv-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 999px;
-      background: #9ca3af;
-      flex-shrink: 0;
-    }
-    .at-srv-dot.live {
-      background: #22c55e;
-      box-shadow: 0 0 8px rgba(34, 197, 94, 0.75);
-    }
-    .at-srv-dot.stopped {
-      background: #f59e0b;
-      box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
-    }
-    .at-srv-dot.busy {
-      background: #38bdf8;
-      box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
-    }
-    .at-srv-label {
-      color: #d4d4d8;
-      white-space: nowrap;
-    }
-    .at-srv-btn {
-      border: 1px solid rgba(113, 113, 122, 0.7);
-      background: rgba(56, 58, 64, 0.9);
-      color: #fafafa;
-      border-radius: 5px;
-      height: 20px;
-      padding: 0 7px;
-      font-size: 0.69rem;
-      font-weight: 700;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      white-space: nowrap;
-      transition: background 120ms ease, border-color 120ms ease;
-    }
-    .at-srv-btn:hover:not(:disabled) {
-      background: rgba(78, 82, 92, 0.96);
-      border-color: rgba(161, 161, 170, 0.9);
-    }
-    .at-srv-btn:disabled {
-      opacity: 0.55;
-      cursor: wait;
-    }
-    .at-srv-btn.restart-primary {
-      background: #f59e0b;
-      border-color: #fbbf24;
-      color: #18181b;
-    }
-    .at-srv-btn.restart-primary:hover:not(:disabled) {
-      background: #fbbf24;
-      border-color: #fde68a;
-    }
-    .at-srv-btn.stop-btn {
-      color: #fca5a5;
-      border-color: rgba(239, 68, 68, 0.45);
-      background: rgba(69, 24, 28, 0.75);
-    }
-    .at-srv-btn.stop-btn:hover:not(:disabled) {
-      background: rgba(127, 29, 29, 0.88);
-      border-color: rgba(248, 113, 113, 0.8);
-      color: #fef2f2;
-    }
-
     #at-stopped-overlay {
       position: fixed;
       inset: 0;
@@ -442,11 +354,9 @@
   `;
   document.head.appendChild(style);
 
-  const serverCtrl = document.createElement("div");
-  serverCtrl.id = "at-server-ctrl";
-  document.body.appendChild(serverCtrl);
-  serverCtrl.addEventListener("keydown", (e) => e.stopPropagation());
-  serverCtrl.addEventListener("wheel", (e) => e.stopPropagation());
+  const topRight = document.createElement("div");
+  topRight.id = "at-top-right";
+  document.body.appendChild(topRight);
 
   const stoppedOverlay = document.createElement("div");
   stoppedOverlay.id = "at-stopped-overlay";
@@ -459,7 +369,7 @@
   const spawnCta = document.createElement("button");
   spawnCta.id = "at-spawn-cta";
   spawnCta.innerHTML = `<span>+ Spawn your agent here</span>`;
-  document.body.appendChild(spawnCta);
+  topRight.appendChild(spawnCta);
 
   const spawnModal = document.createElement("div");
   spawnModal.id = "at-spawn-modal-backdrop";
@@ -475,46 +385,10 @@
   function renderServerControls() {
     const activeWid = window.__wbCurrentServerId || currentWorldId;
     if (!activeWid) {
-      serverCtrl.style.display = "none";
       stoppedOverlay.classList.remove("open");
       return;
     }
-    serverCtrl.style.display = "inline-flex";
     const wid = activeWid;
-    const countLabel = serverOpenWorlds.length > 0 ? ` ${serverOpenWorlds.length}/${serverMaxOpen}` : "";
-    if (serverConnState === "stopped" || worldStoppedByServer) {
-      serverCtrl.classList.add("is-stopped");
-      serverCtrl.innerHTML = `
-        <span class="at-srv-dot stopped"></span>
-        <span class="at-srv-label">Stopped</span>
-        <button type="button" class="at-srv-btn restart-primary" id="at-pill-restart" ${serverActionBusy ? "disabled" : ""}>
-          ${serverActionBusy ? "Restarting…" : "↻ Restart Server"}
-        </button>
-      `;
-      serverCtrl.querySelector("#at-pill-restart")?.addEventListener("click", () => restartRoomServer(wid));
-    } else if (serverConnState === "restarting") {
-      serverCtrl.classList.remove("is-stopped");
-      serverCtrl.innerHTML = `
-        <span class="at-srv-dot busy"></span>
-        <span class="at-srv-label">Restarting…</span>
-      `;
-    } else if (serverConnState === "live") {
-      serverCtrl.classList.remove("is-stopped");
-      serverCtrl.innerHTML = `
-        <span class="at-srv-dot live"></span>
-        <span class="at-srv-label">Live${escapeHtml(countLabel)}</span>
-        <button type="button" class="at-srv-btn" id="at-pill-restart" title="Restart room server" ${serverActionBusy ? "disabled" : ""}>↻</button>
-        <button type="button" class="at-srv-btn stop-btn" id="at-pill-stop" title="Fully stop this room server" ${serverActionBusy ? "disabled" : ""}>■ Stop</button>
-      `;
-      serverCtrl.querySelector("#at-pill-restart")?.addEventListener("click", () => restartRoomServer(wid));
-      serverCtrl.querySelector("#at-pill-stop")?.addEventListener("click", () => stopRoomServer(wid));
-    } else {
-      serverCtrl.classList.remove("is-stopped");
-      serverCtrl.innerHTML = `
-        <span class="at-srv-dot busy"></span>
-        <span class="at-srv-label">Connecting…</span>
-      `;
-    }
 
     if (worldStoppedByServer && !stoppedCardDismissed) {
       const info = stoppedInfo || {};
@@ -1139,7 +1013,7 @@
   const pcStyle = document.createElement("style");
   pcStyle.textContent = `
     .pc-top-btn {
-      position: fixed; top: 10px; height: 30px; z-index: 46; padding: 0 12px;
+      height: 30px; padding: 0 12px;
       border-radius: 8px; background: rgba(42, 44, 48, 0.94); color: #fafafa;
       border: 1px solid rgba(97, 102, 112, 0.88);
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -1147,8 +1021,6 @@
       box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35); backdrop-filter: blur(10px);
     }
     .pc-top-btn:hover { background: rgba(56, 59, 65, 0.97); border-color: #8a8f9a; }
-    #pc-new-btn { right: 368px; }
-    #pc-list-btn { right: 496px; }
     .pc-backdrop {
       position: fixed; inset: 0; z-index: 60; background: rgba(24, 25, 28, 0.72);
       backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center;
@@ -1234,31 +1106,16 @@
   `;
   document.head.appendChild(pcStyle);
 
-  const pcNewBtn = document.createElement("button");
-  pcNewBtn.id = "pc-new-btn";
-  pcNewBtn.className = "pc-top-btn";
-  pcNewBtn.textContent = "+ New character";
-  document.body.appendChild(pcNewBtn);
   const pcListBtn = document.createElement("button");
   pcListBtn.id = "pc-list-btn";
   pcListBtn.className = "pc-top-btn";
   pcListBtn.textContent = "My characters";
-  document.body.appendChild(pcListBtn);
-
-  function positionPcButtons() {
-    try {
-      const vw = window.innerWidth;
-      const anchor = serverCtrl && serverCtrl.style.display !== "none" ? serverCtrl : spawnCta;
-      const rect = anchor.getBoundingClientRect();
-      const rightStart = Math.max(192, Math.round(vw - rect.left + 8));
-      pcNewBtn.style.right = `${rightStart}px`;
-      const newRect = pcNewBtn.getBoundingClientRect();
-      pcListBtn.style.right = `${Math.round(vw - newRect.left + 8)}px`;
-    } catch {}
-  }
-  setTimeout(positionPcButtons, 150);
-  setInterval(positionPcButtons, 1500);
-  window.addEventListener("resize", positionPcButtons);
+  topRight.insertBefore(pcListBtn, spawnCta);
+  const pcNewBtn = document.createElement("button");
+  pcNewBtn.id = "pc-new-btn";
+  pcNewBtn.className = "pc-top-btn";
+  pcNewBtn.textContent = "+ New character";
+  topRight.insertBefore(pcNewBtn, spawnCta);
 
   const pcModal = document.createElement("div");
   pcModal.className = "pc-backdrop";
