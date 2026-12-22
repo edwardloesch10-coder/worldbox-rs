@@ -34,6 +34,16 @@ fn first_community_world_pos(world: &World) -> Vec2 {
     Vec2::ZERO
 }
 
+const MAX_OUTDOOR_SCALE: f32 = 2.20 * (WORLD_SPRITE_W / 1600.0);
+
+fn cover_scale(camera: &Camera) -> Option<f32> {
+    let vp = camera.logical_viewport_size()?;
+    if vp.x <= 1.0 || vp.y <= 1.0 {
+        return None;
+    }
+    Some((WORLD_SPRITE_W / vp.x).min(WORLD_SPRITE_H / vp.y).max(0.25))
+}
+
 fn apply_zoom_at_cursor(
     cam_tf: &mut Transform,
     proj: &mut OrthographicProjection,
@@ -43,7 +53,10 @@ fn apply_zoom_at_cursor(
     target_scale: f32,
 ) {
     let old_scale = proj.scale;
-    let new_scale = target_scale.clamp(0.18, 2.20);
+    let max_scale = cover_scale(camera)
+        .map(|s| s.min(MAX_OUTDOOR_SCALE))
+        .unwrap_or(MAX_OUTDOOR_SCALE);
+    let new_scale = target_scale.clamp(0.18, max_scale.max(0.44));
     if (new_scale - old_scale).abs() < f32::EPSILON {
         return;
     }
@@ -226,6 +239,9 @@ pub fn camera_controls(
     let mut wheel_zoom_mul = 1.0f32;
     let mut wheel_pan = Vec2::ZERO;
     for ev in wheel.read() {
+        if sandbox.pointer_over_chat {
+            continue;
+        }
         match ev.unit {
             MouseScrollUnit::Line => {
                 wheel_zoom_mul *= (1.0 - ev.y * 0.14).clamp(0.75, 1.35);
@@ -394,7 +410,11 @@ pub fn map_pointer_input(
 
     let top_guard = if sandbox.show_top_bar { 76.0 } else { 36.0 };
     let bot_guard = if sandbox.show_dock { 126.0 } else { 42.0 };
-    if over_ui || cursor.y < top_guard || cursor.y > window.height() - bot_guard {
+    if over_ui
+        || sandbox.pointer_over_chat
+        || cursor.y < top_guard
+        || cursor.y > window.height() - bot_guard
+    {
         sandbox.hover_tile = None;
         clear_drag_if_released(&mut sandbox);
         return;

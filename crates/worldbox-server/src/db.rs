@@ -82,6 +82,43 @@ pub struct WorldSnapshotRecord {
     pub saved_at: DateTime<Utc>,
 }
 
+/// A line in the talk between a player and the AI controlling their character: `from` is
+/// "you" (the player, typed in the game) or "agent" (the AI's answer).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TalkMessage {
+    pub id: Uuid,
+    pub character_id: Uuid,
+    pub from: String,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+    /// The AI has picked this one up (only meaningful for the player's lines).
+    #[serde(default)]
+    pub seen: bool,
+}
+
+/// Rings when a character's talk changes (new line or picked up), waking long-pollers instantly.
+pub fn talk_bell(character_id: Uuid) -> Arc<tokio::sync::Notify> {
+    static BELLS: std::sync::OnceLock<std::sync::Mutex<HashMap<Uuid, Arc<tokio::sync::Notify>>>> =
+        std::sync::OnceLock::new();
+    let bells = BELLS.get_or_init(Default::default);
+    let mut map = bells.lock().unwrap();
+    map.entry(character_id).or_default().clone()
+}
+
+fn ring(character_id: Uuid) {
+    talk_bell(character_id).notify_waiters();
+}
+
+/// Process-wide AI presence tracker so presence works identically on both Postgres and Memory.
+fn agent_seen_map() -> &'static std::sync::RwLock<HashMap<String, (DateTime<Utc>, bool)>> {
+    static SEEN: std::sync::OnceLock<std::sync::RwLock<HashMap<String, (DateTime<Utc>, bool)>>> =
+        std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
+/// Most lines kept per character.
+pub const MAX_TALK_PER_CHARACTER: usize = 200;
+
 #[derive(Default)]
 pub(crate) struct MemState {
     worlds: HashMap<String, WorldRecord>,
@@ -91,6 +128,7 @@ pub(crate) struct MemState {
     adhoc_tasks: HashMap<Uuid, AdhocTaskRecord>,
     events: Vec<WorldEventRecord>,
     snapshots: HashMap<String, WorldSnapshotRecord>,
+    talk: Vec<TalkMessage>,
     next_event_id: i64,
 }
 
@@ -894,6 +932,230 @@ impl Store {
                     },
                 );
                 Ok(())
+            }
+        }
+    }
+
+    /// Adds a line to a character's talk (`from` is `"you"` or `"agent"`) and rings `talk_bell`.
+    pub async fn add_talk(
+        &self,
+        character_id: Uuid,
+        from: &str,
+        text: &str,
+    ) -> Result<TalkMessage, String> {
+        let msg = TalkMessage {
+            id: Uuid::new_v4(),
+            character_id,
+            from: from.to_string(),
+            text: text.to_string(),
+            created_at: Utc::now(),
+            seen: false,
+        };
+        match self {
+            Self::Postgres(pool) => {
+                sqlx::query(
+                    "INSERT INTO public.character_talk (id, character_id, from_role, text, seen, created_at) \
+                     VALUES ($1, $2, $3, $4, FALSE, $5)",
+                )
+                .bind(msg.id)
+                .bind(msg.character_id)
+                .bind(&msg.from)
+                .bind(&msg.text)
+                .bind(msg.created_at)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("DB error inserting talk message: {}", e))?;
+                // Keep table bounded to MAX_TALK_PER_CHARACTER per character
+                let _ = sqlx::query(
+                    "DELETE FROM public.character_talk WHERE character_id = $1 AND id NOT IN (\
+                        SELECT id FROM public.character_talk WHERE character_id = $1 ORDER BY created_at DESC LIMIT $2\
+                    )",
+                )
+                .bind(character_id)
+                .bind(MAX_TALK_PER_CHARACTER as i64)
+                .execute(pool)
+                .await;
+                ring(character_id);
+                Ok(msg)
+            }
+            Self::Memory(mem) => {
+                let mut guard = mem.write().await;
+                guard.talk.push(msg.clone());
+                let mine = guard
+                    .talk
+                    .iter()
+                    .filter(|m| m.character_id == character_id)
+                    .count();
+                if mine > MAX_TALK_PER_CHARACTER {
+                    let mut drop_n = mine - MAX_TALK_PER_CHARACTER;
+                    guard.talk.retain(|m| {
+                        if drop_n > 0 && m.character_id == character_id {
+                            drop_n -= 1;
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+                drop(guard);
+                ring(character_id);
+                Ok(msg)
+            }
+        }
+    }
+
+    /// A character's talk, oldest first (the last `limit` lines).
+    pub async fn list_talk(
+        &self,
+        character_id: Uuid,
+        limit: usize,
+    ) -> Result<Vec<TalkMessage>, String> {
+        match self {
+            Self::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, character_id, from_role, text, seen, created_at \
+                     FROM public.character_talk \
+                     WHERE character_id = $1 \
+                     ORDER BY created_at DESC \
+                     LIMIT $2",
+                )
+                .bind(character_id)
+                .bind(limit as i64)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| format!("DB error listing talk messages: {}", e))?;
+                let mut out: Vec<TalkMessage> = rows
+                    .into_iter()
+                    .map(|r| TalkMessage {
+                        id: r.get("id"),
+                        character_id: r.get("character_id"),
+                        from: r.get("from_role"),
+                        text: r.get("text"),
+                        seen: r.get("seen"),
+                        created_at: r.get("created_at"),
+                    })
+                    .collect();
+                out.reverse();
+                Ok(out)
+            }
+            Self::Memory(mem) => {
+                let guard = mem.read().await;
+                let all: Vec<TalkMessage> = guard
+                    .talk
+                    .iter()
+                    .filter(|m| m.character_id == character_id)
+                    .cloned()
+                    .collect();
+                let skip = all.len().saturating_sub(limit);
+                Ok(all.into_iter().skip(skip).collect())
+            }
+        }
+    }
+
+    /// The player's lines (`from = "you"`) the AI hasn't picked up yet; marks them as seen.
+    pub async fn take_unseen_talk(&self, character_id: Uuid) -> Result<Vec<TalkMessage>, String> {
+        match self {
+            Self::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "UPDATE public.character_talk \
+                     SET seen = TRUE \
+                     WHERE character_id = $1 AND from_role = 'you' AND NOT seen \
+                     RETURNING id, character_id, from_role, text, seen, created_at",
+                )
+                .bind(character_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| format!("DB error taking unseen talk messages: {}", e))?;
+                let mut out: Vec<TalkMessage> = rows
+                    .into_iter()
+                    .map(|r| TalkMessage {
+                        id: r.get("id"),
+                        character_id: r.get("character_id"),
+                        from: r.get("from_role"),
+                        text: r.get("text"),
+                        seen: r.get("seen"),
+                        created_at: r.get("created_at"),
+                    })
+                    .collect();
+                out.sort_by_key(|m| m.created_at);
+                if !out.is_empty() {
+                    ring(character_id);
+                }
+                Ok(out)
+            }
+            Self::Memory(mem) => {
+                let mut guard = mem.write().await;
+                let mut out = Vec::new();
+                for m in guard.talk.iter_mut() {
+                    if m.character_id == character_id && m.from == "you" && !m.seen {
+                        m.seen = true;
+                        out.push(m.clone());
+                    }
+                }
+                if !out.is_empty() {
+                    drop(guard);
+                    ring(character_id);
+                }
+                Ok(out)
+            }
+        }
+    }
+
+    /// Notes that a user's AI just called a tool (`listening`: waiting in wait_for_messages/respond).
+    pub async fn touch_agent(&self, user_id: &str, listening: bool) {
+        if let Ok(mut map) = agent_seen_map().write() {
+            map.insert(user_id.to_string(), (Utc::now(), listening));
+        }
+    }
+
+    /// When a user's AI was last heard from, and whether it is waiting for messages right now.
+    pub async fn agent_presence(&self, user_id: &str) -> Option<(DateTime<Utc>, bool)> {
+        agent_seen_map()
+            .read()
+            .ok()
+            .and_then(|map| map.get(user_id).copied())
+    }
+
+    /// Lists all characters owned by a specific user (across worlds).
+    pub async fn characters_of_user(&self, user_id: &str) -> Result<Vec<CharacterRecord>, String> {
+        match self {
+            Self::Postgres(pool) => {
+                let rows = sqlx::query(
+                    "SELECT id, user_id, world_id, unit_id, name, race, appearance, bio, personality, home_x, home_y, created_at \
+                     FROM public.characters WHERE user_id = $1 ORDER BY created_at ASC",
+                )
+                .bind(user_id)
+                .fetch_all(pool)
+                .await
+                .map_err(|e| format!("DB error listing user characters: {}", e))?;
+                Ok(rows
+                    .into_iter()
+                    .map(|r| CharacterRecord {
+                        id: r.get("id"),
+                        user_id: r.get("user_id"),
+                        world_id: r.get("world_id"),
+                        unit_id: r.get("unit_id"),
+                        name: r.get("name"),
+                        race: r.get("race"),
+                        appearance: r.get("appearance"),
+                        bio: r.get("bio"),
+                        personality: r.get("personality"),
+                        home_x: r.get("home_x"),
+                        home_y: r.get("home_y"),
+                        created_at: r.get("created_at"),
+                    })
+                    .collect())
+            }
+            Self::Memory(mem) => {
+                let guard = mem.read().await;
+                let mut list: Vec<CharacterRecord> = guard
+                    .characters
+                    .values()
+                    .filter(|c| c.user_id == user_id)
+                    .cloned()
+                    .collect();
+                list.sort_by_key(|c| c.created_at);
+                Ok(list)
             }
         }
     }

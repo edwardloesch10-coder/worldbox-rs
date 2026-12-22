@@ -1544,6 +1544,7 @@ pub(super) fn loggers_bar_interior() -> String {
 // ---------------------------------------------------------------------------
 // Craftsman House (footprint 3): low front gable, deep porch, tapered columns on stone piers
 // ---------------------------------------------------------------------------
+#[allow(dead_code)]
 pub(super) fn craftsman_house_exterior() -> String {
     // 1 outline 2 olive siding 3 siding shadow 4 cream trim 5 trim shadow 6 roof dark
     // 7 roof mid 8 roof light 9 stone 10 stone dark 11 window bright 12 window glow 13 door
@@ -1633,6 +1634,7 @@ pub(super) fn craftsman_house_exterior() -> String {
     c.encode()
 }
 
+#[allow(dead_code)]
 pub(super) fn craftsman_house_interior() -> String {
     let mut c = make_interior_shell_48(
         &[
@@ -1947,6 +1949,368 @@ pub(super) fn ranch_house_interior() -> String {
     c.encode()
 }
 
+// ---------------------------------------------------------------------------
+// Lurve Mansion (footprint 4): cream stucco Georgian mansion with pediment, portico & stone steps
+// ---------------------------------------------------------------------------
+pub(super) fn mansion_exterior() -> String {
+    // 1 outline 2 cream 3 cream shadow 4 white trim 5 trim shadow 6 roof dark 7 roof mid
+    // 8 roof light 9 window bright 10 window glow 11 shutter green 12 gold 13 stone
+    // 14 stone dark 15 topiary green
+    let mut c = Canvas::new(
+        48,
+        48,
+        &[
+            OUTLINE, "#f1e6cf", "#d2c3a6", "#fbf8f0", "#cfcabd", "#2e3540", "#46505e", "#67727f",
+            "#fff3b8", "#eaa944", "#24493a", "#e2b64c", "#aaa69c", "#7b786f", "#4f7d45",
+        ],
+    );
+    // Two stone chimneys behind the roof
+    for x in [7isize, 36] {
+        c.rect(x - 1, 1, 7, 3, 1);
+        c.hline(x, x + 4, 2, 13);
+        c.rect(x, 4, 5, 6, 1);
+        c.rect(x + 1, 4, 3, 6, 13);
+        c.vline(x + 3, 4, 9, 14);
+    }
+    // Hipped slate roof, with a dormer either side
+    c.shingled_roof(24, 6, 16, 15, 23, 1, 6, 7, 8, 4);
+    for x in [9isize, 33] {
+        c.hline(x + 2, x + 3, 8, 1);
+        c.hline(x + 1, x + 4, 9, 1);
+        c.hline(x + 2, x + 3, 9, 4);
+        c.rect(x, 10, 6, 5, 1);
+        c.rect(x + 1, 10, 4, 4, 4);
+        c.rect(x + 2, 11, 2, 3, 10);
+        c.hline(x + 2, x + 3, 11, 9);
+    }
+    // The house: two storeys of cream stucco, a cornice under the roof, a belt course between
+    // the floors and white quoins up the corners
+    c.rect(2, 17, 44, 27, 1);
+    c.rect(3, 18, 42, 25, 2);
+    c.vline(44, 18, 42, 3);
+    c.hline(3, 44, 18, 4);
+    c.hline(3, 44, 19, 5);
+    c.hline(3, 44, 30, 4);
+    c.hline(3, 44, 31, 5);
+    for y in (21..42isize).step_by(3) {
+        c.rect(3, y, 2, 2, 4);
+        c.rect(43, y, 2, 2, 4);
+    }
+    // Pediment over the middle, with the Lurves' gold L in it
+    front_gable(&mut c, 23, 9, 18, 10, 1, 4, 2);
+    c.hline(13, 34, 18, 4);
+    c.circle(23.5, 14.5, 2.8, 2.4, 1);
+    c.circle(23.5, 14.5, 2.0, 1.6, 12);
+    c.text(23, 13, "L", 1);
+    // Tall green-shuttered windows: four upstairs, two down
+    for (x, y, h) in [(7isize, 21isize, 8isize), (14, 21, 8), (29, 21, 8), (36, 21, 8), (7, 32, 9), (36, 32, 9)] {
+        glow_window(&mut c, x, y, 5, h, 1, 4, 9, 10);
+        c.vline(x - 1, y, y + h - 1, 11);
+        c.vline(x + 5, y, y + h - 1, 11);
+    }
+    // French doors onto the balcony
+    c.rect(20, 21, 8, 8, 1);
+    c.rect(21, 22, 6, 7, 4);
+    c.rect(22, 23, 4, 6, 10);
+    c.rect(22, 23, 4, 2, 9);
+    // Portico: a balustered balcony on an entablature, on four white columns
+    c.hline(13, 34, 25, 1);
+    c.hline(14, 33, 26, 4);
+    for x in (14..=33isize).step_by(2) {
+        c.vline(x, 27, 28, 4);
+    }
+    c.rect(13, 29, 22, 3, 1);
+    c.hline(14, 33, 30, 4);
+    for x in (15..=32isize).step_by(3) {
+        c.set(x, 31, 12);
+    }
+    // The front door: green double doors with gold knobs under a fanlight
+    c.rect(21, 32, 6, 11, 1);
+    c.rect(22, 33, 4, 10, 11);
+    c.rect(22, 33, 4, 2, 9);
+    c.hline(22, 25, 35, 1);
+    c.set(23, 38, 12);
+    c.set(24, 38, 12);
+    for x in [15isize, 19, 27, 31] {
+        c.rect(x - 1, 32, 4, 11, 1);
+        c.vline(x, 32, 42, 4);
+        c.vline(x + 1, 32, 42, 5);
+        c.hline(x - 1, x + 2, 32, 4);
+    }
+    // Wide stone steps
+    c.rect(12, 43, 24, 2, 13);
+    c.hline(12, 35, 43, 14);
+    c.rect(10, 45, 28, 2, 13);
+    c.hline(10, 37, 45, 14);
+    c.hline(10, 37, 47, 1);
+    // Clipped topiaries in stone urns at the corners
+    for x in [5.0f32, 42.0] {
+        c.circle(x, 42.0, 3.2, 3.0, 1);
+        c.circle(x, 42.0, 2.4, 2.2, 15);
+        c.rect(x as isize - 2, 45, 5, 2, 1);
+        c.hline(x as isize - 1, x as isize + 1, 45, 13);
+    }
+    c.encode()
+}
+
+pub(super) fn mansion_interior() -> String {
+    // 1 wall dark 2 panel 3 wainscot 4 floor a 5 floor b 6 marble 7 rug red 8 gold 9 sofa
+    // 10 wood 11 green 12 cream
+    let mut c = make_interior_shell_48(
+        &[
+            "#241c18", "#e8dfc9", "#a38f70", "#9e6b3f", "#8a5c35", "#e8e3d8", "#8e2d34", "#d9b04a",
+            "#355c4a", "#5c3b24", "#47754d", "#f4eee0",
+        ],
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+    );
+    // Grand checkerboard foyer rug
+    c.rect(16, 22, 16, 16, 7);
+    c.stroke_rect(17, 23, 14, 14, 8);
+    // Dining table & velvet sofa
+    c.rect(6, 13, 14, 8, 1);
+    c.rect(7, 14, 12, 6, 10);
+    c.rect(30, 14, 12, 5, 1);
+    c.rect(31, 15, 10, 3, 9);
+    c.circle(24.0, 14.0, 3.0, 2.5, 6);
+    c.circle(8.0, 36.0, 2.5, 2.5, 11);
+    c.circle(40.0, 36.0, 2.5, 2.5, 11);
+    c.encode()
+}
+
+// ---------------------------------------------------------------------------
+// Town Hall (footprint 4): white clapboard civic hall with a clock tower on the ridge, its name
+// across the frieze, a columned doorway and stone steps
+// ---------------------------------------------------------------------------
+pub(super) fn town_hall_exterior() -> String {
+    // 1 outline 2 white 3 white shadow 4 roof dark 5 roof mid 6 roof light 7 sign green
+    // 8 gold 9 window bright 10 window glow 11 shutter green 12 clock face 13 stone
+    // 14 stone dark 15 shrub green
+    let mut c = Canvas::new(
+        48,
+        48,
+        &[
+            OUTLINE, "#efebe0", "#cfc8b8", "#39434f", "#56626f", "#7c8a98", "#2d4f3e", "#e2b64c",
+            "#fff3b8", "#eaa944", "#2f5d4a", "#f7f2df", "#aaa69c", "#7b786f", "#4f7d45",
+        ],
+    );
+    // Hipped slate roof
+    c.shingled_roof(24, 9, 17, 14, 22, 1, 4, 5, 6, 2);
+    // Clapboard hall
+    c.rect(2, 17, 44, 27, 1);
+    lap_siding(&mut c, 3, 18, 44, 42, 2, 3, 3);
+    c.vline(44, 18, 42, 3);
+    // Name board across the frieze, with a cornice under it
+    c.rect(3, 18, 42, 9, 1);
+    c.rect(4, 19, 40, 7, 7);
+    let tw = Canvas::text_width("TOWN HALL");
+    c.text(4 + (40 - tw) / 2, 20, "TOWN HALL", 8);
+    c.hline(2, 45, 27, 1);
+    c.hline(3, 44, 28, 3);
+    // A tall window with green shutters each side of the door
+    for x in [5isize, 36] {
+        glow_window(&mut c, x, 30, 7, 11, 1, 2, 9, 10);
+        c.vline(x - 1, 30, 40, 11);
+        c.vline(x + 7, 30, 40, 11);
+    }
+    // Doorway: two columns, a fanlight and green double doors
+    for x in [16isize, 29] {
+        c.rect(x - 1, 29, 4, 13, 1);
+        c.vline(x, 29, 41, 2);
+        c.vline(x + 1, 29, 41, 3);
+        c.hline(x - 1, x + 2, 29, 2);
+    }
+    c.rect(19, 29, 9, 3, 1);
+    c.rect(20, 30, 7, 1, 9);
+    c.rect(19, 31, 9, 13, 1);
+    c.rect(20, 32, 7, 11, 11);
+    c.vline(23, 32, 42, 1);
+    c.rect(20, 33, 3, 3, 10);
+    c.rect(24, 33, 3, 3, 10);
+    c.set(22, 37, 8);
+    c.set(24, 37, 8);
+    // Stone steps
+    c.rect(12, 42, 23, 2, 13);
+    c.hline(12, 34, 42, 14);
+    c.rect(10, 44, 27, 2, 13);
+    c.hline(10, 36, 46, 1);
+    c.hline(12, 34, 44, 14);
+    // Clipped shrubs at the corners
+    for x in [6.0f32, 41.0] {
+        c.circle(x, 43.0, 3.2, 2.4, 1);
+        c.circle(x, 43.0, 2.4, 1.6, 15);
+    }
+    // Clock tower on the ridge, under a pyramid cap
+    c.rect(18, 4, 12, 10, 1);
+    c.rect(19, 5, 10, 9, 2);
+    c.vline(28, 5, 13, 3);
+    c.circle(23.5, 9.0, 3.6, 3.6, 8);
+    c.circle(23.5, 9.0, 2.9, 2.9, 12);
+    c.vline(23, 7, 9, 1);
+    c.hline(24, 25, 9, 1);
+    for (i, y) in (0..4isize).enumerate() {
+        let half = i as isize * 2 + 1;
+        let (x0, x1) = (23 - half, 24 + half);
+        c.hline(x0, x1, y, if y == 0 { 1 } else { 5 });
+        c.set(x0, y, 1);
+        c.set(x1, y, 1);
+        if y > 0 {
+            c.hline(x0 + 1, 23, y, 6);
+        }
+    }
+    c.encode()
+}
+
+pub(super) fn town_hall_interior() -> String {
+    let mut c = make_interior_shell_48(
+        &[
+            "#21242b", "#ebe5d8", "#2d4f3e", "#8f6d45", "#7d5e3b", "#d9d4c8", "#2f5d4a", "#e2b64c",
+            "#5c3b24", "#47754d",
+        ],
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+    );
+    // Council dais & carpet runner
+    c.rect(10, 11, 28, 6, 1);
+    c.rect(11, 12, 26, 4, 9);
+    c.rect(20, 18, 8, 22, 7);
+    c.stroke_rect(21, 19, 6, 20, 8);
+    // Public gallery benches
+    for y in [23isize, 29, 35] {
+        c.rect(6, y, 11, 3, 1);
+        c.rect(7, y + 1, 9, 1, 9);
+        c.rect(31, y, 11, 3, 1);
+        c.rect(32, y + 1, 9, 1, 9);
+    }
+    c.circle(7.0, 14.0, 2.0, 2.0, 10);
+    c.circle(41.0, 14.0, 2.0, 2.0, 10);
+    c.encode()
+}
+
+// ---------------------------------------------------------------------------
+// Gun Shop (footprint 3): forest-green board-and-batten false front with a mounted elk rack,
+// a big GUNS sign, a blaze-orange awning and barred display windows
+// ---------------------------------------------------------------------------
+pub(super) fn gun_shop_exterior() -> String {
+    // 1 outline 2 forest green 3 green shadow 4 batten 5 sign cream 6 sign red 7 wood dark
+    // 8 wood mid 9 dark glass 10 window glow 11 iron 12 antler 13 blaze orange 14 orange dark
+    // 15 gunmetal
+    let mut c = Canvas::new(
+        48,
+        48,
+        &[
+            OUTLINE, "#4e5b3a", "#3b4630", "#66744b", "#e8dcbc", "#a3322a", "#5a3a24", "#87593a",
+            "#2c3438", "#d9a04a", "#8a8f94", "#e9dfc6", "#e2742a", "#b0521e", "#5d646b",
+        ],
+    );
+    // Board-and-batten false front, stepped at the top, with a wooden cap
+    c.rect(4, 15, 40, 29, 1);
+    c.rect(5, 16, 38, 27, 2);
+    c.rect(7, 7, 34, 9, 1);
+    c.rect(8, 8, 32, 8, 2);
+    for x in (7..42isize).step_by(4) {
+        c.vline(x, 16, 42, 4);
+        c.vline(x + 1, 16, 42, 3);
+        if (8..=38).contains(&x) {
+            c.vline(x, 8, 15, 4);
+            c.vline(x + 1, 8, 15, 3);
+        }
+    }
+    c.rect(6, 6, 36, 2, 1);
+    c.hline(7, 40, 7, 8);
+    // Elk rack mounted on a plaque on top
+    c.rect(22, 3, 4, 3, 1);
+    c.rect(23, 4, 2, 1, 8);
+    for (dir, base) in [(-1isize, 22isize), (1, 25)] {
+        c.line(base, 3, base + dir * 7, 0, 12);
+        for k in [2isize, 4, 6] {
+            c.set(base + dir * k, 1 - (k / 4), 12);
+            c.set(base + dir * (k + 1), 0, 12);
+        }
+    }
+    // The sign
+    c.rect(6, 9, 36, 14, 1);
+    c.rect(7, 10, 34, 12, 5);
+    let tw = Canvas::text_width_scaled("GUNS", 2);
+    c.text_scaled(7 + (34 - tw) / 2, 11, "GUNS", 6, 2);
+    // Blaze-orange striped awning
+    c.rect(3, 24, 42, 4, 1);
+    for x in 4..=43isize {
+        c.vline(x, 25, 26, if (x / 3) % 2 == 0 { 13 } else { 14 });
+    }
+    for x in (4..44isize).step_by(3) {
+        c.set(x, 27, 14);
+    }
+    // Display windows behind iron bars: a rifle on its stand, and a target
+    for x in [6isize, 30] {
+        c.rect(x, 29, 12, 11, 1);
+        c.rect(x + 1, 30, 10, 9, 9);
+        c.rect(x + 1, 35, 10, 4, 10);
+    }
+    c.line(8, 33, 15, 32, 15);
+    c.rect(14, 32, 3, 2, 7);
+    c.vline(11, 34, 37, 7);
+    c.circle(35.5, 34.0, 3.2, 3.2, 5);
+    c.circle(35.5, 34.0, 2.2, 2.2, 6);
+    c.circle(35.5, 34.0, 1.2, 1.2, 5);
+    c.set(35, 34, 6);
+    for x in [6isize, 30] {
+        for bx in (x + 2..x + 11).step_by(2) {
+            c.vline(bx, 30, 38, 11);
+        }
+    }
+    // Door with a lit window
+    c.rect(19, 28, 10, 16, 1);
+    c.rect(20, 29, 8, 14, 8);
+    c.rect(21, 30, 6, 5, 9);
+    c.rect(21, 32, 6, 3, 10);
+    c.hline(20, 27, 37, 7);
+    c.set(26, 38, 12);
+    // Boardwalk, and a barrel by the wall
+    c.rect(1, 43, 46, 4, 1);
+    c.hline(2, 45, 44, 8);
+    c.hline(2, 45, 45, 7);
+    for x in (4..46isize).step_by(5) {
+        c.vline(x, 44, 45, 1);
+    }
+    c.rect(0, 36, 4, 7, 1);
+    c.rect(1, 37, 2, 5, 8);
+    c.hline(1, 2, 39, 7);
+    c.encode()
+}
+
+pub(super) fn gun_shop_interior() -> String {
+    let mut c = make_interior_shell_48(
+        &[
+            "#1c1a1d", "#5e5444", "#4e5b3a", "#7c6548", "#6b563c", "#8f949a", "#e2742a", "#4a3322",
+            "#a3322a", "#e8dcbc",
+        ],
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+    );
+    // Display counter + racks + target lane
+    c.rect(6, 14, 22, 6, 1);
+    c.rect(7, 15, 20, 4, 8);
+    c.rect(32, 11, 10, 20, 1);
+    c.rect(33, 12, 8, 18, 6);
+    c.circle(37.0, 16.0, 2.5, 2.5, 10);
+    c.circle(37.0, 16.0, 1.5, 1.5, 9);
+    c.rect(8, 28, 12, 4, 8);
+    c.encode()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1979,6 +2343,12 @@ mod tests {
             yellow_cottage_interior(),
             ranch_house_exterior(),
             ranch_house_interior(),
+            mansion_exterior(),
+            mansion_interior(),
+            town_hall_exterior(),
+            town_hall_interior(),
+            gun_shop_exterior(),
+            gun_shop_interior(),
         ];
         for (i, art) in all.iter().enumerate() {
             let parsed = parse_pixel_art(art, MAX_STRUCT_ART_DIM)

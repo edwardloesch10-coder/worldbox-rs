@@ -84,6 +84,9 @@ pub struct SandboxRes {
     pub show_chat: bool,
     pub show_inspector: bool,
     pub show_dock: bool,
+    pub pointer_over_chat: bool,
+    pub chat_minimized: bool,
+    pub chat_enlarged: bool,
     pub pan_mode: bool,
     pub zoom_scale: f32,
     pub pending_camera_focus: bool,
@@ -127,10 +130,13 @@ impl Default for SandboxRes {
             peek_all_homes: false,
             seed_counter: 2026,
             paint_cooldown: 0.0,
-            show_top_bar: true,
+            show_top_bar: false,
             show_chat: true,
-            show_inspector: true,
-            show_dock: true,
+            show_inspector: false,
+            show_dock: false,
+            pointer_over_chat: false,
+            chat_minimized: false,
+            chat_enlarged: false,
             pan_mode: false,
             zoom_scale: 0.58,
             pending_camera_focus: true,
@@ -170,6 +176,7 @@ fn main() {
         .init_resource::<buildings::WorldItemPool>()
         .init_resource::<buildings::WorldFxPool>()
         .init_resource::<buildings::TreeVisualPool>()
+        .init_resource::<buildings::DecorVisualPool>()
         .init_resource::<buildings::ExpandedInteriorRes>()
         .init_resource::<ambient::DustTracker>()
         .init_resource::<ambient::BuildingAmbiencePool>()
@@ -181,6 +188,7 @@ fn main() {
                 render::setup_world_canvas,
                 buildings::setup_building_sprites,
                 buildings::setup_tree_sprites,
+                buildings::setup_decor_sprites,
                 ambient::setup_ambient_world,
                 sprites::setup_unit_sprites,
                 dragons::setup_dragon_sprites,
@@ -194,6 +202,7 @@ fn main() {
             (
                 (
                     ui::handle_ui_buttons,
+                    ui::scroll_world_chat,
                     chat::poll_world_theme,
                     persist::poll_authoritative_frame,
                     persist::poll_world_restore,
@@ -209,6 +218,7 @@ fn main() {
                     render::update_world_texture,
                     buildings::sync_building_sprites,
                     buildings::sync_tree_sprites,
+                    buildings::sync_decor_sprites,
                     ambient::animate_tree_sway,
                     buildings::sync_custom_structures,
                     ambient::sync_building_ambience,
@@ -220,8 +230,13 @@ fn main() {
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
                     render::draw_effects_and_gizmos,
+                )
+                    .chain(),
+                (
                     chat::position_floating_bubble,
                     ui::sync_hud,
+                    ui::build_world_chat,
+                    ui::layout_world_chat,
                     ui::sync_minecraft_inventory,
                     ui::sync_zoom_label,
                 )

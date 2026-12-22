@@ -1855,3 +1855,130 @@ pub fn sync_tree_sprites(
         pool.map.insert((gx, gy), e);
     }
 }
+
+/// Standing town decor sprite bank (street lamps, benches, planters, barrels, shrubs, mailboxes,
+/// welcome sign, boulders, picnic tables, woodpiles, flagpoles, scarecrow).
+#[derive(Resource)]
+pub struct DecorSpriteBank {
+    pub sprites: HashMap<worldbox_core::TileKind, Vec<(Handle<Image>, Vec2, f32)>>,
+}
+
+#[derive(Resource, Default)]
+pub struct DecorVisualPool {
+    pub map: HashMap<(usize, usize), Entity>,
+    pub last_terrain_revision: u64,
+    pub last_indoor: bool,
+}
+
+pub fn setup_decor_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    use worldbox_core::village::decor::{decor_sprite, decor_variants, DECOR_UNITS_PER_PX};
+    use worldbox_core::TileKind;
+
+    let mut sprites: HashMap<TileKind, Vec<(Handle<Image>, Vec2, f32)>> = HashMap::new();
+    for kind in TileKind::DECOR {
+        if !kind.is_sprite_decor() {
+            continue;
+        }
+        let n = decor_variants(kind);
+        let mut variants = Vec::with_capacity(n);
+        for v in 0..n {
+            if let Some(ds) = decor_sprite(kind, v) {
+                let handle = make_rgba_image(&mut images, ds.w, ds.h, ds.px);
+                let size = Vec2::new(ds.w as f32 * DECOR_UNITS_PER_PX, ds.h as f32 * DECOR_UNITS_PER_PX);
+                // Offset center upward so the bottom standing pixel rests cleanly on the tile center
+                let y_off = (ds.h as f32 * 0.5 - ds.foot as f32) * DECOR_UNITS_PER_PX - 2.0;
+                variants.push((handle, size, y_off));
+            }
+        }
+        if !variants.is_empty() {
+            sprites.insert(kind, variants);
+        }
+    }
+    commands.insert_resource(DecorSpriteBank { sprites });
+}
+
+/// Spawns Y-sorted standing town decor sprites and hides them cleanly whenever the user enters
+/// an expanded building interior.
+pub fn sync_decor_sprites(
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    bank: Res<DecorSpriteBank>,
+    mut pool: ResMut<DecorVisualPool>,
+    mut vis_q: Query<&mut Visibility>,
+) {
+    let is_indoor = active_expanded_home(&sandbox).is_some();
+    let terrain_changed = pool.map.is_empty() || pool.last_terrain_revision != sandbox.terrain_revision;
+
+    if !terrain_changed && is_indoor == pool.last_indoor {
+        return;
+    }
+
+    if terrain_changed {
+        pool.last_terrain_revision = sandbox.terrain_revision;
+        let world = &sandbox.world;
+        let mut desired: HashMap<(usize, usize), worldbox_core::TileKind> = HashMap::new();
+        for gy in 0..WORLD_H {
+            for gx in 0..WORLD_W {
+                let t = world.tiles[gy * WORLD_W + gx];
+                if t.is_sprite_decor() {
+                    desired.insert((gx, gy), t);
+                }
+            }
+        }
+
+        let mut to_remove = Vec::new();
+        for (&pos, &e) in &pool.map {
+            if !desired.contains_key(&pos) {
+                commands.entity(e).despawn_recursive();
+                to_remove.push(pos);
+            }
+        }
+        for pos in to_remove {
+            pool.map.remove(&pos);
+        }
+
+        for ((gx, gy), kind) in desired {
+            if pool.map.contains_key(&(gx, gy)) {
+                continue;
+            }
+            let Some(variants) = bank.sprites.get(&kind) else {
+                continue;
+            };
+            let v = worldbox_core::village::decor::decor_variant_for_tile(kind, gx, gy)
+                % variants.len();
+            let (ref handle, size, y_off) = variants[v];
+            let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
+            let z = 2.0 + (gy as f32 / WORLD_H as f32) * 0.5;
+            let e = commands
+                .spawn((
+                    Sprite {
+                        image: handle.clone(),
+                        custom_size: Some(size),
+                        ..default()
+                    },
+                    Transform::from_xyz(base.x, base.y + y_off, z),
+                    if is_indoor {
+                        Visibility::Hidden
+                    } else {
+                        Visibility::Visible
+                    },
+                ))
+                .id();
+            pool.map.insert((gx, gy), e);
+        }
+    }
+
+    if is_indoor != pool.last_indoor {
+        pool.last_indoor = is_indoor;
+        let target_vis = if is_indoor {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        for &e in pool.map.values() {
+            if let Ok(mut vis) = vis_q.get_mut(e) {
+                *vis = target_vis;
+            }
+        }
+    }
+}

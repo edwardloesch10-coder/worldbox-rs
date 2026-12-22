@@ -1,6 +1,7 @@
 mod db;
 mod mcp;
 mod selfie;
+mod sheet;
 mod sim;
 
 use std::env;
@@ -163,6 +164,18 @@ fn build_router(state: AppState) -> Router {
         .route(
             "/api/worlds/:world_id/characters",
             get(list_characters_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/my-characters",
+            get(list_player_characters_handler).post(create_player_character_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/my-characters/:char_id",
+            get(player_character_handler),
+        )
+        .route(
+            "/api/worlds/:world_id/my-characters/:char_id/talk",
+            get(get_talk_handler).post(post_talk_handler),
         )
         .route(
             "/api/worlds/:world_id/characters/:char_id/schedule",
@@ -2596,6 +2609,310 @@ fn call_llama_server(addr: &str, json_body: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+#[derive(Debug, Deserialize)]
+struct NewPlayerCharacterReq {
+    name: String,
+    race: Option<String>,
+    bio: Option<String>,
+    personality: Option<String>,
+}
+
+/// The page's "New character" button: makes a character that is saved with the game and stands
+/// still until an AI is connected to it. It gets its own token (returned once, here) for that AI
+/// to use, and a character sheet (gold, gems, experience, attributes).
+async fn create_player_character_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+    Json(body): Json<NewPlayerCharacterReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let bad = |m: &str| (StatusCode::BAD_REQUEST, m.to_string());
+    let name: String = body.name.trim().chars().take(32).collect();
+    if name.is_empty() {
+        return Err(bad("Give your character a name."));
+    }
+    let rt = state
+        .worlds
+        .get_or_start(&wid, None)
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+
+    let saved = state
+        .store
+        .list_characters_in_world(&wid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let taken = saved.iter().any(|c| c.name.eq_ignore_ascii_case(&name))
+        || rt
+            .world
+            .read()
+            .await
+            .units
+            .iter()
+            .any(|u| u.hp > 0.0 && u.name.eq_ignore_ascii_case(&name));
+    if taken {
+        return Err(bad(&format!(
+            "Someone called {} is already in this world; pick another name.",
+            name
+        )));
+    }
+
+    let players = saved.iter().filter(|c| sheet::is_player(&c.user_id)).count();
+    let angle = players as f32 * 2.399;
+    let (cx, cy) = (
+        worldbox_core::WORLD_W as f32 / 2.0,
+        worldbox_core::WORLD_H as f32 / 2.0 + 1.0,
+    );
+    let home_x = (cx + 7.0 * angle.cos()).round() as i64;
+    let home_y = (cy + 5.0 * angle.sin()).round() as i64;
+
+    let user_id = format!(
+        "{}{}",
+        sheet::PLAYER_USER_PREFIX,
+        &Uuid::new_v4().simple().to_string()[..10]
+    );
+    let token = state
+        .store
+        .issue_token(&user_id, &format!("Player character {}", name))
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let resp = handle_mcp_request(
+        JsonRpcRequest {
+            jsonrpc: Some("2.0".into()),
+            id: Some(json!(1)),
+            method: "tools/call".into(),
+            params: json!({
+                "name": "create_character",
+                "arguments": {
+                    "world_id": wid,
+                    "name": name,
+                    "race": body.race.unwrap_or_else(|| "Human".to_string()),
+                    "bio": body.bio.unwrap_or_default(),
+                    "personality": body.personality.unwrap_or_default(),
+                    "home_x": home_x,
+                    "home_y": home_y,
+                }
+            }),
+        },
+        user_id.clone(),
+        &state.store,
+        &state.worlds,
+    )
+    .await;
+    let made = resp
+        .result
+        .as_ref()
+        .filter(|r| r.get("isError").and_then(Value::as_bool) != Some(true))
+        .and_then(|r| r.get("structuredContent"))
+        .and_then(|sc| sc["character"]["id"].as_str())
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let Some(char_id) = made else {
+        let why = resp
+            .result
+            .as_ref()
+            .and_then(|r| r.pointer("/content/0/text"))
+            .and_then(Value::as_str)
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or("Couldn't make the character")
+            .to_string();
+        return Err((StatusCode::BAD_REQUEST, why));
+    };
+
+    let mut rec = state
+        .store
+        .get_character(char_id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "Character went missing".to_string()))?;
+    let (new_sheet, _) = sheet::sheet_of(&rec);
+    if !rec.appearance.is_object() {
+        rec.appearance = json!({});
+    }
+    rec.appearance["sheet"] = new_sheet;
+    let rec = state
+        .store
+        .upsert_character(rec)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let unit = rt.unit_of(&rec).await;
+    Ok(Json(json!({
+        "character": sheet::sheet_view(&rec, unit.as_ref(), false),
+        "token": token,
+    })))
+}
+
+async fn player_sheets(
+    state: &AppState,
+    wid: &str,
+    only: Option<Uuid>,
+) -> Result<Vec<Value>, (StatusCode, String)> {
+    let rt = state
+        .worlds
+        .get_or_start(wid, None)
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let mut chars: Vec<_> = state
+        .store
+        .list_characters_in_world(wid)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .into_iter()
+        .filter(|c| sheet::is_player(&c.user_id) && only.map_or(true, |id| id == c.id))
+        .collect();
+    chars.sort_by_key(|c| c.created_at);
+    let mut out = Vec::with_capacity(chars.len());
+    for rec in chars {
+        let unit = rt.unit_of(&rec).await;
+        let has_day = !state
+            .store
+            .list_routine(rec.id)
+            .await
+            .unwrap_or_default()
+            .is_empty();
+        out.push(sheet::sheet_view(&rec, unit.as_ref(), has_day));
+    }
+    Ok(out)
+}
+
+async fn list_player_characters_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let list = player_sheets(&state, &wid, None).await?;
+    Ok(Json(json!({ "world_id": wid, "characters": list })))
+}
+
+async fn player_character_handler(
+    State(state): State<AppState>,
+    AxumPath((world_id, char_id)): AxumPath<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let wid = normalize_world_id(&world_id);
+    let id = Uuid::parse_str(&char_id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid character id".to_string()))?;
+    let found = player_sheets(&state, &wid, Some(id)).await?;
+    found
+        .into_iter()
+        .next()
+        .map(|c| Json(json!({ "character": c })))
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "No such character".to_string()))
+}
+
+async fn talk_owner(
+    state: &AppState,
+    headers: &HeaderMap,
+    char_id: &str,
+) -> Result<crate::db::CharacterRecord, (StatusCode, String)> {
+    let id = Uuid::parse_str(char_id)
+        .map_err(|_| (StatusCode::BAD_REQUEST, "Invalid character id".to_string()))?;
+    let rec = state
+        .store
+        .get_character(id)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| (StatusCode::NOT_FOUND, "No such character".to_string()))?;
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer ").or_else(|| s.strip_prefix("bearer ")))
+        .map(str::trim)
+        .unwrap_or("");
+    match state.store.resolve_token(bearer).await {
+        Some(uid) if uid == rec.user_id => Ok(rec),
+        _ => Err((
+            StatusCode::UNAUTHORIZED,
+            "This browser doesn't have this character's token".to_string(),
+        )),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct TalkPoll {
+    wait: Option<u64>,
+    known: Option<String>,
+}
+
+async fn get_talk_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+    Query(poll): Query<TalkPoll>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rec = talk_owner(&state, &headers, &char_id).await?;
+    let bell = crate::db::talk_bell(rec.id);
+    let until = std::time::Instant::now() + Duration::from_secs(poll.wait.unwrap_or(0).min(30));
+    loop {
+        let rung = bell.notified();
+        tokio::pin!(rung);
+        rung.as_mut().enable();
+
+        let lines = state
+            .store
+            .list_talk(rec.id, 100)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        let presence = state.store.agent_presence(&rec.user_id).await;
+        let now = chrono::Utc::now();
+        let (listening, ago) = match presence {
+            Some((at, listening)) => {
+                let ago = (now - at).num_seconds().max(0);
+                (listening || ago < 5, Some(ago))
+            }
+            None => (false, None),
+        };
+        let band = match ago {
+            None => "none",
+            Some(a) if a < 120 => "recent",
+            Some(_) => "away",
+        };
+        let key = format!(
+            "{}:{}:{}:{}:{}",
+            lines.len(),
+            lines.last().map(|m| m.id.to_string()).unwrap_or_default(),
+            lines.iter().filter(|m| m.seen).count(),
+            listening,
+            band
+        );
+        let changed = poll.known.as_deref() != Some(key.as_str());
+        let t = std::time::Instant::now();
+        if changed || t >= until {
+            return Ok(Json(json!({
+                "messages": lines,
+                "ai": { "listening": listening, "last_seen_secs": ago },
+                "key": key,
+            })));
+        }
+        let nap = (until - t).min(Duration::from_secs(1));
+        let _ = tokio::time::timeout(nap, rung).await;
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct TalkReq {
+    text: String,
+}
+
+async fn post_talk_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+    Json(body): Json<TalkReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rec = talk_owner(&state, &headers, &char_id).await?;
+    let text: String = body.text.trim().chars().take(1000).collect();
+    if text.is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Type something first".to_string()));
+    }
+    let msg = state
+        .store
+        .add_talk(rec.id, "you", &text)
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(json!({ "message": msg })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2774,5 +3091,122 @@ mod tests {
         assert_eq!(worlds.open_world_ids().await.len(), 3);
         assert!(worlds.is_world_running("room-a").await);
         assert!(!worlds.is_world_stopped("room-a").await);
+    }
+
+    #[tokio::test]
+    async fn player_character_sheet_and_talk_roundtrip() {
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let state = AppState {
+            root: PathBuf::from("."),
+            llama_addr: "127.0.0.1:0".to_string(),
+            supabase_url: DEFAULT_SUPABASE_URL.to_string(),
+            allow_anon_mcp: true,
+            store: store.clone(),
+            worlds: worlds.clone(),
+        };
+
+        // 1. Create a player character with RPG sheet and its own bearer token
+        let created = create_player_character_handler(
+            State(state.clone()),
+            AxumPath("talk-town".to_string()),
+            Json(NewPlayerCharacterReq {
+                name: "Pip".to_string(),
+                race: Some("Elf".to_string()),
+                bio: Some("Curious town scout".to_string()),
+                personality: Some("Upbeat and observant".to_string()),
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let char_id = created["character"]["id"].as_str().unwrap().to_string();
+        let token = created["token"].as_str().unwrap().to_string();
+        assert_eq!(created["character"]["gold"].as_i64(), Some(100));
+        assert_eq!(created["character"]["level"].as_i64(), Some(1));
+        assert!(created["character"]["attributes"]["agility"].as_i64().unwrap() >= 10);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", token)).unwrap(),
+        );
+
+        // 2. Player sends a message via POST /talk
+        let posted = post_talk_handler(
+            State(state.clone()),
+            headers.clone(),
+            AxumPath(("talk-town".to_string(), char_id.clone())),
+            Json(TalkReq {
+                text: "Go check out the Town Hall!".to_string(),
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(posted["message"]["from"].as_str(), Some("you"));
+
+        // 3. AI picks it up immediately via MCP wait_for_messages
+        let resolved_user = store.resolve_token(&token).await.unwrap();
+        let heard = handle_mcp_request(
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(10)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "wait_for_messages",
+                    "arguments": { "character_id": char_id, "timeout_seconds": 2 }
+                }),
+            },
+            resolved_user.clone(),
+            &store,
+            &worlds,
+        )
+        .await;
+        assert!(heard.error.is_none());
+        let msgs = heard.result.unwrap()["structuredContent"]["messages_from_your_player"]
+            .as_array()
+            .cloned()
+            .unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0]["text"].as_str(), Some("Go check out the Town Hall!"));
+
+        // 4. AI replies via MCP reply_to_owner
+        let replied = handle_mcp_request(
+            JsonRpcRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(11)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "reply_to_owner",
+                    "arguments": { "character_id": char_id, "text": "Heading to Town Hall now!" }
+                }),
+            },
+            resolved_user,
+            &store,
+            &worlds,
+        )
+        .await;
+        assert!(replied.error.is_none());
+
+        // 5. GET /talk returns both lines in chronological order with player line marked seen
+        let history = get_talk_handler(
+            State(state),
+            headers,
+            AxumPath(("talk-town".to_string(), char_id)),
+            Query(TalkPoll {
+                wait: Some(0),
+                known: None,
+            }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let list = history["messages"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["from"].as_str(), Some("you"));
+        assert_eq!(list[0]["seen"].as_bool(), Some(true));
+        assert_eq!(list[1]["from"].as_str(), Some("agent"));
+        assert_eq!(list[1]["text"].as_str(), Some("Heading to Town Hall now!"));
     }
 }

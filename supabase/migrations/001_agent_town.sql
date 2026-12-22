@@ -526,5 +526,20 @@ BEGIN
     END IF;
 END $$;
 
+-- 10. Player <-> AI Character instant chat ("Talk to NAME")
+CREATE TABLE IF NOT EXISTS public.character_talk (
+    id UUID PRIMARY KEY,
+    character_id UUID NOT NULL REFERENCES public.characters(id) ON DELETE CASCADE,
+    from_role TEXT NOT NULL CHECK (from_role IN ('you', 'agent')),
+    text TEXT NOT NULL,
+    seen BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_character_talk_char_created
+    ON public.character_talk (character_id, created_at DESC);
+
+ALTER TABLE public.character_talk ENABLE ROW LEVEL SECURITY;
+
 NOTIFY pgrst, 'reload schema';
 

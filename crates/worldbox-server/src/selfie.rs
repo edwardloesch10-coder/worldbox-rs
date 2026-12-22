@@ -191,7 +191,19 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
         }
         TileKind::Forest => [88, 92, 56],
         TileKind::Road => [74, 74, 78],
-        TileKind::DirtPath => [194, 168, 124],
+        TileKind::Path => [184, 160, 118],
+        TileKind::Scarecrow => [186, 152, 74],
+        TileKind::FlowerBed => [172, 92, 110],
+        TileKind::Wildflowers => [146, 166, 82],
+        t if t.is_decor() => {
+            let g = worldbox_core::norcal::meadow_gold(gx, gy);
+            let (a, b) = ([104u8, 152, 72], worldbox_core::norcal::GOLDEN_GRASS);
+            [
+                (a[0] as f32 + (b[0] as f32 - a[0] as f32) * g) as u8,
+                (a[1] as f32 + (b[1] as f32 - a[1] as f32) * g) as u8,
+                (a[2] as f32 + (b[2] as f32 - a[2] as f32) * g) as u8,
+            ]
+        }
         TileKind::Hills => [138, 132, 118],
         TileKind::Mountain => [98, 96, 102],
         TileKind::Lava => [236, 86, 28],

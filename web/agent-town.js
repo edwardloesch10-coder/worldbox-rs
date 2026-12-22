@@ -1134,4 +1134,558 @@
     connectSupabaseRealtime();
     setTimeout(syncLiveAgentsNow, 800);
   }
+
+  // ── Player Characters ("+ New character", "My characters"), RPG Sheet & "Talk to NAME" ──
+  const pcStyle = document.createElement("style");
+  pcStyle.textContent = `
+    .pc-top-btn {
+      position: fixed; top: 10px; height: 30px; z-index: 46; padding: 0 12px;
+      border-radius: 8px; background: rgba(42, 44, 48, 0.94); color: #fafafa;
+      border: 1px solid rgba(97, 102, 112, 0.88);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 0.76rem; font-weight: 700; white-space: nowrap; cursor: pointer;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35); backdrop-filter: blur(10px);
+    }
+    .pc-top-btn:hover { background: rgba(56, 59, 65, 0.97); border-color: #8a8f9a; }
+    #pc-new-btn { right: 368px; }
+    #pc-list-btn { right: 496px; }
+    .pc-backdrop {
+      position: fixed; inset: 0; z-index: 60; background: rgba(24, 25, 28, 0.72);
+      backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center;
+      padding: 16px; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    .pc-backdrop.open { display: flex; }
+    .pc-card { max-width: 520px; max-height: calc(100vh - 32px); overflow-y: auto; }
+    .pc-label { font-size: 0.72rem; color: #c2c6ce; font-weight: 600; margin-bottom: 4px; display: block; }
+    .pc-input, .pc-select, .pc-text {
+      width: 100%; box-sizing: border-box; background: #1f2125; color: #fafafa;
+      border: 1px solid #454852; border-radius: 6px; padding: 8px 10px; font: inherit; font-size: 0.85rem;
+    }
+    .pc-text { min-height: 56px; resize: vertical; }
+    .pc-input:focus, .pc-select:focus, .pc-text:focus { outline: none; border-color: #9aa0ab; }
+    .pc-err { color: #ff8f8f; font-size: 0.8rem; min-height: 1em; }
+    .pc-note { font-size: 0.78rem; color: #c2c6ce; line-height: 1.45; }
+    .pc-row { display: flex; gap: 8px; align-items: center; }
+    .pc-pill { font-size: 0.7rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+    .pc-pill.wait { background: #4a3b1c; color: #ffd27a; }
+    .pc-pill.live { background: #1c4a2a; color: #8ff0ae; }
+    .pc-section { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; color: #9aa0ab; text-transform: uppercase; margin-top: 4px; }
+    .pc-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .pc-tile { background: #1f2125; border: 1px solid #3c3f47; border-radius: 8px; padding: 8px 10px; }
+    .pc-tile .k { font-size: 0.68rem; color: #9aa0ab; }
+    .pc-tile .v { font-size: 1.05rem; font-weight: 700; color: #fafafa; margin-top: 2px; }
+    .pc-money { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .pc-money .v.gold { color: #ffd45e; }
+    .pc-money .v.gems { color: #8fd8ff; }
+    .pc-money .v.xp { color: #c7a8ff; }
+    .pc-bar { height: 6px; background: #3a3d45; border-radius: 3px; overflow: hidden; margin-top: 6px; }
+    .pc-bar > i { display: block; height: 100%; background: #c7a8ff; }
+    .pc-attr { display: grid; grid-template-columns: 92px 1fr 26px; gap: 8px; align-items: center; font-size: 0.8rem; }
+    .pc-attr .bar { height: 8px; background: #3a3d45; border-radius: 4px; overflow: hidden; }
+    .pc-attr .bar > i { display: block; height: 100%; background: #9fd36b; }
+    .pc-attr .n { text-align: right; font-weight: 700; }
+    .pc-slot { background: #1f2125; border: 1px dashed #4a4e58; border-radius: 8px; padding: 7px 9px; min-height: 40px; }
+    .pc-slot .k { font-size: 0.66rem; color: #9aa0ab; text-transform: capitalize; }
+    .pc-slot .v { font-size: 0.8rem; color: #fafafa; margin-top: 2px; }
+    .pc-slot .v.empty { color: #6d727d; }
+    .pc-list-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      background: #1f2125; border: 1px solid #3c3f47; border-radius: 8px; padding: 10px 12px; cursor: pointer;
+      color: #fafafa; text-align: left; width: 100%; font: inherit;
+    }
+    .pc-list-item:hover { border-color: #8a8f9a; }
+    .pc-list-item .nm { font-weight: 700; font-size: 0.9rem; }
+    .pc-list-item .sub { font-size: 0.74rem; color: #9aa0ab; margin-top: 2px; }
+    .pc-list-row { display: flex; gap: 8px; align-items: stretch; }
+    .pc-list-row .pc-list-item { flex: 1; }
+    .pc-talk-mini { flex: 0 0 auto; }
+    #pc-talk {
+      position: fixed; right: 12px; bottom: 12px; width: 380px; height: min(520px, calc(100vh - 70px));
+      z-index: 55; display: none; flex-direction: column; background: rgba(27, 28, 31, 0.97);
+      border: 1px solid #4a4e58; border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fafafa;
+      overflow: hidden;
+    }
+    #pc-talk.open { display: flex; }
+    #pc-talk .t-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #3a3d45; }
+    #pc-talk .t-name { font-weight: 700; font-size: 0.95rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #pc-talk .t-status { font-size: 0.72rem; color: #c2c6ce; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+    #pc-talk .dot { width: 8px; height: 8px; border-radius: 50%; background: #7a7f8a; }
+    #pc-talk .dot.on { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
+    #pc-talk .dot.away { background: #f5b942; }
+    #pc-talk .t-note { margin: 10px 12px 0; padding: 9px 11px; border-radius: 8px; background: #2c2a1f; border: 1px solid #5c4f25;
+      font-size: 0.76rem; color: #f3dfa6; line-height: 1.45; max-height: 230px; overflow-y: auto; }
+    #pc-talk .t-note .pc-note { color: #f3dfa6; margin-top: 6px; }
+    #pc-talk .t-note .at-copy-box { font-size: 0.7rem; margin-top: 4px; }
+    #pc-talk .t-note button { margin-top: 6px; }
+    #pc-talk .t-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    #pc-talk .msg { max-width: 82%; padding: 8px 11px; border-radius: 12px; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #pc-talk .msg.you { align-self: flex-end; background: #2f5bd3; color: #fff; border-bottom-right-radius: 4px; }
+    #pc-talk .msg.agent { align-self: flex-start; background: #33363d; border-bottom-left-radius: 4px; }
+    #pc-talk .meta { font-size: 0.66rem; color: #9aa0ab; margin-top: -4px; }
+    #pc-talk .meta.you { align-self: flex-end; }
+    #pc-talk .meta.agent { align-self: flex-start; }
+    #pc-talk .t-empty { color: #9aa0ab; font-size: 0.8rem; text-align: center; margin: auto 10px; line-height: 1.5; }
+    #pc-talk .t-foot { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid #3a3d45; align-items: flex-end; }
+    #pc-talk textarea { flex: 1; resize: none; height: 40px; max-height: 120px; background: #1f2125; color: #fafafa;
+      border: 1px solid #454852; border-radius: 8px; padding: 9px 10px; font: inherit; font-size: 0.86rem; }
+    #pc-talk textarea:focus { outline: none; border-color: #9aa0ab; }
+    #pc-talk .t-send { flex: 0 0 auto; height: 40px; }
+  `;
+  document.head.appendChild(pcStyle);
+
+  const pcNewBtn = document.createElement("button");
+  pcNewBtn.id = "pc-new-btn";
+  pcNewBtn.className = "pc-top-btn";
+  pcNewBtn.textContent = "+ New character";
+  document.body.appendChild(pcNewBtn);
+  const pcListBtn = document.createElement("button");
+  pcListBtn.id = "pc-list-btn";
+  pcListBtn.className = "pc-top-btn";
+  pcListBtn.textContent = "My characters";
+  document.body.appendChild(pcListBtn);
+
+  function positionPcButtons() {
+    try {
+      const vw = window.innerWidth;
+      const anchor = serverCtrl && serverCtrl.style.display !== "none" ? serverCtrl : spawnCta;
+      const rect = anchor.getBoundingClientRect();
+      const rightStart = Math.max(192, Math.round(vw - rect.left + 8));
+      pcNewBtn.style.right = `${rightStart}px`;
+      const newRect = pcNewBtn.getBoundingClientRect();
+      pcListBtn.style.right = `${Math.round(vw - newRect.left + 8)}px`;
+    } catch {}
+  }
+  setTimeout(positionPcButtons, 150);
+  setInterval(positionPcButtons, 1500);
+  window.addEventListener("resize", positionPcButtons);
+
+  const pcModal = document.createElement("div");
+  pcModal.className = "pc-backdrop";
+  pcModal.setAttribute("role", "dialog");
+  pcModal.setAttribute("aria-modal", "true");
+  document.body.appendChild(pcModal);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown"]) {
+    pcModal.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  let pcTimer = null;
+  function closePc() {
+    pcModal.classList.remove("open");
+    if (pcTimer) { clearInterval(pcTimer); pcTimer = null; }
+  }
+  pcModal.addEventListener("click", (e) => { if (e.target === pcModal) closePc(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && pcModal.classList.contains("open")) closePc();
+  }, true);
+
+  const pcApi = (path) => `${apiBase}/api/worlds/${encodeURIComponent(getCurrentServerId())}/my-characters${path || ""}`;
+  const tokenKey = (id) => `wb-player-token-${id}`;
+  const fmt = (n) => Number(n || 0).toLocaleString();
+
+  function openPc(html) {
+    if (pcTimer) { clearInterval(pcTimer); pcTimer = null; }
+    pcModal.innerHTML = `<div class="at-modal-card pc-card">${html}</div>`;
+    pcModal.classList.add("open");
+    pcModal.querySelectorAll("[data-pc-close]").forEach((b) => b.addEventListener("click", closePc));
+  }
+  const pcHead = (title) => `
+    <div class="at-modal-head">
+      <h2 class="at-modal-title">${escapeHtml(title)}</h2>
+      <button class="at-close" data-pc-close aria-label="Close">&times;</button>
+    </div>`;
+
+  function starterPrompt(c) {
+    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. Keep calling respond until I tell you to stop. Keep replies short.`;
+  }
+  function connectHtml(token, c) {
+    const mcp = `${apiBase}/mcp`;
+    const conn = `MCP server: ${mcp}\nAuthorization: Bearer ${token}`;
+    const prompt = starterPrompt(c);
+    return `
+      <div class="pc-note"><b>1.</b> Add this MCP server and token to your AI (Claude Desktop, Claude Code or any MCP client):</div>
+      <div class="at-copy-box" style="white-space: pre-wrap">${escapeHtml(conn)}</div>
+      <div class="at-btn-row"><button class="at-btn-sec" data-pc-copy="${escapeHtml(conn)}">Copy connection</button></div>
+      <div class="pc-note"><b>2.</b> Then tell your AI this, so it listens to the chat window here:</div>
+      <div class="at-copy-box">${escapeHtml(prompt)}</div>
+      <div class="at-btn-row"><button class="at-btn-sec" data-pc-copy="${escapeHtml(prompt)}">Copy instructions</button></div>`;
+  }
+  function connectBox(token, c) {
+    return `
+      <div class="pc-section">Connect an AI</div>
+      <div class="pc-note">Until an AI is connected this character does nothing.</div>
+      ${connectHtml(token, c)}`;
+  }
+  function wireCopy(root) {
+    (root || pcModal).querySelectorAll("[data-pc-copy]").forEach((btn) => {
+      if (btn.__wired) return;
+      btn.__wired = true;
+      btn.addEventListener("click", () => {
+        navigator.clipboard?.writeText(btn.getAttribute("data-pc-copy"));
+        const was = btn.textContent;
+        btn.textContent = "Copied!";
+        setTimeout(() => { btn.textContent = was; }, 1500);
+      });
+    });
+  }
+
+  function renderNewCharacter() {
+    openPc(`
+      ${pcHead("New character")}
+      <div class="pc-note">Your character is saved with the game and stands on the town square, doing nothing, until you connect an AI to it.</div>
+      <div><label class="pc-label" for="pc-name">Name</label><input id="pc-name" class="pc-input" maxlength="32" placeholder="e.g. Juniper Hale" autocomplete="off"></div>
+      <div><label class="pc-label" for="pc-race">Race</label>
+        <select id="pc-race" class="pc-select"><option>Human</option><option>Elf</option><option>Dwarf</option><option>Orc</option></select></div>
+      <div><label class="pc-label" for="pc-bio">Bio (optional)</label><textarea id="pc-bio" class="pc-text" maxlength="240" placeholder="Who they are, where they're from"></textarea></div>
+      <div><label class="pc-label" for="pc-pers">Personality (optional)</label><textarea id="pc-pers" class="pc-text" maxlength="240" placeholder="How they talk and act"></textarea></div>
+      <div class="pc-err" id="pc-err"></div>
+      <div class="at-btn-row"><button class="at-btn-sec" data-pc-close>Cancel</button><button class="at-btn" id="pc-create">Create character</button></div>
+    `);
+    const nameEl = pcModal.querySelector("#pc-name");
+    nameEl.focus();
+    const go = async () => {
+      const err = pcModal.querySelector("#pc-err");
+      const btn = pcModal.querySelector("#pc-create");
+      const name = nameEl.value.trim();
+      if (!name) { err.textContent = "Give your character a name."; return; }
+      btn.disabled = true; btn.textContent = "Creating...";
+      try {
+        const res = await fetch(pcApi(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name,
+            race: pcModal.querySelector("#pc-race").value,
+            bio: pcModal.querySelector("#pc-bio").value.trim(),
+            personality: pcModal.querySelector("#pc-pers").value.trim(),
+          }),
+        });
+        if (!res.ok) throw new Error((await res.text()) || `Error ${res.status}`);
+        const data = await res.json();
+        try { localStorage.setItem(tokenKey(data.character.id), data.token); } catch {}
+        renderSheet(data.character.id, data.character);
+      } catch (e) {
+        err.textContent = String(e.message || e);
+        btn.disabled = false; btn.textContent = "Create character";
+      }
+    };
+    pcModal.querySelector("#pc-create").addEventListener("click", go);
+    nameEl.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  }
+
+  function sheetHtml(c) {
+    const status = c.ai_connected
+      ? `<span class="pc-pill live">Following its AI</span>`
+      : `<span class="pc-pill wait">Waiting for an AI</span>`;
+    const pct = Math.round((100 * (c.level_progress || 0)) / Math.max(1, c.level_needs || 100));
+    const attrs = Object.entries(c.attributes || {}).map(([k, v]) => `
+      <div class="pc-attr"><span style="text-transform:capitalize">${escapeHtml(k)}</span>
+        <span class="bar"><i style="width:${Math.min(100, (Number(v) / 20) * 100)}%"></i></span>
+        <span class="n">${escapeHtml(v)}</span></div>`).join("");
+    const st = c.stats;
+    const stats = st ? `
+      <div class="pc-grid">
+        <div class="pc-tile"><div class="k">Health</div><div class="v">${fmt(st.hp)} / ${fmt(st.max_hp)}</div></div>
+        <div class="pc-tile"><div class="k">Attack</div><div class="v">${escapeHtml(st.attack)}</div></div>
+        <div class="pc-tile"><div class="k">Defence</div><div class="v">${escapeHtml(st.defence_pct)}%</div></div>
+        <div class="pc-tile"><div class="k">Speed</div><div class="v">${escapeHtml(st.speed)}</div></div>
+        <div class="pc-tile"><div class="k">Kills</div><div class="v">${fmt(st.kills)}</div></div>
+        <div class="pc-tile"><div class="k">Age</div><div class="v">${fmt(st.age)}</div></div>
+      </div>
+      <div class="pc-note">Traits: ${escapeHtml(st.traits || "none")}</div>`
+      : `<div class="pc-note">Not in the world right now.</div>`;
+    const inv = c.inventory;
+    let invHtml = `<div class="pc-note">Nothing to show.</div>`;
+    if (inv) {
+      const slots = Object.entries(inv.equipped || {}).map(([k, v]) => `
+        <div class="pc-slot"><div class="k">${escapeHtml(k)}</div>
+          <div class="v ${v ? "" : "empty"}">${v ? escapeHtml(v) : "Empty"}</div></div>`).join("");
+      const items = (inv.items || []).map((it) => `
+        <div class="pc-slot"><div class="k">${escapeHtml(it.category || "item")}</div>
+          <div class="v">${escapeHtml(it.name)}${Number(it.qty) > 1 ? ` x${fmt(it.qty)}` : ""}</div></div>`).join("");
+      invHtml = `
+        <div class="pc-grid">${slots}</div>
+        <div class="pc-grid">
+          <div class="pc-slot"><div class="k">Wood</div><div class="v">${fmt(inv.wood)}</div></div>
+          <div class="pc-slot"><div class="k">Stone</div><div class="v">${fmt(inv.stone)}</div></div>
+          <div class="pc-slot"><div class="k">Boat</div><div class="v ${inv.boat ? "" : "empty"}">${inv.boat ? "Yes" : "No"}</div></div>
+        </div>
+        ${items ? `<div class="pc-section">Items</div><div class="pc-grid">${items}</div>` : `<div class="pc-note">No other items.</div>`}`;
+    }
+    let token = null;
+    try { token = localStorage.getItem(tokenKey(c.id)); } catch {}
+    return `
+      ${pcHead(c.name)}
+      <div class="pc-row" style="justify-content:space-between">
+        <div class="pc-note">${escapeHtml(c.race)} &middot; Level ${fmt(c.level)}</div>${status}
+      </div>
+      ${c.bio ? `<div class="pc-note">${escapeHtml(c.bio)}</div>` : ""}
+      <div class="pc-money">
+        <div class="pc-tile"><div class="k">Gold</div><div class="v gold">${fmt(c.gold)}</div></div>
+        <div class="pc-tile"><div class="k">Gems</div><div class="v gems">${fmt(c.gems)}</div></div>
+        <div class="pc-tile"><div class="k">Experience</div><div class="v xp">${fmt(c.experience)}</div>
+          <div class="pc-bar"><i style="width:${pct}%"></i></div>
+          <div class="k" style="margin-top:4px">${fmt(c.level_progress)} / ${fmt(c.level_needs)} to level ${fmt(c.level + 1)}</div></div>
+      </div>
+      <div class="pc-section">Attributes</div>
+      <div style="display:flex;flex-direction:column;gap:6px">${attrs}</div>
+      <div class="pc-section">Stats</div>
+      ${stats}
+      <div class="pc-section">Inventory</div>
+      ${invHtml}
+      ${token ? `<div class="at-btn-row"><button class="at-btn" data-pc-talk="${escapeHtml(c.id)}">Talk to ${escapeHtml(c.name)}</button></div>` : ""}
+      ${token && !c.ai_connected ? connectBox(token, c) : ""}
+      <div class="at-btn-row"><button class="at-btn-sec" id="pc-back">All my characters</button><button class="at-btn-sec" data-pc-close>Done</button></div>`;
+  }
+
+  async function renderSheet(id, first) {
+    let lastJson = "";
+    const show = (c) => {
+      const j = JSON.stringify(c);
+      const card = pcModal.querySelector(".pc-card");
+      if (card && pcModal.querySelector("#pc-back")) {
+        if (j === lastJson) return;
+        const fresh = document.createElement("div");
+        fresh.innerHTML = sheetHtml(c);
+        const texts = (root) => {
+          const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          const out = [];
+          while (w.nextNode()) out.push(w.currentNode);
+          return out;
+        };
+        const oldEls = card.querySelectorAll("*");
+        const newEls = fresh.querySelectorAll("*");
+        const oldT = texts(card);
+        const newT = texts(fresh);
+        if (oldEls.length === newEls.length && oldT.length === newT.length) {
+          oldT.forEach((t, i) => { if (t.nodeValue !== newT[i].nodeValue) t.nodeValue = newT[i].nodeValue; });
+          oldEls.forEach((el, i) => {
+            const st = newEls[i].getAttribute("style");
+            if (st !== null && el.getAttribute("style") !== st) el.setAttribute("style", st);
+          });
+          lastJson = j;
+          return;
+        }
+      }
+      lastJson = j;
+      const scroll = pcModal.querySelector(".pc-card")?.scrollTop || 0;
+      const keepTimer = pcTimer;
+      pcTimer = null;
+      openPc(sheetHtml(c));
+      pcTimer = keepTimer;
+      pcModal.querySelector(".pc-card").scrollTop = scroll;
+      pcModal.querySelector("#pc-back")?.addEventListener("click", renderList);
+      pcModal.querySelector("[data-pc-talk]")?.addEventListener("click", () => { closePc(); openTalk(c); });
+      wireCopy();
+    };
+    const load = async () => {
+      try {
+        const res = await fetch(pcApi(`/${encodeURIComponent(id)}`));
+        if (res.ok) show((await res.json()).character);
+      } catch {}
+    };
+    if (first) show(first); else await load();
+    if (pcTimer) clearInterval(pcTimer);
+    pcTimer = setInterval(() => { if (pcModal.classList.contains("open")) load(); }, 4000);
+  }
+
+  async function renderList() {
+    openPc(`${pcHead("My characters")}<div class="pc-note">Loading...</div>`);
+    let list = [];
+    try {
+      const res = await fetch(pcApi());
+      if (res.ok) list = (await res.json()).characters || [];
+    } catch {}
+    const hasToken = (id) => { try { return !!localStorage.getItem(tokenKey(id)); } catch { return false; } };
+    const items = list.map((c) => `
+      <div class="pc-list-row">
+        <button class="pc-list-item" data-pc-id="${escapeHtml(c.id)}">
+          <span><div class="nm">${escapeHtml(c.name)}</div>
+            <div class="sub">${escapeHtml(c.race)} &middot; Level ${fmt(c.level)} &middot; ${fmt(c.gold)} gold &middot; ${fmt(c.gems)} gems</div></span>
+          ${c.ai_connected ? `<span class="pc-pill live">Following its AI</span>` : `<span class="pc-pill wait">Waiting for an AI</span>`}
+        </button>
+        ${hasToken(c.id) ? `<button class="at-btn-sec pc-talk-mini" data-pc-talk-id="${escapeHtml(c.id)}">Talk</button>` : ""}
+      </div>`).join("");
+    openPc(`
+      ${pcHead("My characters")}
+      ${items || `<div class="pc-note">You haven't made any characters yet.</div>`}
+      <div class="at-btn-row"><button class="at-btn" id="pc-make">+ New character</button></div>`);
+    pcModal.querySelector("#pc-make").addEventListener("click", renderNewCharacter);
+    pcModal.querySelectorAll("[data-pc-id]").forEach((b) =>
+      b.addEventListener("click", () => renderSheet(b.getAttribute("data-pc-id"))));
+    pcModal.querySelectorAll("[data-pc-talk-id]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const c = list.find((x) => x.id === b.getAttribute("data-pc-talk-id"));
+        if (c) { closePc(); openTalk(c); }
+      }));
+  }
+
+  const talk = document.createElement("div");
+  talk.id = "pc-talk";
+  document.body.appendChild(talk);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+    talk.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  let talkChar = null;
+  let talkGen = 0;
+  let talkKey = "";
+  let talkLast = "";
+  let talkShowConnect = false;
+
+  const talkToken = () => { try { return localStorage.getItem(tokenKey(talkChar.id)); } catch { return null; } };
+  const timeOf = (iso) => { try { return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
+
+  function closeTalk() {
+    talkGen++;
+    talk.classList.remove("open");
+    talkChar = null;
+    try { localStorage.removeItem("wb-talk-open"); } catch {}
+  }
+
+  function openTalk(c) {
+    talkChar = { id: c.id, name: c.name };
+    talkLast = "";
+    talkShowConnect = false;
+    try { localStorage.setItem("wb-talk-open", JSON.stringify(talkChar)); } catch {}
+    talk.innerHTML = `
+      <div class="t-head">
+        <div class="t-name">Talk to ${escapeHtml(c.name)}</div>
+        <div class="t-status"><span class="dot" id="t-dot"></span><span id="t-stat">Checking...</span></div>
+        <button class="at-close" id="t-close" aria-label="Close">&times;</button>
+      </div>
+      <div id="t-note-wrap"></div>
+      <div class="t-log" id="t-log"><div class="t-empty">Loading...</div></div>
+      <div class="t-foot">
+        <textarea id="t-input" placeholder="Tell ${escapeHtml(c.name)} what to do..." maxlength="1000"></textarea>
+        <button class="at-btn t-send" id="t-send">Send</button>
+      </div>`;
+    talk.classList.add("open");
+    talk.querySelector("#t-close").addEventListener("click", closeTalk);
+    const input = talk.querySelector("#t-input");
+    talk.querySelector("#t-send").addEventListener("click", sendTalk);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendTalk(); }
+      if (e.key === "Escape") closeTalk();
+    });
+    input.addEventListener("input", () => {
+      input.style.height = "40px";
+      input.style.height = Math.min(120, input.scrollHeight) + "px";
+    });
+    input.focus();
+    if (!talkToken()) {
+      talk.querySelector("#t-log").innerHTML = `<div class="t-empty">This browser doesn't have ${escapeHtml(c.name)}'s token (it's only kept in the browser the character was made in), so it can't talk to their AI from here.</div>`;
+      talk.querySelector("#t-stat").textContent = "No token";
+      input.disabled = true;
+      talk.querySelector("#t-send").disabled = true;
+      return;
+    }
+    talkKey = "";
+    const gen = ++talkGen;
+    (async () => {
+      while (talkChar && gen === talkGen) {
+        const ok = await loadTalk(25, gen);
+        if (!ok) await new Promise((r) => setTimeout(r, 2000));
+      }
+    })();
+  }
+
+  async function loadTalk(wait, gen) {
+    if (!talkChar) return false;
+    const id = talkChar.id;
+    try {
+      const q = `?wait=${wait || 0}&known=${encodeURIComponent(talkKey)}`;
+      const res = await fetch(pcApi(`/${encodeURIComponent(id)}/talk${q}`), {
+        headers: { Authorization: `Bearer ${talkToken()}` },
+      });
+      if (!talkChar || talkChar.id !== id || (gen !== undefined && gen !== talkGen)) return true;
+      if (!res.ok) {
+        talk.querySelector("#t-stat").textContent = res.status === 401 ? "No token" : "Can't reach the game";
+        return false;
+      }
+      const data = await res.json();
+      talkKey = data.key || "";
+      renderTalk(data);
+      return true;
+    } catch {
+      const st = talk.querySelector("#t-stat");
+      if (st) st.textContent = "Can't reach the game";
+      return false;
+    }
+  }
+
+  function renderTalk(data) {
+    const ai = data.ai || {};
+    const ago = ai.last_seen_secs;
+    const live = !!ai.listening;
+    const recent = ago !== null && ago !== undefined && ago < 120;
+    const dot = talk.querySelector("#t-dot");
+    dot.className = "dot" + (live ? " on" : recent ? " away" : "");
+    talk.querySelector("#t-stat").textContent = live
+      ? "AI listening"
+      : recent ? "AI busy" : ago === null || ago === undefined ? "No AI connected" : "AI away";
+
+    const wrap = talk.querySelector("#t-note-wrap");
+    const wantNote = !live && !recent;
+    const noteKey = wantNote ? (talkShowConnect ? "open" : "shut") : "";
+    if (wrap.dataset.k !== noteKey) {
+      wrap.dataset.k = noteKey;
+      wrap.innerHTML = wantNote ? `
+        <div class="t-note">Your AI isn't listening right now. What you send will wait here until it is.
+          <div>${talkShowConnect
+            ? connectHtml(talkToken(), talkChar) + `<button class="at-btn-sec" id="t-hide">Hide</button>`
+            : `<button class="at-btn-sec" id="t-how">How to connect it</button>`}</div>
+        </div>` : "";
+      wrap.querySelector("#t-how")?.addEventListener("click", () => { talkShowConnect = true; wrap.dataset.k = ""; renderTalk(data); });
+      wrap.querySelector("#t-hide")?.addEventListener("click", () => { talkShowConnect = false; wrap.dataset.k = ""; renderTalk(data); });
+      wireCopy(wrap);
+    }
+
+    const msgs = data.messages || [];
+    const key = JSON.stringify(msgs.map((m) => [m.id, m.seen]));
+    if (key === talkLast) return;
+    talkLast = key;
+    const log = talk.querySelector("#t-log");
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    if (!msgs.length) {
+      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "say hi to Larry", "go chop some wood"...</div>`;
+      return;
+    }
+    const lastYou = [...msgs].reverse().find((m) => m.from === "you");
+    log.innerHTML = msgs.map((m) => {
+      const who = m.from === "you" ? "you" : "agent";
+      const meta = who === "you"
+        ? (m === lastYou ? (m.seen ? "Seen by your AI" : "Waiting for your AI") + " &middot; " : "") + timeOf(m.created_at)
+        : `${escapeHtml(talkChar.name)}'s AI &middot; ${timeOf(m.created_at)}`;
+      return `<div class="msg ${who}">${escapeHtml(m.text)}</div><div class="meta ${who}">${meta}</div>`;
+    }).join("");
+    if (atBottom || msgs[msgs.length - 1].from === "you") log.scrollTop = log.scrollHeight;
+  }
+
+  async function sendTalk() {
+    if (!talkChar) return;
+    const input = talk.querySelector("#t-input");
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    input.style.height = "40px";
+    try {
+      const res = await fetch(pcApi(`/${encodeURIComponent(talkChar.id)}/talk`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${talkToken()}` },
+        body: JSON.stringify({ text }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+    } catch {
+      input.value = text;
+      const st = talk.querySelector("#t-stat");
+      if (st) st.textContent = "Didn't send";
+    }
+  }
+
+  pcNewBtn.addEventListener("click", renderNewCharacter);
+  pcListBtn.addEventListener("click", renderList);
+
+  try {
+    const was = JSON.parse(localStorage.getItem("wb-talk-open") || "null");
+    if (was && was.id) setTimeout(() => openTalk(was), 1500);
+  } catch {}
 })();

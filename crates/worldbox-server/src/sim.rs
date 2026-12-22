@@ -912,6 +912,20 @@ impl WorldRuntime {
         })
     }
 
+    pub async fn unit_of(&self, rec: &CharacterRecord) -> Option<worldbox_core::Unit> {
+        let world = self.world.read().await;
+        if let Some(uid) = rec.unit_id {
+            if let Some(u) = world.units.iter().find(|u| u.id == uid as u32) {
+                return Some(u.clone());
+            }
+        }
+        world
+            .units
+            .iter()
+            .find(|u| u.name.eq_ignore_ascii_case(&rec.name))
+            .cloned()
+    }
+
     async fn step_once(&self) {
         let step_num = self.step_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let has_viewers = self.tx.receiver_count() > 0;

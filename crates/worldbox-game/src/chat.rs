@@ -277,6 +277,13 @@ pub fn position_floating_bubble(
         return;
     };
 
+    if let Some(home) = crate::buildings::active_expanded_home(&sandbox) {
+        if unit.inside_home != Some(home) {
+            *vis = Visibility::Hidden;
+            return;
+        }
+    }
+
     let (Ok(window), Ok((camera, cam_tf))) = (windows.get_single(), camera_q.get_single()) else {
         *vis = Visibility::Hidden;
         return;

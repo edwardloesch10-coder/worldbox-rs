@@ -540,3 +540,100 @@ pub(super) fn build_car_dealership(render_pixels: bool) -> HiResRoom {
     potted_plant(&mut r, 75, 29, true);
     r
 }
+
+pub(super) const GUN_SHOP_SPOTS: [(f32, f32, &str); 5] = [
+    (0.16, 0.28, "Inspecting gear in the Supply Vault"),
+    (0.50, 0.30, "Browsing behind the main glass counter"),
+    (0.84, 0.28, "Tuning sights at the Gunsmith bench"),
+    (0.24, 0.72, "Checking targets in the safety lounge"),
+    (0.75, 0.72, "Trying out camping & fishing gear"),
+];
+
+pub(super) fn build_gun_shop(render_pixels: bool) -> HiResRoom {
+    let mut r = HiResRoom::new(render_pixels);
+    let pal = RoomPalette {
+        outline: [28, 24, 20, 255],
+        wall_top: [62, 72, 46, 255],
+        plaster: [192, 180, 152, 255],
+        plaster_hi: [216, 204, 174, 255],
+        wainscot_top: [134, 92, 54, 255],
+        wainscot_mid: [94, 62, 36, 255],
+        wainscot_dk: [58, 38, 22, 255],
+        trim: [226, 118, 44, 255],
+        mat_main: [78, 92, 58, 255],
+        mat_trim: [226, 124, 48, 255],
+    };
+    let pine = FloorStyle::Hardwood {
+        a: [136, 102, 68, 255],
+        b: [120, 88, 58, 255],
+        grain: [82, 58, 36, 255],
+    };
+    let concrete = FloorStyle::StoneTile {
+        base: [118, 120, 122, 255],
+        hi: [148, 150, 152, 255],
+        lo: [86, 88, 90, 255],
+        grout: [64, 66, 68, 255],
+    };
+    let deck = FloorStyle::DeckPlanks {
+        a: [162, 124, 82, 255],
+        b: [146, 110, 72, 255],
+        seam: [98, 72, 46, 255],
+    };
+
+    r.build_shell(&pal, pine);
+    r.fill_floor(1, 2, 24, 22, concrete); // NW: Gear Vault
+    r.fill_floor(55, 2, 24, 22, concrete); // NE: Gunsmith Workshop
+    r.fill_floor(41, 26, 38, 23, deck); // SE: Outfitter Wing
+
+    r.draw_h_partition(1, 79, 24, &pal);
+    r.draw_v_partition(25, 2, 24, &pal);
+    r.draw_v_partition(54, 2, 24, &pal);
+    r.draw_v_partition(40, 26, 49, &pal);
+
+    r.carve_v_doorway(25, 11, 5, pine, &pal);
+    r.carve_v_doorway(54, 11, 5, concrete, &pal);
+    r.carve_h_doorway(11, 24, 5, pine, &pal);
+    r.carve_h_doorway(31, 24, 5, pine, &pal);
+    r.carve_h_doorway(43, 24, 5, pine, &pal);
+    r.carve_h_doorway(63, 24, 5, deck, &pal);
+    r.carve_v_doorway(40, 35, 5, pine, &pal);
+
+    r.north_window(30, 0, 6, [238, 226, 192, 255], [198, 178, 134, 255], pal.wainscot_mid, pal.outline, [236, 206, 134, 28]);
+    r.north_window(44, 0, 6, [238, 226, 192, 255], [198, 178, 134, 255], pal.wainscot_mid, pal.outline, [236, 206, 134, 28]);
+    r.room_plaque(37, 0, 6, pal.outline, [62, 72, 46, 255], pal.trim, [248, 228, 186, 255]);
+
+    // NW: Supply & Ammo Vault
+    locker_bank(&mut r, 3, 4, 12, [74, 84, 58, 255]);
+    crate_barrel_stack(&mut r, 18, 5);
+    crate_barrel_stack(&mut r, 4, 16);
+    grocery_aisle_rack(&mut r, 11, 14, 9, 17);
+
+    // N-Center: Main Display Counter & Trophy Hall
+    service_counter_h(&mut r, 29, 7, 21, [206, 198, 178, 255], [78, 92, 58, 255], pal.trim);
+    cash_register(&mut r, 39, 7);
+    ornate_rug(&mut r, 31, 14, 17, 7, [126, 54, 40, 255], pal.trim, [158, 72, 52, 255], [232, 214, 178, 255]);
+    crate_barrel_stack(&mut r, 27, 18);
+    potted_plant(&mut r, 50, 19, true);
+
+    // NE: Gunsmith Workshop
+    prep_island(&mut r, 58, 6, 11);
+    prep_island(&mut r, 58, 15, 11);
+    locker_bank(&mut r, 72, 4, 10, [92, 96, 102, 255]);
+    crate_barrel_stack(&mut r, 73, 18);
+
+    // SW: Safety & Trophy Lounge
+    fireplace_hearth(&mut r, 14, 24, 6);
+    ornate_rug(&mut r, 8, 30, 18, 11, [78, 92, 58, 255], pal.trim, [106, 122, 78, 255], [236, 224, 194, 255]);
+    sofa_h(&mut r, 13, 33, 8, [122, 78, 48, 255], [154, 102, 66, 255], [82, 50, 30, 255], [226, 124, 48, 255]);
+    armchair(&mut r, 6, 33, [78, 92, 58, 255], [108, 124, 82, 255], [52, 62, 38, 255]);
+    bookshelf(&mut r, 3, 41, 7);
+    park_bench(&mut r, 26, 40, 9);
+
+    // SE: Camping & Fishing Outfitter
+    grocery_aisle_rack(&mut r, 46, 30, 11, 31);
+    grocery_aisle_rack(&mut r, 62, 30, 11, 37);
+    banquet_table(&mut r, 48, 40, 12, 3, [122, 78, 44, 255], [226, 124, 48, 255], false);
+    crate_barrel_stack(&mut r, 69, 41);
+    potted_plant(&mut r, 75, 29, true);
+    r
+}

@@ -437,3 +437,109 @@ pub(super) fn build_boatwright_shop(render_pixels: bool) -> HiResRoom {
     park_bench(&mut r, 52, 42, 8);
     r
 }
+
+pub(super) const LURVE_MANSION_SPOTS: [(f32, f32, &str); 5] = [
+    (0.16, 0.28, "Relaxing in the Grand Master Suite"),
+    (0.50, 0.30, "Admiring the marble ballroom foyer"),
+    (0.84, 0.28, "Sampling dinner in the Chef's Kitchen"),
+    (0.24, 0.72, "Reading beside the mansion library hearth"),
+    (0.75, 0.72, "Unwinding in the conservatory & marble bath"),
+];
+
+pub(super) fn build_lurve_mansion(render_pixels: bool) -> HiResRoom {
+    let mut r = HiResRoom::new(render_pixels);
+    let pal = RoomPalette {
+        outline: [32, 24, 20, 255],
+        wall_top: [38, 72, 56, 255],
+        plaster: [242, 232, 212, 255],
+        plaster_hi: [252, 246, 232, 255],
+        wainscot_top: [198, 168, 92, 255],
+        wainscot_mid: [132, 98, 62, 255],
+        wainscot_dk: [78, 56, 34, 255],
+        trim: [228, 186, 78, 255],
+        mat_main: [142, 42, 52, 255],
+        mat_trim: [238, 200, 96, 255],
+    };
+    let walnut = FloorStyle::Hardwood {
+        a: [142, 96, 58, 255],
+        b: [126, 84, 50, 255],
+        grain: [86, 56, 32, 255],
+    };
+    let marble = FloorStyle::CheckeredTile {
+        a: [244, 240, 232, 255],
+        b: [212, 206, 196, 255],
+        grout: [152, 146, 138, 255],
+    };
+    let conservatory = FloorStyle::StoneTile {
+        base: [196, 188, 174, 255],
+        hi: [224, 218, 204, 255],
+        lo: [156, 148, 134, 255],
+        grout: [124, 116, 104, 255],
+    };
+
+    r.build_shell(&pal, walnut);
+    r.fill_floor(26, 2, 28, 22, marble); // N-Center: Grand Marble Foyer & Ballroom
+    r.fill_floor(55, 2, 24, 22, marble); // NE: Formal Dining & Chef's Kitchen
+    r.fill_floor(41, 26, 38, 23, conservatory); // SE: Conservatory & Marble Bath
+
+    r.draw_h_partition(1, 79, 24, &pal);
+    r.draw_v_partition(25, 2, 24, &pal);
+    r.draw_v_partition(54, 2, 24, &pal);
+    r.draw_v_partition(40, 26, 49, &pal);
+
+    r.carve_v_doorway(25, 11, 5, walnut, &pal);
+    r.carve_v_doorway(54, 11, 5, marble, &pal);
+    r.carve_h_doorway(11, 24, 5, walnut, &pal);
+    r.carve_h_doorway(31, 24, 5, marble, &pal);
+    r.carve_h_doorway(43, 24, 5, marble, &pal);
+    r.carve_h_doorway(63, 24, 5, conservatory, &pal);
+    r.carve_v_doorway(40, 35, 5, walnut, &pal);
+
+    r.north_window(5, 0, 5, [255, 250, 224, 255], [224, 238, 218, 255], pal.wainscot_mid, pal.outline, [255, 246, 206, 34]);
+    r.north_window(29, 0, 7, [255, 250, 224, 255], [224, 238, 218, 255], pal.wainscot_mid, pal.outline, [255, 246, 206, 40]);
+    r.north_window(44, 0, 7, [255, 250, 224, 255], [224, 238, 218, 255], pal.wainscot_mid, pal.outline, [255, 246, 206, 40]);
+    r.north_window(64, 0, 6, [255, 250, 224, 255], [224, 238, 218, 255], pal.wainscot_mid, pal.outline, [255, 246, 206, 34]);
+    r.room_plaque(37, 0, 6, pal.outline, [38, 72, 56, 255], pal.trim, [248, 228, 134, 255]);
+
+    // NW: Grand Master Suite
+    bed_king(&mut r, 10, 5, [142, 42, 52, 255], [234, 198, 104, 255]);
+    nightstand(&mut r, 8, 5);
+    nightstand(&mut r, 15, 5);
+    wardrobe(&mut r, 3, 14);
+    ornate_rug(&mut r, 8, 11, 12, 8, [38, 76, 58, 255], pal.trim, [64, 114, 88, 255], [244, 236, 214, 255]);
+    armchair(&mut r, 21, 17, [142, 42, 52, 255], [174, 68, 76, 255], [96, 26, 32, 255]);
+
+    // N-Center: Marble Foyer & Ballroom
+    ornate_rug(&mut r, 30, 6, 20, 12, [142, 42, 52, 255], pal.trim, [176, 68, 76, 255], [248, 238, 214, 255]);
+    sofa_h(&mut r, 36, 9, 8, [38, 76, 58, 255], [64, 114, 88, 255], [26, 52, 40, 255], [234, 198, 104, 255]);
+    bistro_set(&mut r, 29, 15, [250, 246, 236, 255], [228, 186, 78, 255]);
+    bistro_set(&mut r, 48, 15, [250, 246, 236, 255], [228, 186, 78, 255]);
+    potted_plant(&mut r, 27, 4, true);
+    potted_plant(&mut r, 51, 4, true);
+
+    // NE: Formal Dining & Chef's Kitchen
+    kitchen_stove(&mut r, 58, 4);
+    kitchen_sink(&mut r, 65, 4);
+    fridge(&mut r, 74, 4);
+    prep_island(&mut r, 59, 11, 10);
+    banquet_table(&mut r, 60, 17, 14, 4, [118, 76, 44, 255], [250, 244, 232, 255], true);
+
+    // SW: Library & Fireside Study
+    fireplace_hearth(&mut r, 14, 24, 6);
+    bookshelf(&mut r, 3, 28, 8);
+    bookshelf(&mut r, 3, 39, 8);
+    office_desk(&mut r, 18, 32, true);
+    sofa_h(&mut r, 22, 41, 8, [142, 42, 52, 255], [174, 68, 76, 255], [96, 26, 32, 255], [238, 200, 96, 255]);
+    grandfather_clock(&mut r, 36, 28);
+
+    // SE: Conservatory & Marble Bath
+    bathtub(&mut r, 71, 28);
+    vanity_sink(&mut r, 65, 28);
+    toilet(&mut r, 75, 40);
+    bistro_set(&mut r, 48, 34, [250, 246, 236, 255], [134, 198, 144, 255]);
+    bistro_set(&mut r, 56, 41, [250, 246, 236, 255], [238, 152, 168, 255]);
+    potted_plant(&mut r, 44, 30, true);
+    potted_plant(&mut r, 44, 44, true);
+    potted_plant(&mut r, 66, 44, true);
+    r
+}

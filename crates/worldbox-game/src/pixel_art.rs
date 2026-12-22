@@ -109,11 +109,19 @@ pub fn draw_tile_16x16(
     let h = hash2(x, y);
 
     // 1. Base 16x16 terrain fill + micro-texture
-    draw_terrain_16x16(&mut px, tile, x, y, h, anim_tick, th);
-    if tile == TileKind::Road {
-        draw_road_markings(&mut px, road_mask, x, y, th);
-    } else if tile == TileKind::DirtPath {
-        draw_dirt_path_edges(&mut px, road_mask, x, y, th);
+    let base_tile = match tile {
+        TileKind::Scarecrow => TileKind::Farmland,
+        t if t.is_decor() => TileKind::Plains,
+        t => t,
+    };
+    draw_terrain_16x16(&mut px, base_tile, x, y, h, anim_tick, th);
+    match tile {
+        TileKind::Road => draw_road_markings(&mut px, road_mask, x, y, th),
+        TileKind::Path => draw_path_edges(&mut px, road_mask, x, y, th),
+        TileKind::FlowerBed | TileKind::PicketFence | TileKind::Wildflowers => {
+            draw_flat_decor(&mut px, tile, road_mask, x, y, th);
+        }
+        _ => {}
     }
 
     // 2. Kingdom territory tint overlay (before building so roofs/stone stay crisp)
@@ -341,23 +349,22 @@ fn draw_terrain_16x16(
                 rect(px, sx, sy, 3, 1, [62, 62, 66]);
             }
         }
-        TileKind::DirtPath => {
-            // Warm packed Northern California gravel/dirt footpath with tiny pebbles
-            fill_textured(px, [194, 168, 124], 3);
+        TileKind::Path => {
+            // Packed-dirt footpath: warm tan earth with darker grit and pale pebbles
+            fill_textured(px, PATH_DIRT, 2);
             for i in 0..6usize {
-                let px_x = (h.wrapping_shr((i * 3) as u32) + i * 5) % 14 + 1;
-                let px_y = (h.wrapping_shr((i * 4 + 2) as u32) + i * 3) % 14 + 1;
-                let col = if i % 2 == 0 {
-                    [164, 138, 98]
-                } else {
-                    [216, 194, 152]
+                let sx = (h.wrapping_shr((i * 4) as u32) + i * 5) % 14 + 1;
+                let sy = (h.wrapping_shr((i * 3 + 2) as u32) + i * 7) % 14 + 1;
+                let c = match i % 3 {
+                    0 => shade(PATH_DIRT, -26),
+                    1 => shade(PATH_DIRT, 24),
+                    _ => shade(PATH_DIRT, -14),
                 };
-                set(px, px_x, px_y, col);
-            }
-            if h % 5 == 0 {
-                let cx = (h >> 5) % 10 + 2;
-                let cy = (h >> 9) % 10 + 2;
-                rect(px, cx, cy, 2, 1, [146, 126, 94]);
+                set(px, sx, sy, c);
+                if i == 1 {
+                    set(px, sx + 1, sy, shade(PATH_DIRT, 14));
+                    set(px, sx, sy + 1, shade(PATH_DIRT, -20));
+                }
             }
         }
         TileKind::Hills => {
@@ -525,6 +532,7 @@ fn draw_terrain_16x16(
                 set(px, cx + 1, cy + 1, [255, 250, 194]);
             }
         }
+        _ => {}
     }
 }
 
@@ -653,10 +661,14 @@ fn draw_road_markings(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize, th:
     }
 }
 
-/// Gently feathers exposed DirtPath borders and rounds outer corners into matching meadow grass
-/// so Stardew-style country footpaths blend organically between town districts.
-fn draw_dirt_path_edges(
+const PATH_DIRT: [u8; 3] = [184, 160, 118];
+
+/// Paints the flat town decor into its grass (the standing decor is drawn as sprites):
+/// flower beds and picket fences use `mask` (see `render::same_kind_mask_at`: bit 0 = joins the
+/// tile above, 1 = below, 2 = left, 3 = right) to edge the bed and run the fence on.
+fn draw_flat_decor(
     px: &mut [[u8; 3]; 256],
+    tile: TileKind,
     mask: u8,
     x: usize,
     y: usize,
@@ -667,96 +679,192 @@ fn draw_dirt_path_edges(
         worldbox_core::norcal::GOLDEN_GRASS,
         worldbox_core::norcal::meadow_gold(x, y),
     );
-    let verge = [156, 134, 96];
-
-    let top_edge = mask & 16 != 0;
-    let bot_edge = mask & 32 != 0;
-    let left_edge = mask & 64 != 0;
-    let right_edge = mask & 128 != 0;
-
-    if top_edge {
-        for s in 0..16 {
-            let n = (hash2(x * 16 + s, y * 16) & 3) as i16 - 1;
-            set(px, s, 0, blend_rgb(shade(grass, n * 4), verge, 0.25));
-            if (hash2(x * 16 + s, y * 16 + 1) & 1) == 0 {
-                set(px, s, 1, blend_rgb(grass, verge, 0.52));
-            } else {
-                set(px, s, 1, shade(verge, n * 6));
+    match tile {
+        TileKind::FlowerBed => {
+            // Dark loam planted in rows of tulips, each row one colour, edged in stone
+            let loam = [98, 68, 46];
+            for sy in 0..16 {
+                for sx in 0..16 {
+                    let k = hash2(x * 16 + sx, y * 16 + sy);
+                    px[sy * 16 + sx] = shade(loam, (k & 7) as i16 - 3);
+                }
             }
-            if (hash2(x * 16 + s, y * 16 + 2) & 3) == 0 {
-                set(px, s, 2, shade(verge, 8));
+            const BLOOMS: [([u8; 3], [u8; 3]); 5] = [
+                ([214, 52, 60], [246, 110, 110]),
+                ([244, 192, 52], [255, 230, 120]),
+                ([236, 112, 164], [252, 172, 206]),
+                ([142, 88, 204], [188, 150, 240]),
+                ([246, 244, 232], [255, 255, 255]),
+            ];
+            let leaf = [62, 128, 56];
+            let leaf_dark = [40, 94, 42];
+            for (k, &(cx, cy)) in [(1usize, 1usize), (9, 2), (4, 9), (11, 8)].iter().enumerate() {
+                let row = y * 2 + k / 2;
+                let (bloom, hi) = BLOOMS[(row * 3 + x / 7) % BLOOMS.len()];
+                rect(px, cx, cy + 2, 5, 1, leaf);
+                rect(px, cx, cy + 3, 5, 1, leaf_dark);
+                set(px, cx + 2, cy + 1, leaf);
+                for bx in [cx, cx + 3] {
+                    set(px, bx, cy, hi);
+                    set(px, bx + 1, cy, bloom);
+                    set(px, bx, cy + 1, bloom);
+                    set(px, bx + 1, cy + 1, shade(bloom, -34));
+                }
             }
-        }
-    }
-    if bot_edge {
-        for s in 0..16 {
-            let n = (hash2(x * 16 + s, y * 16 + 15) & 3) as i16 - 1;
-            set(px, s, 15, blend_rgb(shade(grass, n * 4), verge, 0.25));
-            if (hash2(x * 16 + s, y * 16 + 14) & 1) == 0 {
-                set(px, s, 14, blend_rgb(grass, verge, 0.52));
-            } else {
-                set(px, s, 14, shade(verge, n * 6));
-            }
-            if (hash2(x * 16 + s, y * 16 + 13) & 3) == 0 {
-                set(px, s, 13, shade(verge, -8));
-            }
-        }
-    }
-    if left_edge {
-        for s in 0..16 {
-            let n = (hash2(x * 16, y * 16 + s) & 3) as i16 - 1;
-            set(px, 0, s, blend_rgb(shade(grass, n * 4), verge, 0.25));
-            if (hash2(x * 16 + 1, y * 16 + s) & 1) == 0 {
-                set(px, 1, s, blend_rgb(grass, verge, 0.52));
-            } else {
-                set(px, 1, s, shade(verge, n * 6));
-            }
-            if (hash2(x * 16 + 2, y * 16 + s) & 3) == 0 {
-                set(px, 2, s, shade(verge, 8));
-            }
-        }
-    }
-    if right_edge {
-        for s in 0..16 {
-            let n = (hash2(x * 16 + 15, y * 16 + s) & 3) as i16 - 1;
-            set(px, 15, s, blend_rgb(shade(grass, n * 4), verge, 0.25));
-            if (hash2(x * 16 + 14, y * 16 + s) & 1) == 0 {
-                set(px, 14, s, blend_rgb(grass, verge, 0.52));
-            } else {
-                set(px, 14, s, shade(verge, n * 6));
-            }
-            if (hash2(x * 16 + 13, y * 16 + s) & 3) == 0 {
-                set(px, 13, s, shade(verge, -8));
-            }
-        }
-    }
-
-    let round_corner = |px: &mut [[u8; 3]; 256], cx: usize, cy: usize, sx_flip: bool, sy_flip: bool| {
-        for dy in 0..6usize {
-            for dx in 0..6usize {
-                let d2 = (5 - dx) * (5 - dx) + (5 - dy) * (5 - dy);
-                let tx = if sx_flip { cx - dx } else { cx + dx };
-                let ty = if sy_flip { cy - dy } else { cy + dy };
-                if d2 > 21 {
-                    let n = ((hash2(x * 16 + tx, y * 16 + ty) & 3) as i16 - 1) * 4;
-                    set(px, tx, ty, shade(grass, n));
-                } else if d2 > 14 {
-                    set(px, tx, ty, blend_rgb(grass, verge, 0.55));
+            let stone = [168, 160, 146];
+            let stone_dark = [118, 110, 98];
+            let edges: [(u8, fn(usize) -> (usize, usize), fn(usize) -> (usize, usize)); 4] = [
+                (1, |s| (s, 0), |s| (s, 1)),
+                (2, |s| (s, 15), |s| (s, 14)),
+                (4, |s| (0, s), |s| (1, s)),
+                (8, |s| (15, s), |s| (14, s)),
+            ];
+            for (bit, outer, inner) in edges {
+                if mask & bit != 0 {
+                    continue;
+                }
+                for s in 0..16 {
+                    let (ox, oy) = outer(s);
+                    let (ix, iy) = inner(s);
+                    let joint = (s + x + y) % 4 == 0;
+                    set(px, ox, oy, if joint { stone_dark } else { stone });
+                    set(px, ix, iy, stone_dark);
                 }
             }
         }
-    };
-    if top_edge && left_edge {
-        round_corner(px, 0, 0, false, false);
+        TileKind::Wildflowers => {
+            // California poppies, lupine spikes and the odd buttercup in the grass
+            let poppy = [242, 128, 34];
+            let poppy_hi = [255, 188, 76];
+            let lupine = [124, 94, 204];
+            let lupine_hi = [176, 150, 236];
+            let butter = [246, 220, 84];
+            let stem = shade(grass, -26);
+            for i in 0..11usize {
+                let k = hash2(x * 31 + i * 17, y * 29 + i * 13);
+                let sx = 1 + k % 13;
+                let sy = 2 + (k >> 5) % 12;
+                match (k >> 11) % 5 {
+                    0 | 1 => {
+                        set(px, sx, sy, poppy);
+                        set(px, sx + 1, sy, poppy_hi);
+                        set(px, sx, sy + 1, poppy);
+                        set(px, sx + 1, sy + 1, stem);
+                    }
+                    2 | 3 => {
+                        set(px, sx, sy.saturating_sub(2), lupine_hi);
+                        set(px, sx, sy.saturating_sub(1), lupine);
+                        set(px, sx, sy, lupine);
+                        set(px, sx, sy + 1, stem);
+                    }
+                    _ => {
+                        set(px, sx, sy, butter);
+                        set(px, sx, sy + 1, stem);
+                    }
+                }
+            }
+        }
+        TileKind::PicketFence => {
+            let white = [244, 242, 232];
+            let shade_w = [198, 194, 182];
+            let dark = [72, 66, 58];
+            let shadow = shade(grass, -34);
+            let (n, s, w, e) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0);
+            let across = w || e || !(n || s);
+            if across {
+                let x0 = if w { 0 } else { 5 };
+                let x1 = if e { 15 } else { 10 };
+                for sx in x0..=x1 {
+                    set(px, sx, 15, shadow);
+                    set(px, sx, 7, shade_w);
+                    set(px, sx, 11, shade_w);
+                }
+                for &p in &[1usize, 5, 9, 13] {
+                    if p + 1 < x0 || p > x1 {
+                        continue;
+                    }
+                    set(px, p, 3, dark);
+                    set(px, p, 4, white);
+                    set(px, p + 1, 4, dark);
+                    for sy in 5..15 {
+                        set(px, p, sy, white);
+                        set(px, p + 1, sy, shade_w);
+                    }
+                }
+            }
+            if n || s {
+                let y0 = if n { 0 } else { 5 };
+                let y1 = if s { 15 } else { 12 };
+                for sy in y0..=y1 {
+                    set(px, 6, sy, dark);
+                    set(px, 7, sy, white);
+                    set(px, 8, sy, shade_w);
+                    set(px, 9, sy, dark);
+                    set(px, 10, sy, shadow);
+                }
+                for &p in &[2usize, 6, 10, 14] {
+                    if p < y0 + 1 || p + 1 > y1 {
+                        continue;
+                    }
+                    for sx in 6..=9 {
+                        set(px, sx, p - 1, dark);
+                        set(px, sx, p, white);
+                        set(px, sx, p + 1, shade_w);
+                    }
+                    set(px, 5, p, dark);
+                    set(px, 5, p + 1, dark);
+                    set(px, 10, p, dark);
+                    set(px, 10, p + 1, dark);
+                    set(px, 11, p + 1, shadow);
+                }
+            }
+        }
+        _ => {}
     }
-    if top_edge && right_edge {
-        round_corner(px, 15, 0, true, false);
+}
+
+/// Finishes the edges of a dirt path where it meets other ground (see
+/// `render::path_edge_mask_at` for the bits): the grass creeps in through a ragged fringe of
+/// tufts, with a darker band where it meets the dirt.
+fn draw_path_edges(px: &mut [[u8; 3]; 256], mask: u8, x: usize, y: usize, th: &WorldTheme) {
+    if mask == 0 {
+        return;
     }
-    if bot_edge && left_edge {
-        round_corner(px, 0, 15, false, true);
+    let edges: [(u8, fn(usize, usize) -> (usize, usize)); 4] = [
+        (1, |s, d| (s, d)),
+        (2, |s, d| (s, 15 - d)),
+        (4, |s, d| (d, s)),
+        (8, |s, d| (15 - d, s)),
+    ];
+    let grass = blend_rgb(
+        th.plains,
+        worldbox_core::norcal::GOLDEN_GRASS,
+        worldbox_core::norcal::meadow_gold(x, y),
+    );
+    for (bit, at) in edges {
+        if mask & bit == 0 {
+            continue;
+        }
+        for s in 0..16 {
+            let k = hash2(x * 16 + s * 3 + bit as usize, y * 16 + s * 7);
+            let depth = 1 + k % 3;
+            for d in 0..depth {
+                let (gx, gy) = at(s, d);
+                let tone = if d + 1 == depth && k & 8 != 0 {
+                    14
+                } else {
+                    ((k >> 4) & 3) as i16 * 4 - 6
+                };
+                set(px, gx, gy, shade(grass, tone));
+            }
+            let (ex, ey) = at(s, depth);
+            set(px, ex, ey, shade(PATH_DIRT, -22));
+        }
     }
-    if bot_edge && right_edge {
-        round_corner(px, 15, 15, true, true);
+    for (bit, cx, cy) in [(16u8, 0usize, 0usize), (32, 15, 0), (64, 0, 15), (128, 15, 15)] {
+        if mask & bit != 0 {
+            set(px, cx, cy, grass);
+        }
     }
 }
 

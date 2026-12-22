@@ -1,12 +1,13 @@
-//! Classic Village generator: a small inland Northern California town of 16 buildings, each a
-//! 48x48 exterior with a clickable 48x48 cutaway interior. Downtown (Redwood Coffee, General
+//! Classic Village generator: a small inland Northern California town of 18 buildings, each a
+//! 48x48 exterior with a clickable cutaway interior. Downtown (Redwood Coffee, General
 //! Store, Library & Studio, Victorian Inn) is in local vernacular styles: false-front clapboard
 //! storefronts, a white Carpenter Gothic library with a Mendocino-style redwood water tank and a
-//! painted-lady Victorian inn. Round it (see `town_extras`): the loggers' bar, a run-down antique
-//! shop, a junky trailer, a car dealership out on the highway, the steel water tower, the town
-//! park, the elementary school, a steepled church, the ball field and three houses. The downtown
-//! shops are stocked with crisp 16x16 interactive items on walkable Ground floor cells.
+//! painted-lady Victorian inn. Round it (see `town_extras`): the loggers' bar, gun shop, run-down
+//! antique shop, junky trailer, car dealership out on the highway, steel water tower, town hall,
+//! town park, elementary school, steepled church, ball field and three houses (Lurve Mansion,
+//! Yellow Cottage, Ranch House). Stocked with crisp 16x16 interactive items on walkable Ground cells.
 
+pub mod decor;
 mod town_extras;
 use town_extras as te;
 
@@ -1490,9 +1491,9 @@ fn place_shop_item(
     });
 }
 
-/// True where a road may be laid: dry land inside the map bounds, not under a shop.
+/// True where a road may be laid: dry land inside the map margins, not under a shop.
 fn road_can_go(world: &World, x: isize, y: isize) -> bool {
-    if x < 0 || y < 0 || x >= WORLD_W as isize || y >= WORLD_H as isize {
+    if x < 2 || y < 2 || x >= WORLD_W as isize - 2 || y >= WORLD_H as isize - 2 {
         return false;
     }
     let (ux, uy) = (x as usize, y as usize);
@@ -1506,108 +1507,410 @@ fn road_can_go(world: &World, x: isize, y: isize) -> bool {
     })
 }
 
-/// Paves one tile of asphalt road (over grass or forest), if a road may go there.
-fn paint_road_tile(world: &mut World, x: isize, y: isize) {
-    if road_can_go(world, x, y) {
-        let idx = y as usize * WORLD_W + x as usize;
-        world.tiles[idx] = TileKind::Road;
-        world.resource_hp[idx] = 0;
-        world.fire[idx] = 0;
+/// Rank of a laid surface: where two meet, the higher one stays (asphalt over dirt path over
+/// garden beds over bare ground).
+fn surface_rank(kind: TileKind) -> u8 {
+    match kind {
+        TileKind::Road => 3,
+        TileKind::Path => 2,
+        TileKind::Farmland => 1,
+        _ => 0,
+    }
+}
+
+/// Lays one tile of `kind` (asphalt, dirt path or garden bed), if it may go there and
+/// nothing laid there already outranks it: where a path meets a street, the street wins.
+fn paint_tile(world: &mut World, x: isize, y: isize, kind: TileKind) {
+    if !road_can_go(world, x, y) {
+        return;
+    }
+    let idx = y as usize * WORLD_W + x as usize;
+    if surface_rank(world.tiles[idx]) > surface_rank(kind) {
+        return;
+    }
+    world.tiles[idx] = kind;
+    world.resource_hp[idx] = 0;
+    world.fire[idx] = 0;
+}
+
+/// Fills the rectangle `x0..=x1` x `y0..=y1` with `kind`.
+fn paint_rect(world: &mut World, x0: isize, y0: isize, x1: isize, y1: isize, kind: TileKind) {
+    for y in y0.min(y1)..=y0.max(y1) {
+        for x in x0.min(x1)..=x0.max(x1) {
+            paint_tile(world, x, y, kind);
+        }
     }
 }
 
 /// Two-lane east-west road on rows `y` and `y + 1` from `x0` to `x1` (inclusive).
 fn paint_road_ew(world: &mut World, x0: isize, x1: isize, y: isize) {
-    for x in x0.min(x1)..=x0.max(x1) {
-        paint_road_tile(world, x, y);
-        paint_road_tile(world, x, y + 1);
+    paint_rect(world, x0, y, x1, y + 1, TileKind::Road);
+}
+
+/// A walkway two tiles wide through `points` (each the top-left of the 2x2 brush; consecutive
+/// points share a row or a column, so the walk turns square corners).
+fn paint_walk(world: &mut World, kind: TileKind, points: &[(isize, isize)]) {
+    for pair in points.windows(2) {
+        let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
+        debug_assert!(ax == bx || ay == by, "walk legs must be straight: {:?}", pair);
+        paint_rect(world, ax.min(bx), ay.min(by), ax.max(bx) + 1, ay.max(by) + 1, kind);
     }
 }
 
-/// Two-lane north-south road on columns `x` and `x + 1` from `y0` to `y1` (inclusive).
-#[allow(dead_code)]
-fn paint_road_ns(world: &mut World, x: isize, y0: isize, y1: isize) {
-    for y in y0.min(y1)..=y0.max(y1) {
-        paint_road_tile(world, x, y);
-        paint_road_tile(world, x + 1, y);
+/// A winding lane through `points` (tile coordinates), drawn as a smooth Catmull-Rom curve
+/// through every point with a round brush of radius `radius` tiles, so it bends like a country
+/// path instead of turning square corners.
+fn paint_lane(world: &mut World, kind: TileKind, points: &[(isize, isize)], radius: f32) {
+    if points.len() < 2 {
+        return;
     }
-}
-
-/// Paints one tile of packed country dirt path (never overwrites asphalt `Road` or buildings).
-fn paint_dirt_tile(world: &mut World, x: isize, y: isize) {
-    if road_can_go(world, x, y) {
-        let idx = y as usize * WORLD_W + x as usize;
-        if world.tiles[idx] != TileKind::Road {
-            world.tiles[idx] = TileKind::DirtPath;
-            world.resource_hp[idx] = 0;
-            world.fire[idx] = 0;
-        }
-    }
-}
-
-/// Two-tile wide east-west country footpath on rows `y` and `y + 1`.
-fn paint_dirt_path_ew(world: &mut World, x0: isize, x1: isize, y: isize) {
-    for x in x0.min(x1)..=x0.max(x1) {
-        paint_dirt_tile(world, x, y);
-        paint_dirt_tile(world, x, y + 1);
-    }
-}
-
-/// Two-tile wide north-south country footpath on columns `x` and `x + 1`.
-#[allow(dead_code)]
-fn paint_dirt_path_ns(world: &mut World, x: isize, y0: isize, y1: isize) {
-    for y in y0.min(y1)..=y0.max(y1) {
-        paint_dirt_tile(world, x, y);
-        paint_dirt_tile(world, x + 1, y);
-    }
-}
-
-/// Smoothly meandering 2-tile wide dirt trail connecting `(x0, y0)` to `(x1, y1)` with gentle
-/// Stardew-style organic wobble so paths curve naturally between districts.
-fn paint_winding_path(
-    world: &mut World,
-    x0: isize,
-    y0: isize,
-    x1: isize,
-    y1: isize,
-    wobble: f32,
-) {
-    let dx = (x1 - x0) as f32;
-    let dy = (y1 - y0) as f32;
-    let dist = (dx * dx + dy * dy).sqrt().max(1.0);
-    let steps = (dist * 1.4).ceil() as usize;
-    let nx = -dy / dist;
-    let ny = dx / dist;
-    let mut prev: Option<(isize, isize)> = None;
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let offset = (t * std::f32::consts::PI).sin()
-            * wobble
-            * (t * std::f32::consts::TAU * 0.75).cos();
-        let px = (x0 as f32 + dx * t + nx * offset).round() as isize;
-        let py = (y0 as f32 + dy * t + ny * offset).round() as isize;
-        paint_dirt_tile(world, px, py);
-        paint_dirt_tile(world, px + 1, py);
-        paint_dirt_tile(world, px, py + 1);
-        paint_dirt_tile(world, px + 1, py + 1);
-        if let Some((lx, ly)) = prev {
-            if lx != px && ly != py {
-                paint_dirt_tile(world, px, ly);
-                paint_dirt_tile(world, lx, py);
+    let p = |i: isize| {
+        let i = i.clamp(0, points.len() as isize - 1) as usize;
+        (points[i].0 as f32 + 0.5, points[i].1 as f32 + 0.5)
+    };
+    let reach = radius.ceil() as isize;
+    for seg in 0..points.len() as isize - 1 {
+        let (p0, p1, p2, p3) = (p(seg - 1), p(seg), p(seg + 1), p(seg + 2));
+        let len = ((p2.0 - p1.0).powi(2) + (p2.1 - p1.1).powi(2)).sqrt();
+        let steps = (len * 4.0).ceil().max(1.0) as usize;
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            let (t2, t3) = (t * t, t * t * t);
+            let cr = |a: f32, b: f32, c: f32, d: f32| {
+                0.5 * (2.0 * b
+                    + (c - a) * t
+                    + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2
+                    + (3.0 * b - a - 3.0 * c + d) * t3)
+            };
+            let (cx, cy) = (cr(p0.0, p1.0, p2.0, p3.0), cr(p0.1, p1.1, p2.1, p3.1));
+            let (tx, ty) = (cx.floor() as isize, cy.floor() as isize);
+            for y in ty - reach..=ty + reach {
+                for x in tx - reach..=tx + reach {
+                    let (dx, dy) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                    if dx * dx + dy * dy <= radius * radius {
+                        paint_tile(world, x, y, kind);
+                    }
+                }
             }
         }
-        prev = Some((px, py));
     }
 }
 
-/// Fells redwoods that would stand on a road or footpath's verge or hang over it: one tile either
-/// side and above each tile, five below it (a redwood's crown reaches ~5.6 tiles above its trunk),
-/// and the same around and in front of every shop.
+/// Puts a piece of decor on bare ground (grass, or a redwood it replaces): never on a street,
+/// a path or a garden bed, nor under a building. Returns whether it went down.
+fn put_decor(world: &mut World, x: isize, y: isize, kind: TileKind) -> bool {
+    if !road_can_go(world, x, y) {
+        return false;
+    }
+    let idx = y as usize * WORLD_W + x as usize;
+    if !matches!(world.tiles[idx], TileKind::Plains | TileKind::Forest) {
+        return false;
+    }
+    world.tiles[idx] = kind;
+    world.resource_hp[idx] = 0;
+    world.fire[idx] = 0;
+    if kind.is_sprite_decor() {
+        clear_trees_in_front(world, x, y);
+    }
+    true
+}
+
+/// Fells redwoods standing just in front of a piece of standing decor, whose crowns would
+/// hide it (a redwood's crown reaches ~5.6 tiles above its trunk).
+fn clear_trees_in_front(world: &mut World, x: isize, y: isize) {
+    for ny in y + 1..=y + 5 {
+        for nx in x - 1..=x + 1 {
+            if nx < 0 || ny < 0 || nx >= WORLD_W as isize || ny >= WORLD_H as isize {
+                continue;
+            }
+            let idx = ny as usize * WORLD_W + nx as usize;
+            if world.tiles[idx] == TileKind::Forest {
+                world.tiles[idx] = TileKind::Plains;
+                world.resource_hp[idx] = 0;
+            }
+        }
+    }
+}
+
+/// Decor over the rectangle `x0..=x1` x `y0..=y1` (flower beds, fence runs).
+fn decor_rect(world: &mut World, x0: isize, y0: isize, x1: isize, y1: isize, kind: TileKind) {
+    for y in y0.min(y1)..=y0.max(y1) {
+        for x in x0.min(x1)..=x0.max(x1) {
+            put_decor(world, x, y, kind);
+        }
+    }
+}
+
+/// A picket fence round a front yard: along row `front` from column `x0` to `x1`, and up both
+/// sides to row `back`. Where a walk crosses it the fence leaves a gate.
+fn yard_fence(world: &mut World, x0: isize, x1: isize, back: isize, front: isize) {
+    decor_rect(world, x0, front, x1, front, TileKind::PicketFence);
+    decor_rect(world, x0, back, x0, front, TileKind::PicketFence);
+    decor_rect(world, x1, back, x1, front, TileKind::PicketFence);
+}
+
+/// Dresses the town (see step 7 of `seed_classic_village`); `(vx, vy)` is the square's centre.
+fn dress_the_town(world: &mut World, vx: isize, vy: isize) {
+    use TileKind::*;
+    let put = |world: &mut World, kind: TileKind, spots: &[(isize, isize)]| {
+        for &(dx, dy) in spots {
+            put_decor(world, vx + dx, vy + dy, kind);
+        }
+    };
+    let rect = |world: &mut World, kind: TileKind, dx0: isize, dy0: isize, dx1: isize, dy1: isize| {
+        decor_rect(world, vx + dx0, vy + dy0, vx + dx1, vy + dy1, kind);
+    };
+
+    // The square: lamps where the walks come in off the ring and at its outer corners, benches
+    // facing the cross walk, a flower bed on each lawn and a shrub in each corner.
+    put(world, LampPost, &[
+        (-2, -8), (1, -8), (-2, 9), (1, 9), (-14, -1), (-14, 2), (14, -1), (14, 2),
+        (-17, -11), (17, -11), (-17, 12), (17, 12),
+    ]);
+    put(world, Bench, &[(-9, -1), (-9, 2), (9, -1), (9, 2)]);
+    rect(world, FlowerBed, -9, -7, -5, -6);
+    rect(world, FlowerBed, 4, -7, 8, -6);
+    rect(world, FlowerBed, -9, 6, -5, 7);
+    rect(world, FlowerBed, 4, 6, 8, 7);
+    put(world, Bush, &[(-14, -8), (14, -8), (-14, 9), (14, 9)]);
+
+    // Main Street: lamps down both sides, and the welcome sign off the highway.
+    put(world, LampPost, &[(-2, -27), (1, -27), (-2, -19), (1, -19), (-2, -14), (1, -14)]);
+    put(world, WelcomeSign, &[(5, -27)]);
+
+    // Downtown: planters by the coffee house's and the library's doors, a bench outside the
+    // coffee house, barrels by the General Store and the antique shop.
+    put(world, Planter, &[(-12, -12), (-7, -12), (12, -23), (15, -23), (11, -12)]);
+    put(world, Bench, &[(-5, -12), (17, -23)]);
+    put(world, Barrel, &[(6, -12), (-13, -24)]);
+
+    // On the highway: barrels and a woodpile at the Loggers Bar, a barrel at the Gun Shop.
+    put(world, Barrel, &[(-23, -37), (-22, -37), (14, -37)]);
+    put(world, Woodpile, &[(-34, -37)]);
+
+    // The inn: a flower bed and planters by its walk, a bench out front.
+    rect(world, FlowerBed, -32, 1, -30, 2);
+    put(world, Planter, &[(-26, 1)]);
+    put(world, Bench, &[(-23, 1)]);
+
+    // The church: shrubs either side of its walk.
+    put(world, Bush, &[(-37, -16), (-32, -16)]);
+
+    // The Town Hall's and the school's flagpoles; picnic tables and a bench at the school;
+    // benches by the ball field.
+    put(world, Flagpole, &[(30, 6), (43, 21)]);
+    put(world, PicnicTable, &[(44, 24), (47, 22)]);
+    put(world, Bench, &[(34, 23), (53, 23), (62, 23)]);
+
+    // The houses: a picket-fenced front yard with flower beds and a mailbox for the cottage;
+    // a clipped hedge across the front of the Lurve Mansion's grounds, lamps either side of its
+    // walk, a mailbox by the gate and flower beds by its steps; shrubs and a mailbox at the ranch house.
+    yard_fence(world, vx - 24, vx - 15, vy + 15, vy + 23);
+    rect(world, FlowerBed, -23, 21, -22, 22);
+    rect(world, FlowerBed, -17, 21, -16, 22);
+    put(world, Mailbox, &[(-21, 24)]);
+    for dx in (-44..=-28).filter(|dx| !(-39..=-34).contains(dx)) {
+        put(world, Bush, &[(dx, 26)]);
+    }
+    put(world, LampPost, &[(-39, 26), (-34, 26)]);
+    put(world, Mailbox, &[(-41, 27)]);
+    rect(world, FlowerBed, -43, 23, -40, 24);
+    rect(world, FlowerBed, -33, 23, -30, 24);
+    put(world, Bush, &[(13, 24), (18, 24)]);
+    put(world, Mailbox, &[(17, 25)]);
+
+    // The old trailer: a woodpile, a rusty barrel and a boulder.
+    put(world, Woodpile, &[(-63, 32)]);
+    put(world, Barrel, &[(-54, 33)]);
+    put(world, Boulder, &[(-62, 36)]);
+
+    // The community garden: a picket fence round its beds and a scarecrow in them.
+    decor_rect(world, vx - 17, vy + 41, vx - 4, vy + 41, PicketFence);
+    decor_rect(world, vx - 17, vy + 35, vx - 17, vy + 41, PicketFence);
+    decor_rect(world, vx - 4, vy + 35, vx - 4, vy + 41, PicketFence);
+    let (sx, sy) = ((vx - 11) as usize, (vy + 37) as usize);
+    if world.tile(sx, sy) == Farmland {
+        world.tiles[sy * WORLD_W + sx] = Scarecrow;
+        clear_trees_in_front(world, sx as isize, sy as isize);
+    }
+}
+
+/// More redwoods through the town: groves out in the meadows, trees along the lanes and
+/// redwoods standing about between the buildings in the middle of town, on the same 2-tile grid the game draws redwoods on. A tree only goes where
+/// its trunk is clear of every path and its crown (about 2 tiles wide, reaching ~6 tiles up)
+/// hangs over no street, building or standing decor. The square keeps its own four trees.
+fn plant_town_redwoods(world: &mut World, vx: isize, vy: isize) {
+    let seed = world.seed;
+    let tile = |world: &World, x: isize, y: isize| -> Option<TileKind> {
+        (x >= 0 && y >= 0 && x < WORLD_W as isize && y < WORLD_H as isize)
+            .then(|| world.tile(x as usize, y as usize))
+    };
+    let lots: Vec<(isize, isize, isize, isize)> = world
+        .custom_structures
+        .iter()
+        .filter_map(|cs| custom_structure_tile_rect(cs.x, cs.y, cs.footprint))
+        .map(|(x0, y0, x1, y1)| (x0 as isize, y0 as isize, x1 as isize, y1 as isize))
+        .collect();
+    let can_stand = |world: &World, x: isize, y: isize| -> bool {
+        if x < 3 || y < 3 || x >= WORLD_W as isize - 3 || y >= WORLD_H as isize - 3 {
+            return false;
+        }
+        if tile(world, x, y) != Some(TileKind::Plains) {
+            return false;
+        }
+        // The square and the garden keep their own look
+        if (x - vx).abs() <= 18 && (y - vy).abs() <= 13 {
+            return false;
+        }
+        // Trunk a tile back from every path, street and garden bed
+        for ny in y - 1..=y + 1 {
+            for nx in x - 1..=x + 1 {
+                if matches!(tile(world, nx, ny), Some(TileKind::Road | TileKind::Path | TileKind::Farmland)) {
+                    return false;
+                }
+            }
+        }
+        // Crown over no street (and no tree right in front of one), and over no lamp, bench,
+        // fence or flower bed; the meadows' wildflowers may grow under it
+        for ny in y - 6..=y + 2 {
+            for nx in x - 2..=x + 2 {
+                let Some(t) = tile(world, nx, ny) else { continue };
+                if t == TileKind::Road && (nx - x).abs() <= 1 && ny >= y - 5 {
+                    return false;
+                }
+                if t.is_decor() && t != TileKind::Wildflowers {
+                    return false;
+                }
+            }
+        }
+        // Clear of the buildings: beside, above, and well in front of them
+        !lots.iter().any(|&(x0, y0, x1, y1)| x >= x0 - 2 && x <= x1 + 2 && y >= y0 - 2 && y <= y1 + 6)
+    };
+    for cy in (0..WORLD_H as isize).step_by(2) {
+        for cx in (0..WORLD_W as isize).step_by(2) {
+            if (cx - vx).abs() > 80 || (cy - vy).abs() > 52 {
+                continue;
+            }
+            let h = (cx as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ (cy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                ^ seed;
+            let h = (h ^ (h >> 29)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let h = h ^ (h >> 32);
+            let (x, y) = (cx + (h & 1) as isize, cy + ((h >> 1) & 1) as isize);
+            let grove = crate::world::fbm(x as f32 * 0.075 + 17.0, y as f32 * 0.075 + 4.0, seed ^ 0x6E_D600D);
+            let in_grove = grove > 0.64 && (h >> 8) % 2 == 0;
+            let mut near_lane = false;
+            'look: for ny in y - 3..=y + 3 {
+                for nx in x - 3..=x + 3 {
+                    if tile(world, nx, ny) == Some(TileKind::Path) {
+                        near_lane = true;
+                        break 'look;
+                    }
+                }
+            }
+            let by_lane = near_lane && (h >> 16) % 12 == 0;
+            let in_town = (x - vx).abs() <= 48 && (y - vy).abs() <= 36 && (h >> 24) % 16 == 0;
+            if (in_grove || by_lane || in_town) && can_stand(world, x, y) {
+                let idx = y as usize * WORLD_W + x as usize;
+                world.tiles[idx] = TileKind::Forest;
+                world.resource_hp[idx] = TileKind::Forest.initial_resource_charges();
+            }
+        }
+    }
+}
+
+/// Wildflower patches, boulders and shrubs scattered over the town's open meadows: only on
+/// grass at least two tiles from any path or street and well clear of every lot.
+fn scatter_meadow_decor(world: &mut World, vx: isize, vy: isize) {
+    let mut state = world.seed ^ 0x5eed_dec0_u64;
+    let mut next = move || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (state >> 33) as u32
+    };
+    let open_meadow = |world: &World, x: isize, y: isize| -> bool {
+        if x < 4 || y < 4 || x >= WORLD_W as isize - 4 || y >= WORLD_H as isize - 4 {
+            return false;
+        }
+        if world.tile(x as usize, y as usize) != TileKind::Plains {
+            return false;
+        }
+        for ny in y - 2..=y + 2 {
+            for nx in x - 2..=x + 2 {
+                let t = world.tile(nx as usize, ny as usize);
+                let crowded = t.is_decor() && t != TileKind::Wildflowers;
+                if t == TileKind::Road || t == TileKind::Path || t == TileKind::Farmland || crowded {
+                    return false;
+                }
+            }
+        }
+        !world.custom_structures.iter().any(|cs| {
+            custom_structure_tile_rect(cs.x, cs.y, cs.footprint)
+                .map(|(x0, y0, x1, y1)| {
+                    x >= x0 as isize - 3
+                        && x <= x1 as isize + 3
+                        && y >= y0 as isize - 3
+                        && y <= y1 as isize + 4
+                })
+                .unwrap_or(false)
+        })
+    };
+    // Wildflower patches: ragged blobs a few tiles across
+    let mut patches = 0;
+    for _ in 0..400 {
+        if patches >= 16 {
+            break;
+        }
+        let x = vx - 70 + (next() % 141) as isize;
+        let y = vy - 44 + (next() % 92) as isize;
+        if (x - vx).abs() <= 18 && (y - vy).abs() <= 13 {
+            continue;
+        }
+        if !open_meadow(world, x, y) {
+            continue;
+        }
+        let r = 1.4 + (next() % 10) as f32 * 0.12;
+        let reach = r.ceil() as isize;
+        for ny in y - reach..=y + reach {
+            for nx in x - reach - 1..=x + reach + 1 {
+                let (dx, dy) = ((nx - x) as f32 / 1.4, (ny - y) as f32);
+                if dx * dx + dy * dy <= r * r && next() % 5 != 0 && open_meadow(world, nx, ny) {
+                    put_decor(world, nx, ny, TileKind::Wildflowers);
+                }
+            }
+        }
+        patches += 1;
+    }
+    // Boulders and shrubs, one at a time
+    for (kind, want) in [(TileKind::Boulder, 12), (TileKind::Bush, 10)] {
+        let mut n = 0;
+        for _ in 0..600 {
+            if n >= want {
+                break;
+            }
+            let x = vx - 70 + (next() % 141) as isize;
+            let y = vy - 44 + (next() % 92) as isize;
+            if (x - vx).abs() <= 18 && (y - vy).abs() <= 13 {
+                continue;
+            }
+            let hidden = (y + 1..=y + 6).any(|ny| {
+                (x - 1..=x + 1).any(|nx| world.tile(nx as usize, ny as usize) == TileKind::Forest)
+            });
+            if !hidden && open_meadow(world, x, y) && put_decor(world, x, y, kind) {
+                n += 1;
+            }
+        }
+    }
+}
+
+/// Fells redwoods that would stand on a road's verge or hang over it: one tile either side and
+/// above each road tile, five below it (a redwood's crown reaches ~5.6 tiles above its trunk),
+/// and the same around and in front of every shop. Dirt paths are left alone: a tree
+/// may lean over a garden walk.
 fn clear_trees_around_roads_and_shops(world: &mut World) {
-    let mut clear: Vec<(isize, isize, isize, isize)> = Vec::new(); // x0, y0, x1, y1 inclusive
+    let mut clear: Vec<(isize, isize, isize, isize)> = Vec::new();
     for y in 0..WORLD_H {
         for x in 0..WORLD_W {
-            if matches!(world.tiles[y * WORLD_W + x], TileKind::Road | TileKind::DirtPath) {
+            if world.tiles[y * WORLD_W + x] == TileKind::Road {
                 let (x, y) = (x as isize, y as isize);
                 clear.push((x - 1, y - 1, x + 1, y + 5));
             }
@@ -1631,57 +1934,10 @@ fn clear_trees_around_roads_and_shops(world: &mut World) {
     }
 }
 
-/// Scenic winding highway: carries the two-lane road from `from_x` outwards in `dir`
-/// (-1 west, +1 east) with a gentle organic S-curve through the redwoods all the way to the map edge.
-fn paint_highway(world: &mut World, from_x: isize, base_y: isize, dir: isize) {
-    let mut x = from_x;
-    let mut step = 0isize;
-    let mut prev_y = base_y;
-    let amp = if dir < 0 { 4.2f32 } else { -3.6f32 };
-    let freq = if dir < 0 { 0.085f32 } else { 0.078f32 };
-    while x >= 0 && x < WORLD_W as isize {
-        // Ease gently out of town over the first 4 tiles before curving into the redwoods
-        let ease = ((step as f32 - 2.0) / 8.0).clamp(0.0, 1.0);
-        let curve = (amp * ease * ((step as f32) * freq).sin()).round() as isize;
-        let y = (base_y + curve).clamp(3, WORLD_H as isize - 5);
-        paint_road_tile(world, x, y);
-        paint_road_tile(world, x, y + 1);
-        // Smooth diagonal bend fill whenever the centerline shifts by 1 tile
-        if y != prev_y {
-            paint_road_tile(world, x, prev_y);
-            paint_road_tile(world, x, prev_y + 1);
-        }
-        prev_y = y;
-        x += dir;
-        step += 1;
-    }
-}
-
-/// Scenic winding country road heading south from 3rd Street out to the southern map edge.
-fn paint_south_country_road(world: &mut World, base_x: isize, from_y: isize) {
-    let mut y = from_y;
-    let mut step = 0isize;
-    let mut prev_x = base_x;
-    while y < WORLD_H as isize {
-        let ease = ((step as f32 - 1.0) / 6.0).clamp(0.0, 1.0);
-        let curve = (3.4f32 * ease * ((step as f32) * 0.14).sin()).round() as isize;
-        let x = (base_x + curve).clamp(3, WORLD_W as isize - 5);
-        paint_road_tile(world, x, y);
-        paint_road_tile(world, x + 1, y);
-        if x != prev_x {
-            paint_road_tile(world, prev_x, y);
-            paint_road_tile(world, prev_x + 1, y);
-        }
-        prev_x = x;
-        y += 1;
-        step += 1;
-    }
-}
-
 /// One building in the town plan.
 struct Lot {
     name: &'static str,
-    /// Anchor (bottom-centre of the lot) relative to the town centre.
+    /// Anchor (bottom-centre of the lot) relative to the centre of the town square.
     dx: isize,
     dy: isize,
     footprint: u8,
@@ -1689,84 +1945,106 @@ struct Lot {
     interior: fn() -> String,
 }
 
-/// The town plan, relative to the town centre `(vxi = 80, vyi = 48)`.
-/// Organized into 5 staggered, Stardew-style districts across ~113x65 tiles with natural redwood
-/// pockets between neighborhoods:
-/// - North Hillside: Water Tower, Community Church
-/// - West Outskirts: Old Trailer, Loggers Bar
-/// - Central Heart / Main Street: Redwood Coffee, Town Park, General Store, Antique Shop, Car Dealership
-/// - Southwest Residential Grove: Library & Studio, Victorian Inn, Craftsman House, Yellow Cottage, Ranch House
-/// - Southeast Campus & Rec: Elementary School, Baseball Field
-const TOWN_PLAN: [Lot; 16] = [
-    // North Hillside
-    Lot { name: "Water Tower", dx: -24, dy: -31, footprint: 4, exterior: te::water_tower_exterior, interior: te::water_tower_interior },
-    Lot { name: "Community Church", dx: 10, dy: -29, footprint: 3, exterior: te::church_exterior, interior: te::church_interior },
-    // West Outskirts
-    Lot { name: "Old Trailer", dx: -56, dy: -10, footprint: 3, exterior: te::old_trailer_exterior, interior: te::old_trailer_interior },
-    Lot { name: "Loggers Bar", dx: -36, dy: -5, footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
-    // Central Heart / Main Street (all clear north of main_y = vyi - 1)
-    Lot { name: "Redwood Coffee", dx: -16, dy: -7, footprint: 3, exterior: cafe_exterior, interior: cafe_interior },
-    Lot { name: "Town Park", dx: 1, dy: -4, footprint: 4, exterior: te::town_park_exterior, interior: te::town_park_interior },
-    Lot { name: "General Store", dx: 19, dy: -8, footprint: 3, exterior: general_store_exterior, interior: general_store_interior },
-    Lot { name: "Antique Shop", dx: 38, dy: -4, footprint: 3, exterior: te::antique_shop_exterior, interior: te::antique_shop_interior },
-    Lot { name: "Car Dealership", dx: 57, dy: -9, footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
-    // Southwest Residential Grove
-    Lot { name: "Library & Studio", dx: -22, dy: 14, footprint: 3, exterior: library_studio_exterior, interior: library_studio_interior },
-    Lot { name: "Victorian Inn", dx: -2, dy: 16, footprint: 3, exterior: village_inn_exterior, interior: village_inn_interior },
-    Lot { name: "Craftsman House", dx: -44, dy: 21, footprint: 3, exterior: te::craftsman_house_exterior, interior: te::craftsman_house_interior },
-    Lot { name: "Yellow Cottage", dx: -20, dy: 32, footprint: 3, exterior: te::yellow_cottage_exterior, interior: te::yellow_cottage_interior },
-    Lot { name: "Ranch House", dx: 4, dy: 34, footprint: 3, exterior: te::ranch_house_exterior, interior: te::ranch_house_interior },
-    // Southeast Campus & Rec
-    Lot { name: "Elementary School", dx: 29, dy: 15, footprint: 4, exterior: te::school_exterior, interior: te::school_interior },
-    Lot { name: "Baseball Field", dx: 46, dy: 31, footprint: 4, exterior: te::baseball_field_exterior, interior: te::baseball_field_interior },
+/// The town plan (18 buildings), matching Edward's `norcal-town` layout on the 240x150 map,
+/// relative to the centre of the town square (`(vx, vy)` in [`seed_classic_village`]).
+const TOWN_PLAN: [Lot; 18] = [
+    Lot { name: "Loggers Bar", dx: -27, dy: -36, footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
+    Lot { name: "Gun Shop", dx: 10, dy: -36, footprint: 3, exterior: te::gun_shop_exterior, interior: te::gun_shop_interior },
+    Lot { name: "Car Dealership", dx: 40, dy: -36, footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
+    Lot { name: "Antique Shop", dx: -15, dy: -25, footprint: 3, exterior: te::antique_shop_exterior, interior: te::antique_shop_interior },
+    Lot { name: "Library & Studio", dx: 14, dy: -24, footprint: 3, exterior: library_studio_exterior, interior: library_studio_interior },
+    Lot { name: "Redwood Coffee", dx: -9, dy: -13, footprint: 3, exterior: cafe_exterior, interior: cafe_interior },
+    Lot { name: "General Store", dx: 9, dy: -13, footprint: 3, exterior: general_store_exterior, interior: general_store_interior },
+    Lot { name: "Community Church", dx: -34, dy: -18, footprint: 3, exterior: te::church_exterior, interior: te::church_interior },
+    Lot { name: "Victorian Inn", dx: -27, dy: 0, footprint: 3, exterior: village_inn_exterior, interior: village_inn_interior },
+    Lot { name: "Town Park", dx: 0, dy: 3, footprint: 4, exterior: te::town_park_exterior, interior: te::town_park_interior },
+    Lot { name: "Town Hall", dx: 26, dy: 3, footprint: 4, exterior: te::town_hall_exterior, interior: te::town_hall_interior },
+    Lot { name: "Water Tower", dx: 36, dy: -14, footprint: 4, exterior: te::water_tower_exterior, interior: te::water_tower_interior },
+    Lot { name: "Elementary School", dx: 38, dy: 19, footprint: 4, exterior: te::school_exterior, interior: te::school_interior },
+    Lot { name: "Baseball Field", dx: 58, dy: 21, footprint: 4, exterior: te::baseball_field_exterior, interior: te::baseball_field_interior },
+    Lot { name: "Lurve Mansion", dx: -36, dy: 21, footprint: 4, exterior: te::mansion_exterior, interior: te::mansion_interior },
+    Lot { name: "Yellow Cottage", dx: -19, dy: 19, footprint: 3, exterior: te::yellow_cottage_exterior, interior: te::yellow_cottage_interior },
+    Lot { name: "Ranch House", dx: 16, dy: 23, footprint: 3, exterior: te::ranch_house_exterior, interior: te::ranch_house_interior },
+    Lot { name: "Old Trailer", dx: -58, dy: 33, footprint: 3, exterior: te::old_trailer_exterior, interior: te::old_trailer_interior },
 ];
 
-/// Seeds the Classic Village (a spacious Northern California valley town) onto an empty world:
-/// - Clears organic elliptical meadows around 5 staggered districts (preserving redwood pockets)
-/// - Places 16 buildings, each with a 48x48 exterior and bespoke 160x100 widescreen interior
-/// - Lays a gently curving Main Highway + South Country Road plus meandering `DirtPath` trails
-/// - Stocks 10 interactive 16x16 starter items cleanly on `Ground` cells across town venues
+/// Row of the highway and column of Main Street, relative to the centre of the square.
+const HIGHWAY_DY: isize = -32;
+const MAIN_STREET_DX: isize = -1;
+
+/// Redwoods planted inside the town, relative to the centre of the square.
+const TOWN_TREES: [(isize, isize); 36] = [
+    (-12, -2), (12, -2), (-12, 9), (12, 9),
+    (-25, -9), (-22, -8), (-24, -6),
+    (22, 10), (24, 13), (20, 15),
+    (-30, 12), (-27, 10), (-9, 14), (-11, 17),
+    (-64, 26), (-62, 23), (-66, 30),
+    (29, 25), (32, 27), (44, 19),
+    (22, -24), (24, -21), (20, -19), (21, -15), (24, -13),
+    (-40, -27), (-38, -24), (-42, -23),
+    (44, -12), (47, -9), (45, -6), (50, -14),
+    (-46, 6), (-43, 8), (-48, 10),
+    (8, 36),
+];
+
+/// Seeds the Classic Village (a small inland Northern California town on the 240x150 map):
+/// - Clears a broad meadow for the town out of the redwoods, ragged at the edges
+/// - Places 18 buildings, each with a 48x48 exterior and our 1280x800 5-room interior
+/// - Lays the asphalt highway + dealership forecourt, dirt square/Main Street/winding lanes, and garden
+/// - Dresses the town with 15 decor types, interior redwoods, and meadow wildflowers/boulders/shrubs
+/// - Stocks all 16 interactive 16x16 starter items cleanly on Ground floor cells
 /// - Keeps Population = 0 (zero NPCs; 100% AI-agent controlled)
 pub fn seed_classic_village(world: &mut World) {
-    let (vxi, vyi) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize - 2);
+    let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize + 1);
+    let seed = world.seed;
 
-    // 1. Clear organic elliptical meadow pockets around each building lot + the central Town Square,
-    //    leaving natural redwood groves between districts (Stardew-style town breathing room).
-    let clear_ellipse = |world: &mut World, cx: isize, cy: isize, rx: f32, ry: f32| {
-        let rx_i = rx.ceil() as isize;
-        let ry_i = ry.ceil() as isize;
-        for dy in -ry_i..=ry_i {
-            for dx in -rx_i..=rx_i {
-                let ex = dx as f32 / rx;
-                let ey = dy as f32 / ry;
-                if ex * ex + ey * ey > 1.0 {
-                    continue;
-                }
-                let nx = (cx + dx).clamp(2, WORLD_W as isize - 3) as usize;
-                let ny = (cy + dy).clamp(2, WORLD_H as isize - 3) as usize;
-                let idx = ny * WORLD_W + nx;
-                world.tiles[idx] = TileKind::Plains;
-                world.resource_hp[idx] = 0;
+    // 1. Clear a meadow for the town out of the redwoods: a rounded box with a ragged edge, and
+    //    a few thickets left standing in its outer reaches.
+    for y in 0..WORLD_H as isize {
+        for x in 0..WORLD_W as isize {
+            let u = ((x - (vx + 1)) as f32 / 72.0).abs();
+            let v = ((y - (vy + 2)) as f32 / 48.0).abs();
+            let r = u * u * u + v * v * v;
+            let edge = 0.82
+                + 0.36
+                    * crate::world::fbm(
+                        x as f32 * 0.09 + 5.0,
+                        y as f32 * 0.09 + 9.0,
+                        seed ^ 0x70_57EE,
+                    );
+            if r >= edge {
+                continue;
             }
+            let thicket = r > 0.50
+                && crate::world::fbm(
+                    x as f32 * 0.16 + 41.0,
+                    y as f32 * 0.16 + 3.0,
+                    seed ^ 0x6_80FE,
+                ) > 0.62;
+            let idx = y as usize * WORLD_W + x as usize;
+            let new = if thicket {
+                TileKind::Forest
+            } else {
+                TileKind::Plains
+            };
+            world.tiles[idx] = new;
+            world.resource_hp[idx] = new.initial_resource_charges();
         }
-    };
-    clear_ellipse(world, vxi + 1, vyi - 4, 11.0, 8.0);
-    for lot in &TOWN_PLAN {
-        let cx = vxi + lot.dx;
-        let cy = vyi + lot.dy - lot.footprint as isize;
-        let (rx, ry) = if lot.footprint >= 4 {
-            (9.5, 7.8)
-        } else {
-            (7.6, 6.4)
-        };
-        clear_ellipse(world, cx, cy, rx, ry);
+    }
+    for &(dx, dy) in &TOWN_TREES {
+        let (x, y) = (vx + dx, vy + dy);
+        if x >= 2 && y >= 2 && x < WORLD_W as isize - 2 && y < WORLD_H as isize - 2 {
+            let idx = y as usize * WORLD_W + x as usize;
+            world.tiles[idx] = TileKind::Forest;
+            world.resource_hp[idx] = TileKind::Forest.initial_resource_charges();
+        }
     }
 
-    // 2. Put up the 16 buildings.
+    // 2. Put up the 18 buildings.
     let mut placed: Vec<(&'static str, usize, usize)> = Vec::new();
     for lot in &TOWN_PLAN {
-        let x = (vxi + lot.dx).clamp(4, WORLD_W as isize - 5) as usize;
-        let y = (vyi + lot.dy).clamp(4, WORLD_H as isize - 5) as usize;
+        let x = (vx + lot.dx).clamp(4, WORLD_W as isize - 5) as usize;
+        let y = (vy + lot.dy).clamp(4, WORLD_H as isize - 5) as usize;
         let Ok(id) = world.place_custom_structure(
             "Village".to_string(),
             lot.name.to_string(),
@@ -1787,7 +2065,7 @@ pub fn seed_classic_village(world: &mut World) {
     }
     let home_of = |name: &str| placed.iter().find(|p| p.0 == name).map(|p| (p.1, p.2));
 
-    // 3. Stock the town venues with 10 interactive starter items.
+    // 3. Stock the town venues with all 16 interactive 16x16 starter items.
     if let Some((hx, hy)) = home_of("Redwood Coffee") {
         place_shop_item(world, hx, hy, 0.35, 0.40, "Hot Coffee", "food",
             "Freshly brewed village espresso", item_coffee_art(), "tool", "none");
@@ -1840,82 +2118,186 @@ pub fn seed_classic_village(world: &mut World) {
         place_shop_item(world, hx, hy, 0.83, 0.32, "Rose Bouquet", "gift",
             "Freshly cut roses from the Botanical Conservatory", item_bouquet_art(), "mascot", "none");
     }
-    if let Some((hx, hy)) = home_of("Craftsman House") {
+    if let Some((hx, hy)) = home_of("Lurve Mansion") {
         place_shop_item(world, hx, hy, 0.82, 0.30, "Cast Iron Skillet", "tool",
-            "Seasoned heirloom skillet from the Craftsman kitchen", item_skillet_art(), "tool", "none");
+            "Seasoned heirloom skillet from the Lurve Mansion kitchen", item_skillet_art(), "tool", "none");
     }
     if let Some((hx, hy)) = home_of("Yellow Cottage") {
         place_shop_item(world, hx, hy, 0.16, 0.30, "Berry Jam", "food",
             "Homemade blackberry jam jar from the Cottage kitchen", item_jam_art(), "mascot", "none");
     }
 
-    // 4. Road & footpath hierarchy:
-    //    - Main Highway (asphalt, 2 lanes): sweeps gently across downtown to both map edges
-    //    - South Country Road (asphalt, 2 lanes): branches south from downtown past the east side of residential grove
-    //    - Meandering packed DirtPath trails weaving through the hillside, residential grove, and campus
-    let main_y = vyi - 1; // rows 47..=48
-    let south_x = vxi + 11; // cols 91..=92 (clears Ranch House x1=86 & School x0=105)
-    paint_road_ew(world, vxi - 38, vxi + 44, main_y);
-    paint_highway(world, vxi - 39, main_y, -1);
-    paint_highway(world, vxi + 45, main_y, 1);
-    paint_south_country_road(world, south_x, main_y + 2);
+    // 4. Asphalt: the highway and the dealership's forecourt. Everything off the highway is
+    //    dirt, starting with Main Street, which runs from it down to the square.
+    let at = |dx: isize, dy: isize| (vx + dx, vy + dy);
+    let dirt = TileKind::Path;
+    paint_road_ew(world, 3, WORLD_W as isize - 4, vy + HIGHWAY_DY);
+    paint_rect(world, vx + 34, vy - 35, vx + 46, vy - 33, TileKind::Road);
+    paint_rect(world, vx + MAIN_STREET_DX, vy + HIGHWAY_DY + 2, vx + MAIN_STREET_DX + 1, vy - 11, dirt);
 
-    // Central Town Park plaza apron connecting directly to Main Street
-    paint_dirt_path_ew(world, vxi - 4, vxi + 5, main_y - 2);
-    paint_dirt_path_ew(world, vxi - 2, vxi + 3, main_y - 3);
+    // 5. The town square: a dirt ring round the lawn, and walks crossing it to the gazebo.
+    paint_rect(world, vx - 16, vy - 10, vx + 16, vy - 9, dirt);
+    paint_rect(world, vx - 16, vy + 10, vx + 16, vy + 11, dirt);
+    paint_rect(world, vx - 16, vy - 10, vx - 15, vy + 11, dirt);
+    paint_rect(world, vx + 15, vy - 10, vx + 16, vy + 11, dirt);
+    paint_rect(world, vx - 1, vy - 8, vx, vy - 5, dirt);
+    paint_rect(world, vx - 1, vy + 4, vx, vy + 9, dirt);
+    paint_rect(world, vx - 14, vy, vx - 5, vy + 1, dirt);
+    paint_rect(world, vx + 4, vy, vx + 14, vy + 1, dirt);
+    // Downtown walks: from the shop doors to the square or to Main Street, and the inn's.
+    paint_walk(world, dirt, &[at(-10, -12), at(-10, -11)]);
+    paint_walk(world, dirt, &[at(8, -12), at(8, -11)]);
+    paint_walk(world, dirt, &[at(-16, -24), at(-16, -22), at(-3, -22)]);
+    paint_walk(world, dirt, &[at(13, -23), at(13, -22), at(1, -22)]);
+    paint_walk(world, dirt, &[at(-28, 1), at(-28, 2), at(-18, 2)]);
 
-    // North Hillside winding trail: Main Street -> Water Tower & Community Church + ridge link
-    paint_winding_path(world, vxi - 22, main_y - 2, vxi - 24, vyi - 29, -3.5);
-    paint_winding_path(world, vxi + 10, main_y - 2, vxi + 10, vyi - 27, 3.2);
-    paint_winding_path(world, vxi - 23, vyi - 29, vxi + 9, vyi - 27, -2.8);
-
-    // Southwest Residential Grove meandering loop
-    paint_winding_path(world, vxi - 20, main_y + 2, vxi - 22, vyi + 16, -2.4);
-    paint_winding_path(world, vxi - 2, main_y + 2, vxi - 2, vyi + 18, 2.2);
-    paint_winding_path(world, vxi - 22, vyi + 16, vxi - 44, vyi + 23, 2.8);
-    paint_winding_path(world, vxi - 44, vyi + 23, vxi - 20, vyi + 34, -2.6);
-    paint_winding_path(world, vxi - 20, vyi + 34, vxi + 4, vyi + 36, 2.0);
-    paint_winding_path(world, vxi - 2, vyi + 18, vxi + 4, vyi + 36, -2.2);
-    paint_winding_path(world, vxi + 4, vyi + 36, south_x, vyi + 35, 1.4);
-    paint_winding_path(world, vxi - 22, vyi + 16, vxi - 2, vyi + 18, 1.6);
-
-    // Southeast Campus & Rec meandering trail
-    paint_winding_path(world, vxi + 28, main_y + 2, vxi + 29, vyi + 17, 2.4);
-    paint_winding_path(world, south_x + 1, vyi + 17, vxi + 29, vyi + 17, -1.6);
-    paint_winding_path(world, vxi + 29, vyi + 17, vxi + 46, vyi + 33, 3.0);
-    paint_winding_path(world, south_x + 1, vyi + 33, vxi + 46, vyi + 33, 2.2);
-
-    // Short connecting driveway / walkway straight off every building's south edge (`y + 1`)
-    for &(_, ux, uy) in &placed {
-        let (x, y) = (ux as isize, uy as isize);
-        let mut connected = false;
-        for step in 1..=14isize {
-            let ty = y + step;
-            if ty >= WORLD_H as isize - 1 {
-                break;
-            }
-            let t = world.tile(x as usize, ty as usize);
-            let tl = if x > 0 { world.tile((x - 1) as usize, ty as usize) } else { TileKind::Plains };
-            if matches!(t, TileKind::Road | TileKind::DirtPath)
-                || matches!(tl, TileKind::Road | TileKind::DirtPath)
-            {
-                connected = true;
-                break;
-            }
-            paint_dirt_tile(world, x - 1, ty);
-            paint_dirt_tile(world, x, ty);
-        }
-        if !connected {
-            paint_dirt_tile(world, x - 1, y + 1);
-            paint_dirt_tile(world, x, y + 1);
-        }
-    }
+    // 6. Winding dirt lanes between the square and everything round it, short straight walks
+    //    from the doors down to them, and trails that run on into the woods.
+    paint_lane(world, dirt, &[at(-1, 12), at(-1, 20), at(0, 26)], 1.3);
+    paint_lane(
+        world,
+        dirt,
+        &[at(0, 26), at(-9, 28), at(-19, 27), at(-29, 29), at(-37, 29), at(-46, 31), at(-52, 34), at(-57, 36)],
+        1.5,
+    );
+    paint_lane(
+        world,
+        dirt,
+        &[at(0, 26), at(9, 28), at(16, 27), at(26, 29), at(37, 27), at(47, 28), at(57, 26), at(66, 28), at(78, 25), at(92, 27)],
+        1.5,
+    );
+    paint_walk(world, dirt, &[at(-20, 20), at(-20, 26)]);
+    paint_walk(world, dirt, &[at(-37, 22), at(-37, 28)]);
+    paint_walk(world, dirt, &[at(15, 24), at(15, 26)]);
+    paint_walk(world, dirt, &[at(37, 20), at(37, 26)]);
+    paint_walk(world, dirt, &[at(57, 22), at(57, 25)]);
+    paint_walk(world, dirt, &[at(-59, 34), at(-56, 34)]);
+    paint_lane(world, dirt, &[at(-57, 36), at(-60, 44), at(-56, 52), at(-60, 62)], 1.1);
+    paint_walk(world, dirt, &[at(-35, -17), at(-35, -15)]);
+    paint_lane(world, dirt, &[at(-34, -14), at(-28, -12), at(-22, -11), at(-17, -9)], 1.3);
+    paint_lane(world, dirt, &[at(-34, -14), at(-43, -16), at(-52, -13), at(-62, -15), at(-76, -12)], 1.1);
+    paint_walk(world, dirt, &[at(25, 4), at(25, 6), at(17, 6)]);
+    paint_walk(world, dirt, &[at(35, -13), at(35, -11)]);
+    paint_lane(world, dirt, &[at(35, -10), at(28, -9), at(21, -8), at(17, -8)], 1.3);
+    paint_lane(world, dirt, &[at(17, 6), at(23, 8), at(27, 14), at(32, 20), at(36, 22)], 1.2);
+    paint_rect(world, vx - 32, vy - 35, vx - 22, vy - 33, dirt);
+    paint_rect(world, vx + 5, vy - 35, vx + 15, vy - 33, dirt);
+    paint_walk(world, dirt, &[at(-10, 29), at(-10, 32)]);
+    paint_rect(world, vx - 17, vy + 33, vx - 4, vy + 34, dirt);
+    paint_rect(world, vx - 16, vy + 35, vx - 5, vy + 40, TileKind::Farmland);
 
     clear_trees_around_roads_and_shops(world);
 
+    // 7. Decor
+    dress_the_town(world, vx, vy);
+
+    // 8. More redwoods
+    plant_town_redwoods(world, vx, vy);
+
+    // 9. Wildflowers, boulders, shrubs in open meadows
+    scatter_meadow_decor(world, vx, vy);
+
     world.events.clear();
     world.push_event(
-        "* Town founded — Redwood Valley stretches across 5 scenic districts, from the hillside Water Tower & Church to Main Street, the Residential Grove, School & Ball Field!"
+        "* Town founded — Main Street runs down from the highway to the town square and its park, with the Town Hall, the inn and the church round it and the gun shop out on the highway; the lane south of the square winds west past the houses to the old trailer and east to the school and the ball field!"
             .to_string(),
     );
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use crate::world::{TileKind, World, WorldGenConfig, WORLD_H, WORLD_W};
+
+    fn trees_in_town(world: &World) -> (usize, usize, usize) {
+        let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize + 1);
+        let (mut core, mut meadow, mut cells) = (0, 0, 0);
+        for cy in (0..WORLD_H as isize).step_by(2) {
+            for cx in (0..WORLD_W as isize).step_by(2) {
+                let (dx, dy) = (cx - vx, cy - vy);
+                if dx.abs() > 64 || dy.abs() > 42 {
+                    continue;
+                }
+                let tree = (0..2).any(|oy| {
+                    (0..2).any(|ox| world.tile((cx + ox) as usize, (cy + oy) as usize) == TileKind::Forest)
+                });
+                let in_core = dx.abs() <= 48 && dy.abs() <= 34;
+                if in_core {
+                    cells += 1;
+                }
+                if tree {
+                    meadow += 1;
+                    if in_core {
+                        core += 1;
+                    }
+                }
+            }
+        }
+        (core, cells, meadow)
+    }
+
+    #[test]
+    fn no_redwood_on_a_lot_or_over_a_street() {
+        for seed in [7u64, 11, 42, 1234, 99999, 31337] {
+            let w = World::generate_empty_with_config(seed, &WorldGenConfig::classic());
+            let lots: Vec<_> = w
+                .custom_structures
+                .iter()
+                .filter_map(|cs| {
+                    crate::world::custom_structure_tile_rect(cs.x, cs.y, cs.footprint)
+                        .map(|r| (cs.name.clone(), r))
+                })
+                .collect();
+            for y in 0..WORLD_H {
+                for x in 0..WORLD_W {
+                    if w.tile(x, y) != TileKind::Forest {
+                        continue;
+                    }
+                    for (name, (x0, y0, x1, y1)) in &lots {
+                        assert!(
+                            !(x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1),
+                            "seed {}: redwood on the {} lot at ({}, {})",
+                            seed,
+                            name,
+                            x,
+                            y
+                        );
+                    }
+                    for ny in y.saturating_sub(5)..=(y + 1).min(WORLD_H - 1) {
+                        for nx in x.saturating_sub(1)..=(x + 1).min(WORLD_W - 1) {
+                            assert_ne!(
+                                w.tile(nx, ny),
+                                TileKind::Road,
+                                "seed {}: redwood at ({}, {}) hangs over the street",
+                                seed,
+                                x,
+                                y
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trees_stay_where_the_map_put_them() {
+        let mut w = World::generate_empty_with_config(7, &WorldGenConfig::classic());
+        let count = |w: &World| (0..WORLD_W * WORLD_H).filter(|&i| w.tiles[i] == TileKind::Forest).count();
+        let before = count(&w);
+        for _ in 0..3000 {
+            w.tick();
+        }
+        assert_eq!(count(&w), before);
+    }
+
+    #[test]
+    fn the_middle_of_town_stays_open() {
+        for seed in [7u64, 11, 42, 1234, 99999] {
+            let w = World::generate_empty_with_config(seed, &WorldGenConfig::classic());
+            let (core, cells, _) = trees_in_town(&w);
+            let share = core as f32 / cells as f32;
+            assert!(share <= 0.11, "seed {}: {:.0}% of the middle of town is trees", seed, 100.0 * share);
+            assert!(core >= 40, "seed {}: only {} redwoods left in town", seed, core);
+        }
+    }
 }

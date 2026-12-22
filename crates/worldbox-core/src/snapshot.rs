@@ -2009,8 +2009,12 @@ fn tile_from_u8(v: u8) -> TileKind {
         18 => TileKind::Netherrack,
         19 => TileKind::Glowstone,
         20 => TileKind::Road,
-        21 => TileKind::DirtPath,
-        _ => TileKind::Plains,
+        21 => TileKind::Path,
+        v => TileKind::DECOR
+            .iter()
+            .copied()
+            .find(|&d| d as u8 == v)
+            .unwrap_or(TileKind::Plains),
     }
 }
 
@@ -2324,6 +2328,16 @@ pub fn b64_decode(input: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     use crate::agent::{parse_hhmm, validate_and_normalize_routine, ActionTarget, RoutineBlockInput};
+
+    #[test]
+    fn snapshot_keeps_every_town_decor_tile() {
+        let mut w = World::generate(7);
+        for (i, kind) in TileKind::DECOR.iter().enumerate() {
+            w.tiles[WORLD_W * 10 + 10 + i] = *kind;
+        }
+        let restored = World::from_snapshot_b64(&w.to_snapshot_b64()).expect("decode snapshot");
+        assert_eq!(restored.tiles, w.tiles);
+    }
 
     #[test]
     fn snapshot_roundtrip_is_lossless_and_compact() {

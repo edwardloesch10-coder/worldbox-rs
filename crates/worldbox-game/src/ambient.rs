@@ -402,14 +402,14 @@ pub fn setup_ambient_world(
     let us_flag_frames = build_big_american_flag_frames(&mut images);
     let dust_puff = build_soft_disc(&mut images, 6, [212, 196, 158], 130, true);
 
-    // 1. Slow-drifting soft cloud shadows gliding across the valley
+    // 1. Slow-drifting soft cloud shadows gliding across the 2400x1500 valley
     let cloud_specs: &[(f32, f32, f32, f32, f32, f32, usize)] = &[
-        (-620.0, 290.0, 310.0, 155.0, 13.5, -2.6, 0),
-        (-160.0, 110.0, 260.0, 130.0, 11.0, -2.2, 1),
-        (280.0, 320.0, 340.0, 170.0, 15.2, -3.1, 2),
-        (-420.0, -180.0, 280.0, 140.0, 12.4, -2.4, 1),
-        (120.0, -260.0, 320.0, 160.0, 14.0, -2.8, 0),
-        (560.0, -40.0, 250.0, 125.0, 11.8, -2.1, 2),
+        (-930.0, 435.0, 390.0, 195.0, 14.5, -2.8, 0),
+        (-240.0, 165.0, 325.0, 160.0, 11.8, -2.3, 1),
+        (420.0, 480.0, 420.0, 210.0, 16.0, -3.2, 2),
+        (-630.0, -270.0, 350.0, 175.0, 13.0, -2.5, 1),
+        (180.0, -390.0, 400.0, 200.0, 14.8, -2.9, 0),
+        (840.0, -60.0, 315.0, 155.0, 12.2, -2.2, 2),
     ];
     for (i, &(x, y, cw, ch, vx, vy, variant)) in cloud_specs.iter().enumerate() {
         commands.spawn((
@@ -431,12 +431,12 @@ pub fn setup_ambient_world(
 
     // 2. Ambient birds soaring across the redwood treeline
     let bird_specs: &[(f32, f32, f32, f32, f32, f32)] = &[
-        (-280.0, 210.0, 240.0, 95.0, 0.24, 0.2),
-        (-255.0, 224.0, 232.0, 90.0, 0.24, 0.35),
-        (290.0, 180.0, 260.0, 110.0, -0.21, 1.8),
-        (-180.0, -230.0, 280.0, 95.0, 0.22, 3.1),
-        (260.0, -210.0, 220.0, 105.0, -0.26, 4.4),
-        (40.0, 290.0, 340.0, 75.0, 0.19, 5.2),
+        (-420.0, 315.0, 360.0, 142.0, 0.24, 0.2),
+        (-382.0, 336.0, 348.0, 135.0, 0.24, 0.35),
+        (435.0, 270.0, 390.0, 165.0, -0.21, 1.8),
+        (-270.0, -345.0, 420.0, 142.0, 0.22, 3.1),
+        (390.0, -315.0, 330.0, 157.0, -0.26, 4.4),
+        (60.0, 435.0, 510.0, 112.0, 0.19, 5.2),
     ];
     for &(cx, cy, rx, ry, speed, phase) in bird_specs {
         let shadow_entity = commands
@@ -905,6 +905,43 @@ fn effects_for_building(name: &str, has_interior: bool) -> Vec<BuildingFxKind> {
             BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 1 },
             BuildingFxKind::ChimneySmoke { off_x: sx, off_y: sy, idx: 2 },
         ]
+    } else if low.contains("town hall") {
+        // TOWN HALL board at px (4..44, 19..26) + subtle window glow
+        let (gx, gy) = px_to_off(24.0, 22.5);
+        let (w1x, w1y) = px_to_off(8.5, 35.5);
+        let (w2x, w2y) = px_to_off(39.5, 35.5);
+        vec![
+            BuildingFxKind::BillboardGlimmer {
+                off_x: gx,
+                off_y: gy,
+                span_frac: 34.0 / 48.0,
+                height_frac: 6.5 / 48.0,
+                phase: 1.1,
+            },
+            BuildingFxKind::WarmGlow { off_x: w1x, off_y: w1y, base_w: 8.5, base_h: 10.0, phase: 0.6 },
+            BuildingFxKind::WarmGlow { off_x: w2x, off_y: w2y, base_w: 8.5, base_h: 10.0, phase: 2.2 },
+        ]
+    } else if low.contains("gun shop") {
+        // GUNS sign at px (7..41, 10..22)
+        let (gx, gy) = px_to_off(24.0, 16.0);
+        vec![BuildingFxKind::BillboardGlimmer {
+            off_x: gx,
+            off_y: gy,
+            span_frac: 28.0 / 48.0,
+            height_frac: 9.0 / 48.0,
+            phase: 2.6,
+        }]
+    } else if low.contains("mansion") {
+        // Two stone chimneys at px (9.5, 1.0) and (38.5, 1.0)
+        let (s1x, s1y) = px_to_off(9.5, 1.0);
+        let (s2x, s2y) = px_to_off(38.5, 1.0);
+        let (wx, wy) = px_to_off(24.0, 25.0);
+        vec![
+            BuildingFxKind::ChimneySmoke { off_x: s1x, off_y: s1y, idx: 0 },
+            BuildingFxKind::ChimneySmoke { off_x: s1x, off_y: s1y, idx: 1 },
+            BuildingFxKind::ChimneySmoke { off_x: s2x, off_y: s2y, idx: 2 },
+            BuildingFxKind::WarmGlow { off_x: wx, off_y: wy, base_w: 11.0, base_h: 8.0, phase: 0.9 },
+        ]
     } else if low.contains("ranch") || low.contains("trailer") || low.contains("church") {
         // No chimney on Ranch House (TV antenna), Old Trailer, or Community Church
         Vec::new()
@@ -1235,6 +1272,24 @@ fn indoor_effects_for_room(name: &str) -> Vec<IndoorFxKind> {
         vec![
             mote(66.0, 6.0, 1.8, 1.0, 1.0, 0.42, 0.6),
             mote(40.0, 10.0, -1.6, 0.9, 0.95, 0.36, 2.4),
+        ]
+    } else if low.contains("town hall") {
+        vec![
+            mote(9.0, 5.0, 1.4, 0.8, 0.95, 0.40, 0.5),
+            mote(33.5, 5.0, -1.2, 0.8, 0.95, 0.38, 1.8),
+            mote(65.0, 5.0, 1.3, 0.8, 0.95, 0.42, 3.1),
+        ]
+    } else if low.contains("gun shop") {
+        vec![
+            IndoorFxKind::HearthGlow { tx: 17.0, ty: 27.0, tw: 12.0, th: 7.0, phase: 0.9 },
+            mote(33.0, 5.0, 1.2, 0.7, 0.85, 0.38, 1.4),
+        ]
+    } else if low.contains("mansion") {
+        vec![
+            IndoorFxKind::HearthGlow { tx: 17.0, ty: 27.0, tw: 12.0, th: 7.0, phase: 0.4 },
+            mote(32.5, 5.0, 1.5, 0.9, 1.0, 0.40, 0.7),
+            mote(47.5, 5.0, -1.4, 0.9, 1.0, 0.44, 2.6),
+            mote(66.5, 5.0, -1.2, 0.8, 0.9, 0.38, 3.9),
         ]
     } else {
         Vec::new()

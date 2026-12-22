@@ -665,3 +665,105 @@ pub(super) fn build_baseball_field(render_pixels: bool) -> HiResRoom {
     bistro_set(&mut r, 66, 43, [246, 242, 234, 255], [52, 98, 168, 255]);
     r
 }
+
+pub(super) const TOWN_HALL_SPOTS: [(f32, f32, &str); 5] = [
+    (0.16, 0.28, "Checking deeds in the Town Records Archive"),
+    (0.50, 0.30, "Addressing the council chamber dais"),
+    (0.84, 0.28, "Meeting the mayor in the executive office"),
+    (0.24, 0.72, "Waiting in the marble civic gallery"),
+    (0.75, 0.72, "Reviewing permits at the clerk's counter"),
+];
+
+pub(super) fn build_town_hall(render_pixels: bool) -> HiResRoom {
+    let mut r = HiResRoom::new(render_pixels);
+    let pal = RoomPalette {
+        outline: [28, 30, 36, 255],
+        wall_top: [44, 68, 56, 255],
+        plaster: [238, 232, 218, 255],
+        plaster_hi: [250, 246, 234, 255],
+        wainscot_top: [148, 114, 72, 255],
+        wainscot_mid: [96, 70, 44, 255],
+        wainscot_dk: [58, 42, 26, 255],
+        trim: [226, 184, 78, 255],
+        mat_main: [44, 88, 68, 255],
+        mat_trim: [234, 198, 96, 255],
+    };
+    let oak = FloorStyle::Hardwood {
+        a: [152, 114, 72, 255],
+        b: [136, 100, 62, 255],
+        grain: [94, 68, 42, 255],
+    };
+    let marble = FloorStyle::CheckeredTile {
+        a: [236, 232, 224, 255],
+        b: [204, 198, 188, 255],
+        grout: [142, 138, 130, 255],
+    };
+    let chamber_carpet = FloorStyle::Carpet {
+        main: [42, 84, 64, 255],
+        pattern: [54, 104, 80, 255],
+        accent: [226, 188, 86, 255],
+    };
+
+    r.build_shell(&pal, marble);
+    r.fill_floor(1, 2, 24, 22, oak); // NW: Records Archive
+    r.fill_floor(26, 2, 28, 22, chamber_carpet); // N-Center: Council Chamber
+    r.fill_floor(55, 2, 24, 22, oak); // NE: Mayor's Office
+
+    r.draw_h_partition(1, 79, 24, &pal);
+    r.draw_v_partition(25, 2, 24, &pal);
+    r.draw_v_partition(54, 2, 24, &pal);
+    r.draw_v_partition(40, 26, 49, &pal);
+
+    r.carve_v_doorway(25, 11, 5, oak, &pal);
+    r.carve_v_doorway(54, 11, 5, oak, &pal);
+    r.carve_h_doorway(11, 24, 5, oak, &pal);
+    r.carve_h_doorway(31, 24, 5, chamber_carpet, &pal);
+    r.carve_h_doorway(43, 24, 5, chamber_carpet, &pal);
+    r.carve_h_doorway(63, 24, 5, oak, &pal);
+    r.carve_v_doorway(40, 35, 5, marble, &pal);
+
+    r.north_window(6, 0, 6, [224, 244, 255, 255], [168, 212, 244, 255], pal.wainscot_mid, pal.outline, [206, 234, 255, 34]);
+    r.north_window(30, 0, 7, [224, 244, 255, 255], [168, 212, 244, 255], pal.wainscot_mid, pal.outline, [206, 234, 255, 36]);
+    r.north_window(43, 0, 7, [224, 244, 255, 255], [168, 212, 244, 255], pal.wainscot_mid, pal.outline, [206, 234, 255, 36]);
+    r.north_window(62, 0, 6, [224, 244, 255, 255], [168, 212, 244, 255], pal.wainscot_mid, pal.outline, [206, 234, 255, 34]);
+    r.room_plaque(37, 0, 6, pal.outline, [38, 62, 48, 255], pal.trim, [246, 224, 134, 255]);
+
+    // NW: Town Records Archive
+    bookshelf(&mut r, 3, 5, 8);
+    bookshelf(&mut r, 14, 5, 8);
+    bookshelf(&mut r, 3, 15, 8);
+    office_desk(&mut r, 15, 16, true);
+    potted_plant(&mut r, 22, 4, true);
+
+    // N-Center: Council Chamber & Dais
+    service_counter_h(&mut r, 30, 5, 20, [142, 96, 56, 255], [84, 54, 34, 255], pal.trim);
+    banquet_table(&mut r, 31, 12, 18, 3, [118, 76, 44, 255], [244, 238, 222, 255], false);
+    park_bench(&mut r, 29, 18, 8);
+    park_bench(&mut r, 43, 18, 8);
+
+    // NE: Mayor's Office
+    ornate_rug(&mut r, 58, 7, 17, 11, [44, 88, 68, 255], pal.trim, [68, 124, 96, 255], [244, 236, 212, 255]);
+    office_desk(&mut r, 63, 6, true);
+    bookshelf(&mut r, 72, 5, 6);
+    armchair(&mut r, 59, 15, [132, 54, 46, 255], [164, 72, 62, 255], [88, 34, 30, 255]);
+    armchair(&mut r, 70, 15, [132, 54, 46, 255], [164, 72, 62, 255], [88, 34, 30, 255]);
+    potted_plant(&mut r, 75, 19, true);
+
+    // SW: Marble Civic Gallery & Waiting Hall
+    ornate_rug(&mut r, 8, 30, 22, 12, [44, 86, 68, 255], pal.trim, [66, 120, 96, 255], [244, 238, 220, 255]);
+    park_bench(&mut r, 6, 30, 10);
+    park_bench(&mut r, 6, 40, 10);
+    park_bench(&mut r, 22, 30, 10);
+    park_bench(&mut r, 22, 40, 10);
+    grandfather_clock(&mut r, 36, 28);
+    potted_plant(&mut r, 35, 44, true);
+
+    // SE: Permit Counter & Town Map Room
+    service_counter_h(&mut r, 46, 29, 20, [238, 232, 218, 255], [46, 86, 68, 255], pal.trim);
+    cash_register(&mut r, 54, 29);
+    banquet_table(&mut r, 47, 39, 14, 4, [118, 76, 44, 255], [76, 118, 92, 255], false);
+    bookshelf(&mut r, 71, 29, 6);
+    office_desk(&mut r, 67, 42, true);
+    potted_plant(&mut r, 76, 44, true);
+    r
+}

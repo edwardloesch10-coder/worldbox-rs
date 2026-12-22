@@ -7,14 +7,16 @@ use worldbox_core::{AttackAnimKind, BuildingKind, TileKind, WORLD_H, WORLD_W};
 use crate::pixel_art::{self, is_animated_tile};
 use crate::SandboxRes;
 
-pub const PX_PER_TILE: usize = pixel_art::PX_PER_TILE; // 16x16 per tile (2560x1600 total)
-pub const WORLD_SPRITE_W: f32 = 1600.0;
-pub const WORLD_SPRITE_H: f32 = 1000.0;
+pub const PX_PER_TILE: usize = pixel_art::PX_PER_TILE; // 16x16 per tile (3840x2400 total)
+pub const WORLD_SPRITE_W: f32 = WORLD_W as f32 * 10.0; // 2400.0
+pub const WORLD_SPRITE_H: f32 = WORLD_H as f32 * 10.0; // 1500.0
 
-const CHUNK_COLS: usize = 8;
-const CHUNK_ROWS: usize = 4;
-const CHUNK_TILES_W: usize = WORLD_W / CHUNK_COLS; // 20 tiles
-const CHUNK_TILES_H: usize = WORLD_H / CHUNK_ROWS; // 25 tiles
+const CHUNK_TILES_W: usize = 20;
+const CHUNK_TILES_H: usize = 25;
+const CHUNK_COLS: usize = WORLD_W / CHUNK_TILES_W; // 12
+const CHUNK_ROWS: usize = WORLD_H / CHUNK_TILES_H; // 6
+const _: () = assert!(CHUNK_COLS * CHUNK_TILES_W == WORLD_W);
+const _: () = assert!(CHUNK_ROWS * CHUNK_TILES_H == WORLD_H);
 const CHUNK_PX_W: usize = CHUNK_TILES_W * PX_PER_TILE; // 320 px
 const CHUNK_PX_H: usize = CHUNK_TILES_H * PX_PER_TILE; // 400 px
 const CHUNK_WORLD_W: f32 = WORLD_SPRITE_W / CHUNK_COLS as f32; // 200.0
@@ -29,7 +31,7 @@ pub struct TileSig {
     pub on_fire: bool,
     pub border_mask: u8,
     pub wall_mask: u8,
-    /// Road markings, see `road_mask_at`.
+    /// Road markings, path edge mask, or decor neighbour mask.
     pub road_mask: u8,
 }
 
@@ -91,33 +93,71 @@ fn road_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
     m
 }
 
-/// Edge mask for a DirtPath tile using the same edge bits as `road_mask_at`:
-/// bits 4-7 = exposed top / bottom / left / right edge (adjacent tile is neither DirtPath nor Road).
-fn path_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
-    let conn = |dx: isize, dy: isize| -> bool {
-        let nx = x as isize + dx;
-        let ny = y as isize + dy;
+/// Which sides of a dirt path meet other ground (not dirt path or road):
+/// bits 0-3 = top / bottom / left / right; bits 4-7 = the four outer corners.
+fn path_edge_mask_at(world: &worldbox_core::World, x: usize, y: usize) -> u8 {
+    let joined = |dx: isize, dy: isize| -> bool {
+        let (nx, ny) = (x as isize + dx, y as isize + dy);
         nx >= 0
             && ny >= 0
             && (nx as usize) < WORLD_W
             && (ny as usize) < WORLD_H
             && matches!(
                 world.tiles[ny as usize * WORLD_W + nx as usize],
-                TileKind::DirtPath | TileKind::Road
+                TileKind::Path | TileKind::Road
             )
     };
     let mut m = 0u8;
-    if !conn(0, -1) {
+    if !joined(0, -1) {
+        m |= 1;
+    }
+    if !joined(0, 1) {
+        m |= 2;
+    }
+    if !joined(-1, 0) {
+        m |= 4;
+    }
+    if !joined(1, 0) {
+        m |= 8;
+    }
+    if !joined(-1, -1) {
         m |= 16;
     }
-    if !conn(0, 1) {
+    if !joined(1, -1) {
         m |= 32;
     }
-    if !conn(-1, 0) {
+    if !joined(-1, 1) {
         m |= 64;
     }
-    if !conn(1, 0) {
+    if !joined(1, 1) {
         m |= 128;
+    }
+    m
+}
+
+/// Which sides of a tile meet another tile of the same kind (for edging flower beds and
+/// joining picket fences): bit 0 = top, 1 = bottom, 2 = left, 3 = right.
+fn same_kind_mask_at(world: &worldbox_core::World, x: usize, y: usize, kind: TileKind) -> u8 {
+    let same = |dx: isize, dy: isize| -> bool {
+        let (nx, ny) = (x as isize + dx, y as isize + dy);
+        nx >= 0
+            && ny >= 0
+            && (nx as usize) < WORLD_W
+            && (ny as usize) < WORLD_H
+            && world.tiles[ny as usize * WORLD_W + nx as usize] == kind
+    };
+    let mut m = 0u8;
+    if same(0, -1) {
+        m |= 1;
+    }
+    if same(0, 1) {
+        m |= 2;
+    }
+    if same(-1, 0) {
+        m |= 4;
+    }
+    if same(1, 0) {
+        m |= 8;
     }
     m
 }
@@ -271,7 +311,8 @@ fn compute_tile_sig(
     };
     let road_mask = match tile {
         TileKind::Road => road_mask_at(world, x, y),
-        TileKind::DirtPath => path_mask_at(world, x, y),
+        TileKind::Path => path_edge_mask_at(world, x, y),
+        TileKind::FlowerBed | TileKind::PicketFence => same_kind_mask_at(world, x, y, tile),
         _ => 0,
     };
     TileSig {

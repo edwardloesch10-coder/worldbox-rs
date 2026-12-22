@@ -23,6 +23,29 @@ const TEXT_MAIN: Color = Color::srgb(0.965, 0.968, 0.975); // bright foreground
 const TEXT_MUTED: Color = Color::srgb(0.75, 0.77, 0.80); // readable muted gray
 const TEXT_DARK: Color = Color::srgb(0.11, 0.115, 0.125); // dark text on white active buttons
 
+// World Chat: a near-solid panel so the map doesn't show through the words, and cards a
+// shade lighter so each message stands apart from the next.
+const CHAT_PANEL_BG: Color = Color::srgba(0.105, 0.110, 0.122, 0.97);
+const CHAT_CARD_BG: Color = Color::srgba(1.0, 1.0, 1.0, 0.055);
+const CHAT_TIME: Color = Color::srgb(0.58, 0.60, 0.64);
+const CHAT_NAME_COLOURS: [Color; 8] = [
+    Color::srgb(1.00, 0.78, 0.40), // amber
+    Color::srgb(0.55, 0.85, 1.00), // sky
+    Color::srgb(0.62, 0.92, 0.55), // leaf
+    Color::srgb(1.00, 0.62, 0.62), // rose
+    Color::srgb(0.80, 0.68, 1.00), // lilac
+    Color::srgb(0.45, 0.92, 0.85), // teal
+    Color::srgb(1.00, 0.70, 0.90), // pink
+    Color::srgb(0.95, 0.90, 0.50), // straw
+];
+
+fn chat_name_colour(name: &str) -> Color {
+    let h = name
+        .bytes()
+        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    CHAT_NAME_COLOURS[(h as usize) % CHAT_NAME_COLOURS.len()]
+}
+
 const MC_SLOT_BG: Color = Color::srgba(0.115, 0.122, 0.142, 0.96);
 const MC_SLOT_BORDER: Color = Color::srgba(0.34, 0.36, 0.42, 0.95);
 const MC_SLOT_ACTIVE_BORDER: Color = Color::srgb(1.0, 0.82, 0.36);
@@ -32,6 +55,24 @@ pub struct HudStatsText;
 
 #[derive(Component)]
 pub struct ChatLogText;
+
+#[derive(Component)]
+pub struct ChatScroll;
+
+#[derive(Component)]
+pub struct ChatPanel;
+
+#[derive(Component)]
+pub struct ChatBody;
+
+#[derive(Component)]
+pub struct ChatTrack;
+
+#[derive(Component)]
+pub struct ChatThumb;
+
+#[derive(Component)]
+pub struct ChatBtnLabel(pub UiAction);
 
 #[derive(Component)]
 pub struct InspectorPanel;
@@ -137,6 +178,8 @@ pub enum UiAction {
     InspectResidentInHome,
     ToggleUnitInsideHome,
     CloseHomeCutaway,
+    ChatMinimize,
+    ChatEnlarge,
 }
 
 pub fn setup_ui(mut commands: Commands) {
@@ -288,48 +331,120 @@ pub fn setup_ui(mut commands: Commands) {
                 ..default()
             })
             .with_children(|mid| {
-                // Left column: World Log + Live LLM Villager Chat
+                // Left column: Scrollable World Chat panel
                 mid.spawn((
                     CollapsiblePanel(UiSection::Chat),
                     Node {
                         flex_direction: FlexDirection::Column,
                         row_gap: Val::Px(8.0),
-                        max_width: Val::Px(340.0),
+                        max_width: Val::Vw(92.0),
                         ..default()
                     },
                 ))
                 .with_children(|left_col| {
                     left_col
                         .spawn((
+                            ChatPanel,
                             Node {
+                                width: Val::Px(400.0),
+                                max_width: Val::Vw(92.0),
                                 flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(4.0),
+                                row_gap: Val::Px(6.0),
                                 padding: UiRect::axes(Val::Px(12.0), Val::Px(9.0)),
                                 border: UiRect::all(Val::Px(1.0)),
                                 ..default()
                             },
-                            BackgroundColor(BG_PANEL),
+                            BackgroundColor(CHAT_PANEL_BG),
                             BorderColor(BORDER_SUBTLE),
                             BorderRadius::all(Val::Px(8.0)),
+                            bevy::ui::RelativeCursorPosition::default(),
                         ))
                         .with_children(|chat_box| {
-                            chat_box.spawn((
-                                Text::new("WORLD CHAT"),
-                                TextFont {
-                                    font_size: 10.5,
+                            chat_box
+                                .spawn(Node {
+                                    flex_direction: FlexDirection::Row,
+                                    align_items: AlignItems::Center,
+                                    column_gap: Val::Px(6.0),
                                     ..default()
-                                },
-                                TextColor(TEXT_MUTED),
-                            ));
-                            chat_box.spawn((
-                                ChatLogText,
-                                Text::new("Listening to nearby civilians..."),
-                                TextFont {
-                                    font_size: 11.5,
-                                    ..default()
-                                },
-                                TextColor(TEXT_MAIN),
-                            ));
+                                })
+                                .with_children(|bar| {
+                                    bar.spawn((
+                                        Text::new("WORLD CHAT"),
+                                        TextFont {
+                                            font_size: 10.5,
+                                            ..default()
+                                        },
+                                        TextColor(TEXT_MUTED),
+                                        Node {
+                                            flex_grow: 1.0,
+                                            margin: UiRect::right(Val::Px(10.0)),
+                                            ..default()
+                                        },
+                                    ));
+                                    spawn_chat_btn(bar, "Minimize", UiAction::ChatMinimize);
+                                    spawn_chat_btn(bar, "Enlarge", UiAction::ChatEnlarge);
+                                });
+                            chat_box
+                                .spawn((
+                                    ChatBody,
+                                    Node {
+                                        flex_direction: FlexDirection::Row,
+                                        column_gap: Val::Px(6.0),
+                                        height: Val::Px(220.0),
+                                        ..default()
+                                    },
+                                ))
+                                .with_children(|body| {
+                                    body.spawn((
+                                        ChatScroll,
+                                        Node {
+                                            flex_direction: FlexDirection::Column,
+                                            flex_grow: 1.0,
+                                            height: Val::Percent(100.0),
+                                            overflow: Overflow::scroll_y(),
+                                            ..default()
+                                        },
+                                        ScrollPosition::default(),
+                                    ))
+                                    .with_children(|scroll| {
+                                        scroll.spawn((
+                                            ChatLogText,
+                                            Node {
+                                                flex_direction: FlexDirection::Column,
+                                                row_gap: Val::Px(6.0),
+                                                padding: UiRect::right(Val::Px(2.0)),
+                                                ..default()
+                                            },
+                                        ));
+                                    });
+                                    body.spawn((
+                                        ChatTrack,
+                                        Node {
+                                            width: Val::Px(8.0),
+                                            height: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.07)),
+                                        BorderRadius::all(Val::Px(4.0)),
+                                        bevy::ui::RelativeCursorPosition::default(),
+                                    ))
+                                    .with_children(|track| {
+                                        track.spawn((
+                                            ChatThumb,
+                                            Node {
+                                                position_type: PositionType::Absolute,
+                                                left: Val::Px(0.0),
+                                                width: Val::Percent(100.0),
+                                                top: Val::Px(0.0),
+                                                height: Val::Px(40.0),
+                                                ..default()
+                                            },
+                                            BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.45)),
+                                            BorderRadius::all(Val::Px(4.0)),
+                                        ));
+                                    });
+                                });
                         });
                 });
 
@@ -759,8 +874,9 @@ pub fn setup_ui(mut commands: Commands) {
                     position_type: PositionType::Absolute,
                     top: Val::Px(56.0),
                     left: Val::Percent(50.0),
-                    margin: UiRect::left(Val::Px(-185.0)),
-                    width: Val::Px(370.0),
+                    margin: UiRect::left(Val::Px(-260.0)),
+                    width: Val::Px(520.0),
+                    max_width: Val::Vw(92.0),
                     padding: UiRect::axes(Val::Px(14.0), Val::Px(7.0)),
                     flex_direction: FlexDirection::Row,
                     justify_content: JustifyContent::SpaceBetween,
@@ -813,6 +929,36 @@ fn spawn_power_row(parent: &mut ChildBuilder, tab: PowerTab, powers: &[GodPower]
             for &p in powers {
                 spawn_btn(row, p.label(), UiAction::SelectPower(p));
             }
+        });
+}
+
+/// A small button on the World Chat's title bar; its label flips with the panel's state.
+pub(crate) fn spawn_chat_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
+    parent
+        .spawn((
+            Button,
+            action,
+            Node {
+                padding: UiRect::axes(Val::Px(7.0), Val::Px(2.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(BG_BTN),
+            BorderColor(BORDER_SUBTLE),
+            BorderRadius::all(Val::Px(5.0)),
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                ChatBtnLabel(action),
+                Text::new(label),
+                TextFont {
+                    font_size: 10.0,
+                    ..default()
+                },
+                TextColor(TEXT_MAIN),
+            ));
         });
 }
 
@@ -1046,6 +1192,13 @@ pub fn handle_ui_buttons(
             UiAction::CloseHomeCutaway => {
                 sandbox.selected_home = None;
             }
+            UiAction::ChatMinimize => {
+                sandbox.chat_minimized = !sandbox.chat_minimized;
+            }
+            UiAction::ChatEnlarge => {
+                sandbox.chat_minimized = false;
+                sandbox.chat_enlarged = !sandbox.chat_enlarged;
+            }
         }
     }
 }
@@ -1064,7 +1217,7 @@ pub fn sync_hud(
             Without<InspectorActionBtnText>,
         ),
     >,
-    mut chat_log_q: Query<
+    mut _chat_log_q: Query<
         &mut Text,
         (
             With<ChatLogText>,
@@ -1188,31 +1341,7 @@ pub fn sync_hud(
         );
     }
 
-    // Update Authoritative World Chat Log (persisted cloud chat from AI agents, consistent across reloads)
-    if let Ok(mut text) = chat_log_q.get_single_mut() {
-        if world.chat_messages.is_empty() {
-            **text = "* Waiting for AI agents to chat...".to_string();
-        } else {
-            let lines: Vec<String> = world
-                .chat_messages
-                .iter()
-                .rev()
-                .take(6)
-                .rev()
-                .map(|m| {
-                    if m.target_name.is_empty() {
-                        format!("[{}] {}: \"{}\"", m.clock_hhmm, m.speaker_name, m.text)
-                    } else {
-                        format!(
-                            "[{}] {} -> {}: \"{}\"",
-                            m.clock_hhmm, m.speaker_name, m.target_name, m.text
-                        )
-                    }
-                })
-                .collect();
-            **text = lines.join("\n");
-        }
-    }
+    // World Chat is rendered as scrollable cards by `build_world_chat`.
 
     // Update Inspector Panel & all collapsible UI sections
     let has_selection = sandbox.selected_dragon.is_some()
@@ -1570,7 +1699,9 @@ pub fn sync_hud(
             UiAction::TogglePeekHomes => sandbox.peek_all_homes,
             UiAction::InspectResidentInHome
             | UiAction::ToggleUnitInsideHome
-            | UiAction::CloseHomeCutaway => false,
+            | UiAction::CloseHomeCutaway
+            | UiAction::ChatMinimize
+            | UiAction::ChatEnlarge => false,
         };
 
         if active {
@@ -1614,7 +1745,19 @@ pub fn sync_zoom_label(
                         .name()
                         .to_uppercase()
                 };
-                **btxt = format!("INSIDE: {}", label);
+                let inside_names: Vec<&str> = sandbox
+                    .world
+                    .units
+                    .iter()
+                    .filter(|u| u.inside_home == Some((hx, hy)))
+                    .map(|u| u.name.as_str())
+                    .collect();
+                let who = if inside_names.is_empty() {
+                    "Empty".to_string()
+                } else {
+                    inside_names.join(", ")
+                };
+                **btxt = format!("{} — {}", label, who);
             }
         } else {
             *vis = Visibility::Hidden;
@@ -1991,6 +2134,264 @@ pub fn sync_minecraft_inventory(
             **cap = "Empty — drag items between Hand (1x1) and Inventory (4x4)".to_string();
         } else {
             **cap = "Click & drag items between Hand (1x1) and Inventory (4x4)".to_string();
+        }
+    }
+}
+
+/// Builds the World Chat's message cards from the world's chat whenever a new message comes in:
+/// who's talking (in their own colour), who to, and when, on a top line; what they said below.
+pub fn build_world_chat(
+    mut commands: Commands,
+    sandbox: Res<SandboxRes>,
+    log_q: Query<Entity, With<ChatLogText>>,
+    mut shown: Local<Option<(usize, u32)>>,
+) {
+    let msgs = &sandbox.world.chat_messages;
+    let now = (msgs.len(), msgs.last().map(|m| m.id).unwrap_or(0));
+    if *shown == Some(now) {
+        return;
+    }
+    let Ok(log) = log_q.get_single() else {
+        return;
+    };
+    *shown = Some(now);
+    commands.entity(log).despawn_descendants();
+    commands.entity(log).with_children(|list| {
+        if msgs.is_empty() {
+            list.spawn((
+                Text::new("Waiting for the townspeople to talk..."),
+                TextFont {
+                    font_size: 13.0,
+                    ..default()
+                },
+                TextColor(TEXT_MUTED),
+            ));
+            return;
+        }
+        for m in msgs.iter() {
+            let colour = chat_name_colour(&m.speaker_name);
+            list.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(3.0),
+                    padding: UiRect {
+                        left: Val::Px(9.0),
+                        right: Val::Px(8.0),
+                        top: Val::Px(6.0),
+                        bottom: Val::Px(7.0),
+                    },
+                    border: UiRect::left(Val::Px(3.0)),
+                    ..default()
+                },
+                BackgroundColor(CHAT_CARD_BG),
+                BorderColor(colour),
+                BorderRadius::all(Val::Px(5.0)),
+            ))
+            .with_children(|card| {
+                card.spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    justify_content: JustifyContent::SpaceBetween,
+                    align_items: AlignItems::Center,
+                    column_gap: Val::Px(8.0),
+                    ..default()
+                })
+                .with_children(|top| {
+                    top.spawn((
+                        Text::new(m.speaker_name.clone()),
+                        TextFont {
+                            font_size: 12.5,
+                            ..default()
+                        },
+                        TextColor(colour),
+                    ))
+                    .with_children(|t| {
+                        if !m.target_name.is_empty() {
+                            t.spawn((
+                                TextSpan::new(" to "),
+                                TextFont {
+                                    font_size: 12.0,
+                                    ..default()
+                                },
+                                TextColor(CHAT_TIME),
+                            ));
+                            t.spawn((
+                                TextSpan::new(m.target_name.clone()),
+                                TextFont {
+                                    font_size: 12.5,
+                                    ..default()
+                                },
+                                TextColor(chat_name_colour(&m.target_name)),
+                            ));
+                        }
+                    });
+                    top.spawn((
+                        Text::new(m.clock_hhmm.clone()),
+                        TextFont {
+                            font_size: 11.0,
+                            ..default()
+                        },
+                        TextColor(CHAT_TIME),
+                    ));
+                });
+                card.spawn((
+                    Text::new(m.text.clone()),
+                    TextFont {
+                        font_size: 14.0,
+                        ..default()
+                    },
+                    TextColor(TEXT_MAIN),
+                    TextLayout::new_with_linebreak(LineBreak::WordBoundary),
+                ));
+            });
+        }
+    });
+}
+
+/// Sizes the World Chat for its state (minimized, normal, enlarged) and flips the buttons' labels.
+#[allow(clippy::type_complexity)]
+pub fn layout_world_chat(
+    sandbox: Res<SandboxRes>,
+    mut panel_q: Query<&mut Node, (With<ChatPanel>, Without<ChatBody>)>,
+    mut body_q: Query<&mut Node, (With<ChatBody>, Without<ChatPanel>)>,
+    mut label_q: Query<(&mut Text, &ChatBtnLabel)>,
+) {
+    let (width, height) = if sandbox.chat_enlarged {
+        (Val::Px(640.0), Val::Vh(70.0))
+    } else {
+        (Val::Px(400.0), Val::Px(260.0))
+    };
+    let display = if sandbox.chat_minimized {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut node in panel_q.iter_mut() {
+        let w = if sandbox.chat_minimized {
+            Val::Auto
+        } else {
+            width
+        };
+        if node.width != w {
+            node.width = w;
+        }
+    }
+    for mut node in body_q.iter_mut() {
+        if node.height != height {
+            node.height = height;
+        }
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    for (mut text, label) in label_q.iter_mut() {
+        let want = match label.0 {
+            UiAction::ChatMinimize if sandbox.chat_minimized => "Open",
+            UiAction::ChatMinimize => "Minimize",
+            UiAction::ChatEnlarge if sandbox.chat_enlarged && !sandbox.chat_minimized => "Shrink",
+            UiAction::ChatEnlarge => "Enlarge",
+            _ => continue,
+        };
+        if text.0 != want {
+            text.0 = want.to_string();
+        }
+    }
+}
+
+/// Scrolls the World Chat with the wheel/trackpad while hovered, or by dragging the scrollbar.
+/// While hovered (or dragging), the map leaves the wheel and clicks alone.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn scroll_world_chat(
+    mut wheel: EventReader<bevy::input::mouse::MouseWheel>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    panel_q: Query<&bevy::ui::RelativeCursorPosition, With<ChatPanel>>,
+    track_q: Query<&bevy::ui::RelativeCursorPosition, With<ChatTrack>>,
+    mut scroll_q: Query<(&mut ScrollPosition, &ComputedNode), With<ChatScroll>>,
+    text_q: Query<&ComputedNode, (With<ChatLogText>, Without<ChatScroll>)>,
+    mut thumb_q: Query<&mut Node, With<ChatThumb>>,
+    mut sandbox: ResMut<SandboxRes>,
+    mut reading_back: Local<bool>,
+    mut dragging: Local<bool>,
+    mut press_on_chat: Local<bool>,
+) {
+    let open = sandbox.show_chat && !sandbox.chat_minimized;
+    let over_panel = sandbox.show_chat && panel_q.iter().any(|r| r.mouse_over());
+    let track = track_q.get_single().ok().copied().unwrap_or_default();
+    if !open || !mouse.pressed(MouseButton::Left) {
+        *dragging = false;
+    } else if mouse.just_pressed(MouseButton::Left) && track.mouse_over() {
+        *dragging = true;
+    }
+    if mouse.just_pressed(MouseButton::Left) && over_panel {
+        *press_on_chat = true;
+    }
+    sandbox.pointer_over_chat = over_panel || *dragging || *press_on_chat;
+    if !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left) {
+        *press_on_chat = false;
+    }
+    let (Ok((mut scroll, view)), Ok(text)) = (scroll_q.get_single_mut(), text_q.get_single())
+    else {
+        wheel.clear();
+        return;
+    };
+    if !open {
+        wheel.clear();
+        return;
+    }
+    let k = view.inverse_scale_factor();
+    let view_h = view.size().y * k;
+    let text_h = text.size().y * k;
+    let max = (text_h - view_h).max(0.0);
+    let mut dy = 0.0f32;
+    for ev in wheel.read() {
+        if over_panel {
+            dy += match ev.unit {
+                bevy::input::mouse::MouseScrollUnit::Line => ev.y * 24.0,
+                bevy::input::mouse::MouseScrollUnit::Pixel => ev.y,
+            };
+        }
+    }
+    let thumb_h = if text_h > 0.0 {
+        (view_h * view_h / text_h).clamp(24.0_f32.min(view_h), view_h)
+    } else {
+        view_h
+    };
+    let mut offset = scroll.offset_y.clamp(0.0, max);
+    let mut moved = false;
+    if dy != 0.0 {
+        offset = (offset - dy).clamp(0.0, max);
+        moved = true;
+    }
+    if *dragging && max > 0.0 {
+        if let Some(p) = track.normalized {
+            let room = (view_h - thumb_h).max(1.0);
+            let t = ((p.y * view_h - thumb_h / 2.0) / room).clamp(0.0, 1.0);
+            offset = t * max;
+            moved = true;
+        }
+    }
+    if moved {
+        *reading_back = offset < max - 2.0;
+    }
+    if !*reading_back {
+        offset = max;
+    }
+    if scroll.offset_y != offset {
+        scroll.offset_y = offset;
+    }
+    if let Ok(mut thumb) = thumb_q.get_single_mut() {
+        let (top, h, display) = if max > 0.5 {
+            (offset / max * (view_h - thumb_h), thumb_h, Display::Flex)
+        } else {
+            (0.0, view_h, Display::None)
+        };
+        if thumb.top != Val::Px(top) {
+            thumb.top = Val::Px(top);
+        }
+        if thumb.height != Val::Px(h) {
+            thumb.height = Val::Px(h);
+        }
+        if thumb.display != display {
+            thumb.display = display;
         }
     }
 }

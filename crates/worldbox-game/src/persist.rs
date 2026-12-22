@@ -525,7 +525,7 @@ pub fn poll_authoritative_frame(
         let theme_line = lines.next().unwrap_or("").trim();
 
         if !state_b64.is_empty() {
-            if let Ok((world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
+            if let Ok((mut world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
                 let new_seed = world.seed;
                 let unit_count = world.units.len();
                 let snap_tick = world.tick_count;
@@ -536,6 +536,17 @@ pub fn poll_authoritative_frame(
                     persist.playout_initialized = false;
                 } else {
                     persist.latest_auth_tick = persist.latest_auth_tick.max(snap_tick);
+                    // Preserve client-known indoor positions if this full frame didn't change the world seed
+                    if sandbox.world.seed == new_seed {
+                        for incoming in &mut world.units {
+                            if let Some(prev) = sandbox.world.units.iter().find(|u| u.id == incoming.id) {
+                                if prev.inside_home.is_some() && incoming.inside_home == prev.inside_home {
+                                    incoming.home_room_x = prev.home_room_x;
+                                    incoming.home_room_y = prev.home_room_y;
+                                }
+                            }
+                        }
+                    }
                 }
                 for u in &world.units {
                     persist.push_unit_sample(
@@ -598,6 +609,9 @@ pub fn poll_authoritative_frame(
             if let Some(header) = lines.next() {
                 let mut hp = header.split('\t');
                 if let Some(tick) = hp.next().and_then(|s| s.parse::<u64>().ok()) {
+                    if tick < sandbox.world.tick_count {
+                        continue;
+                    }
                     frame_tick = tick;
                     if tick >= sandbox.world.tick_count {
                         sandbox.world.tick_count = tick;
