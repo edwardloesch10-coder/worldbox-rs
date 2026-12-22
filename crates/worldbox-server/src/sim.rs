@@ -530,6 +530,10 @@ impl WorldRuntime {
 
         runtime.seed_town_residents().await;
         runtime.sync_from_db().await;
+        {
+            let mut world = runtime.world.write().await;
+            ensure_all_units_inside_building(&mut world);
+        }
         if needs_initial_save {
             runtime.flush_snapshot(true).await;
         }
@@ -984,6 +988,7 @@ impl WorldRuntime {
             Some((rec.home_x.max(1) as usize, rec.home_y.max(1) as usize)),
             vec![],
         )?;
+        ensure_all_units_inside_building(&mut world);
         Ok((agent.unit_id, agent.home.0, agent.home.1))
     }
 
@@ -1092,6 +1097,8 @@ impl WorldRuntime {
                     residents::town_talk(&mut world, &sched, &mut talk);
                 }
             }
+
+            ensure_all_units_inside_building(&mut world);
 
             // Match browser simulation pace: 20 ticks/sec at 1x (= 2 ticks per 100ms step)
             let ticks_to_run = if world.victory.is_some() {
@@ -1572,4 +1579,61 @@ fn compute_motion_fp(world: &World) -> u64 {
     }
     h.finish()
 }
+
+/// Ensures every alive character in the world is inside an enterable building (and stays there
+/// without timing out). Town residents always go to their assigned building; other characters go
+/// to the nearest enterable building.
+fn ensure_all_units_inside_building(world: &mut World) {
+    let outside: Vec<(u32, String, f32, f32)> = world
+        .units
+        .iter()
+        .filter(|u| u.hp > 0.0 && u.inside_home.is_none())
+        .map(|u| (u.id, u.name.clone(), u.x, u.y))
+        .collect();
+    if outside.is_empty() {
+        return;
+    }
+
+    for (uid, name, ux, uy) in outside {
+        if let Some(ri) = residents::resident_index(&name) {
+            if residents::steer(world, uid, ri).is_some() {
+                continue;
+            }
+        }
+        let target = world
+            .custom_structures
+            .iter()
+            .filter(|cs| world.interior_plane(cs.x, cs.y).is_some())
+            .min_by(|a, b| {
+                let da = (a.x as f32 + 0.5 - ux).powi(2) + (a.y as f32 + 0.5 - uy).powi(2);
+                let db = (b.x as f32 + 0.5 - ux).powi(2) + (b.y as f32 + 0.5 - uy).powi(2);
+                da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|cs| (cs.x, cs.y))
+            .or_else(|| {
+                let mut best: Option<((usize, usize), f32)> = None;
+                for y in 0..WORLD_H {
+                    for x in 0..WORLD_W {
+                        if world.buildings[y * WORLD_W + x].is_enterable() {
+                            let d = (x as f32 + 0.5 - ux).powi(2) + (y as f32 + 0.5 - uy).powi(2);
+                            if best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                                best = Some(((x, y), d));
+                            }
+                        }
+                    }
+                }
+                best.map(|(p, _)| p)
+            });
+
+        if let Some((hx, hy)) = target {
+            let quiet = world.events.len();
+            world.enter_home(uid, hx, hy);
+            world.events.truncate(quiet);
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == uid) {
+                u.home_timer = u16::MAX;
+            }
+        }
+    }
+}
+
 

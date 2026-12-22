@@ -859,80 +859,67 @@ fn classify_indoor_task(activity: &str) -> &'static str {
     }
 }
 
-/// Computes a smooth, distinct 60 FPS indoor task animation `(dx, dy, rot, scale, legs, badge_key)`.
+/// Computes a smooth, classic 2D game up-and-down indoor task animation `(dx, dy, rot, scale, legs, badge_key)`.
 fn indoor_task_anim(task: &str, elapsed: f32, unit_id: u32) -> (f32, f32, Quat, Vec3, bool, Option<&'static str>) {
-    let p = elapsed * 3.1 + unit_id as f32 * 1.37;
+    let p = elapsed * 3.0 + unit_id as f32 * 1.37;
     match task {
         "sleep" => {
-            let breath = (p * 0.45).sin();
-            let sx = 1.0 + breath * 0.04;
+            let breath = (p * 0.45).sin() * 0.5 + 0.5;
             let sy = 1.0 - breath * 0.04;
-            (0.0, 0.0, Quat::from_rotation_z(0.14), Vec3::new(sx, sy, 1.0), false, Some("sleepy"))
+            let sx = 1.0 + breath * 0.03;
+            (0.0, breath * 0.35, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), false, Some("sleepy"))
         }
         "brew" => {
-            let pour = (p * 1.25).sin();
-            let dy = pour.abs() * 0.85;
-            let rot = Quat::from_rotation_z(pour * 0.11);
-            let sx = 1.0 + (0.3 - pour.abs()) * 0.05;
-            let sy = 1.0 + (pour.abs() - 0.3) * 0.05;
-            (pour * 0.35, dy, rot, Vec3::new(sx, sy, 1.0), false, Some("task_brew"))
+            let bob = (p * 1.25).sin().abs();
+            let sy = 1.0 + (bob - 0.5) * 0.04;
+            let sx = 1.0 - (bob - 0.5) * 0.03;
+            (0.0, bob * 0.85, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), false, Some("task_brew"))
         }
         "science" => {
-            let stir = (p * 1.5).sin();
-            let hop = (p * 2.0).sin().abs() * 0.7;
-            let rot = Quat::from_rotation_z(stir * 0.09);
-            (stir * 0.4, hop, rot, Vec3::ONE, false, Some("task_science"))
+            let bob = (p * 1.6).sin().abs();
+            let sy = 1.0 + (bob - 0.5) * 0.05;
+            let sx = 1.0 - (bob - 0.5) * 0.03;
+            (0.0, bob * 0.95, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), false, Some("task_science"))
         }
         "chalk" => {
-            let scribble = (p * 2.2).sin();
-            let dy = (p * 1.1).sin().abs() * 0.9;
-            let rot = Quat::from_rotation_z(scribble * 0.08);
-            (scribble * 0.55, dy, rot, Vec3::ONE, false, Some("task_chalk"))
+            let bob = (p * 1.9).sin().abs();
+            (0.0, bob * 0.8, Quat::IDENTITY, Vec3::ONE, false, Some("task_chalk"))
         }
         "music" => {
             let bounce = (p * 1.65).sin().abs();
-            let sway = (p * 0.825).sin();
-            let rot = Quat::from_rotation_z(sway * 0.14);
-            let sx = 1.0 + (0.4 - bounce) * 0.09;
-            let sy = 1.0 + (bounce - 0.4) * 0.09;
-            (sway * 1.1, bounce * 1.9, rot, Vec3::new(sx, sy, 1.0), true, Some("task_music"))
+            let sx = 1.0 + (0.4 - bounce) * 0.07;
+            let sy = 1.0 + (bounce - 0.4) * 0.07;
+            (0.0, bounce * 1.4, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), true, Some("task_music"))
         }
         "aim" => {
-            // Steady aim + periodic crisp recoil/cue-shot jab
             let cycle = (p * 0.55).sin();
-            let kick = if cycle > 0.90 { (cycle - 0.90) * 10.0 } else { 0.0 };
-            let dx = -kick * 0.9;
-            let rot = Quat::from_rotation_z(kick * 0.14);
-            (dx, kick * 0.5, rot, Vec3::new(1.0 + kick * 0.05, 1.0 - kick * 0.04, 1.0), false, Some("task_aim"))
+            let pop = if cycle > 0.88 { ((cycle - 0.88) / 0.12).sin() } else { 0.0 };
+            let breath = (p * 0.7).sin().abs() * 0.25;
+            (0.0, breath + pop * 0.65, Quat::IDENTITY, Vec3::ONE, false, Some("task_aim"))
         }
         "read" => {
-            let nod = (p * 0.75).sin();
-            let rot = Quat::from_rotation_z(nod * 0.06);
-            (0.0, nod.abs() * 0.35, rot, Vec3::new(1.0, 1.0 - nod.max(0.0) * 0.03, 1.0), false, Some("task_read"))
+            let bob = (p * 0.75).sin().abs();
+            (0.0, bob * 0.45, Quat::IDENTITY, Vec3::ONE, false, Some("task_read"))
         }
         "pray" => {
-            let sway = (p * 0.55).sin();
-            let lift = (sway * 0.5 + 0.5) * 0.6;
-            (0.0, lift, Quat::from_rotation_z(sway * 0.06), Vec3::ONE, false, Some("task_pray"))
+            let bob = (p * 0.6).sin() * 0.5 + 0.5;
+            (0.0, bob * 0.6, Quat::IDENTITY, Vec3::ONE, false, Some("task_pray"))
         }
         "eat" => {
-            let chew = (p * 2.1).sin().abs();
-            let sx = 1.0 + chew * 0.06;
-            let sy = 1.0 - chew * 0.05;
-            (0.0, chew * 0.45, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), false, Some("task_eat"))
+            let bob = (p * 1.8).sin().abs();
+            let sx = 1.0 + bob * 0.04;
+            let sy = 1.0 - bob * 0.03;
+            (0.0, bob * 0.55, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), false, Some("task_eat"))
         }
         "work" => {
-            let strike = (p * 1.8).sin().abs();
-            let lean = (p * 1.8).cos();
-            let rot = Quat::from_rotation_z(lean * 0.16);
-            let sx = 1.0 + (0.4 - strike) * 0.07;
-            let sy = 1.0 + (strike - 0.4) * 0.07;
-            (lean * 0.3, strike * 1.15, rot, Vec3::new(sx, sy, 1.0), false, Some("task_work"))
+            let bob = (p * 1.55).sin().abs();
+            let sx = 1.0 + (0.4 - bob) * 0.05;
+            let sy = 1.0 + (bob - 0.4) * 0.05;
+            (0.0, bob * 1.0, Quat::IDENTITY, Vec3::new(sx, sy, 1.0), false, Some("task_work"))
         }
         "chat" => {
-            let talk = (p * 1.35).sin().abs();
-            let sway = (p * 0.65).sin();
-            (sway * 0.3, talk * 0.85, Quat::from_rotation_z(sway * 0.07), Vec3::ONE, false, Some("task_chat"))
+            let bob = (p * 1.25).sin().abs();
+            (0.0, bob * 0.7, Quat::IDENTITY, Vec3::ONE, false, Some("task_chat"))
         }
         _ => (0.0, 0.0, Quat::IDENTITY, Vec3::ONE, false, None),
     }
@@ -1501,14 +1488,10 @@ pub fn sync_unit_sprites(
                 }
             });
             let has_custom_avatar = custom_avatar.is_some();
-            // Subtle stride tilt & bounce for single-frame ported avatars so walking looks lively
-            let av_walk_rot = if has_custom_avatar && u.avatar_frames.is_empty() && moved && !on_boat {
-                Quat::from_rotation_z(vis.walk_phase.sin() * 0.07)
-            } else {
-                Quat::IDENTITY
-            };
+            // Gentle classic up-and-down walk bounce (no left-right rocking)
+            let av_walk_rot = Quat::IDENTITY;
             let av_walk_dy = if has_custom_avatar && moved && !on_boat {
-                vis.walk_phase.sin().abs() * 0.85
+                vis.walk_phase.sin().abs() * 0.7
             } else {
                 0.0
             };
