@@ -17,6 +17,9 @@
 pub const MAX_ITEM_ART_DIM: usize = 24;
 pub const MAX_AVATAR_ART_DIM: usize = 32;
 pub const MAX_STRUCT_ART_DIM: usize = 48;
+/// Widest a building's inside may be drawn (the town's rooms are 128x96, so they fill a wide
+/// screen and hold a crowd); what AI-made structures may send is still held to [`MAX_STRUCT_ART_DIM`].
+pub const MAX_INTERIOR_ART_DIM: usize = 128;
 pub const MAX_PALETTE_COLORS: usize = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,11 +228,18 @@ pub fn validate_pixel_art(expr: &str, max_dim: usize) -> Result<(usize, usize), 
 /// - Requires at least 2 distinct visible colors (prevents flat monochrome blobs)
 /// - Requires 12%..=95% non-transparent pixel coverage (prevents invisible art or unshaped solid boxes)
 pub fn validate_creation_art(expr: &str, is_structure: bool) -> Result<PixelArt, String> {
-    let (min_dim, max_dim) = if is_structure {
-        (8, MAX_STRUCT_ART_DIM)
-    } else {
-        (6, MAX_ITEM_ART_DIM)
-    };
+    let max_dim = if is_structure { MAX_STRUCT_ART_DIM } else { MAX_ITEM_ART_DIM };
+    validate_art_up_to(expr, is_structure, max_dim)
+}
+
+/// The same checks for a building's inside, which may be drawn wide (up to
+/// [`MAX_INTERIOR_ART_DIM`]; the town's rooms are 64x48).
+pub fn validate_interior_art(expr: &str) -> Result<PixelArt, String> {
+    validate_art_up_to(expr, true, MAX_INTERIOR_ART_DIM)
+}
+
+fn validate_art_up_to(expr: &str, is_structure: bool, max_dim: usize) -> Result<PixelArt, String> {
+    let min_dim = if is_structure { 8 } else { 6 };
     let art = parse_pixel_art(expr, max_dim)?;
     if art.width < min_dim || art.height < min_dim {
         return Err(format!(

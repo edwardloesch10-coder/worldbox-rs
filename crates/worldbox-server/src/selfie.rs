@@ -2,7 +2,7 @@
 //! Renders directly from the in-memory `World` arrays in ~5-15ms with zero browser/GPU overhead.
 
 use worldbox_core::{
-    parse_pixel_art, Race, TileKind, Unit, World, MAX_ITEM_ART_DIM, MAX_STRUCT_ART_DIM, WORLD_H,
+    parse_pixel_art, Race, TileKind, Unit, World, MAX_INTERIOR_ART_DIM, MAX_ITEM_ART_DIM, MAX_STRUCT_ART_DIM, WORLD_H,
     WORLD_W,
 };
 
@@ -550,23 +550,30 @@ pub fn render_world_selfie_png(
         let dim_tiles = if is_open { base_tiles * 1.28 } else { base_tiles };
         let dim_px = (dim_tiles * px_per_tile).round() as i32;
         let (cx, cy) = to_screen(cs.x as f32 + 0.5, cs.y as f32 + 0.5 - base_tiles * 0.28);
-        let dx = cx - dim_px / 2;
-        let dy = cy - dim_px / 2;
         let expr = if is_open { &cs.interior_art } else { &cs.art };
-        if let Ok(art) = parse_pixel_art(expr, MAX_STRUCT_ART_DIM) {
+        let max_dim = if is_open { MAX_INTERIOR_ART_DIM } else { MAX_STRUCT_ART_DIM };
+        if let Ok(art) = parse_pixel_art(expr, max_dim) {
+            // An open inside keeps its own (wide) shape
+            let dim_w = if is_open {
+                (dim_px as f32 * art.width as f32 / art.height.max(1) as f32).round() as i32
+            } else {
+                dim_px
+            };
+            let dx = cx - dim_w / 2;
+            let dy = cy - dim_px / 2;
             canvas.blit_nearest(
                 &art.pixels,
                 art.width,
                 art.height,
                 dx,
                 dy,
-                dim_px,
+                dim_w,
                 dim_px,
                 VIEW_H as i32,
             );
             if is_open {
-                canvas.stroke_rect(dx - 2, dy - 2, dim_px + 4, dim_px + 4, 2, [255, 255, 255, 255]);
-                canvas.stroke_rect(dx, dy, dim_px, dim_px, 2, [255, 224, 46, 255]);
+                canvas.stroke_rect(dx - 2, dy - 2, dim_w + 4, dim_px + 4, 2, [255, 255, 255, 255]);
+                canvas.stroke_rect(dx, dy, dim_w, dim_px, 2, [255, 224, 46, 255]);
             }
         }
     }
@@ -583,8 +590,8 @@ pub fn render_world_selfie_png(
                         _ => 7.2,
                     };
                     let open_tiles = base_tiles * 1.28;
-                    let tx = hx as f32 + 0.5 + (rx - 0.5) * open_tiles * 0.78;
-                    let ty = hy as f32 + 0.5 - base_tiles * 0.28 + (ry - 0.5) * open_tiles * 0.72;
+                    let tx = hx as f32 + 0.5 + (rx - 0.5) * open_tiles * room_aspect(cs);
+                    let ty = hy as f32 + 0.5 - base_tiles * 0.28 + (ry - 0.5) * open_tiles;
                     Some((tx, ty, 1.05))
                 } else {
                     None
@@ -679,8 +686,8 @@ pub fn render_world_selfie_png(
                 };
                 let open_tiles = base_tiles * 1.28;
                 (
-                    hx as f32 + 0.5 + (u.home_room_x - 0.5) * open_tiles * 0.78,
-                    hy as f32 + 0.5 - base_tiles * 0.28 + (u.home_room_y - 0.5) * open_tiles * 0.72,
+                    hx as f32 + 0.5 + (u.home_room_x - 0.5) * open_tiles * room_aspect(cs),
+                    hy as f32 + 0.5 - base_tiles * 0.28 + (u.home_room_y - 0.5) * open_tiles,
                 )
             } else {
                 (hx as f32 + 0.5, hy as f32 + 0.5)
@@ -904,4 +911,17 @@ mod tests {
             .expect("Bob in restored snapshot");
         assert_eq!(bob.emotion, "excited");
     }
+}
+
+/// Width over height of a building's inside (the town's rooms are 64x48), read from the art's
+/// `WxH|` header.
+fn room_aspect(cs: &worldbox_core::CustomStructure) -> f32 {
+    cs.interior_art
+        .split('|')
+        .next()
+        .and_then(|h| h.split_once('x'))
+        .and_then(|(w, h)| Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?)))
+        .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+        .map(|(w, h)| w / h)
+        .unwrap_or(1.0)
 }

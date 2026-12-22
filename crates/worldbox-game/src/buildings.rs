@@ -1,4 +1,12 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Width over height of the window while a building's inside fills it (0 when none does): the
+/// open room is drawn in that shape. Set by the camera each frame.
+pub static ROOM_VIEW_ASPECT: AtomicU32 = AtomicU32::new(0);
+
+/// Height in world units of a room open full screen (a person is about 13.6 tall).
+pub const ROOM_VIEW_HEIGHT: f32 = 140.0;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
@@ -85,7 +93,11 @@ pub fn building_world_center(gx: usize, gy: usize, kind: BuildingKind) -> Vec2 {
 /// True when the roof of the enterable home at `(hx, hy)` should render cutaway-open.
 #[inline]
 pub fn is_home_open(sandbox: &SandboxRes, hx: usize, hy: usize) -> bool {
-    if sandbox.peek_all_homes || sandbox.selected_home == Some((hx, hy)) {
+    // A clicked building fills the screen on its own: only its inside is open
+    if let Some(home) = sandbox.selected_home {
+        return home == (hx, hy);
+    }
+    if sandbox.peek_all_homes {
         return true;
     }
     if let Some(uid) = sandbox.selected_unit {
@@ -127,8 +139,45 @@ pub fn custom_structure_world_bounds(
     };
     let base = tile_to_world_pos(cs.x as f32 + 0.5, cs.y as f32 + 0.5);
     let center = base + Vec2::new(0.0, base_dim * 0.28);
-    let dim = if is_open { base_dim * 1.28 } else { base_dim };
-    (center, Vec2::splat(dim))
+    if is_open {
+        // The inside keeps its own shape (the town's rooms are wide, 64x48), except in the
+        // full-screen room view, where it takes the window's shape so it fills it edge to edge
+        let view_aspect = f32::from_bits(ROOM_VIEW_ASPECT.load(Ordering::Relaxed));
+        if view_aspect > 0.0 {
+            // Full-screen view: every room is the same size, about ten people tall
+            return (center, Vec2::new(ROOM_VIEW_HEIGHT * view_aspect, ROOM_VIEW_HEIGHT));
+        }
+        let dim = base_dim * 1.28;
+        let (w, h) = art_dims(&cs.interior_art).unwrap_or((1, 1));
+        return (center, Vec2::new(dim * w as f32 / h.max(1) as f32, dim));
+    }
+    (center, Vec2::splat(base_dim))
+}
+
+/// Width and height an art expression declares (`[symx:]WxH|...`), without decoding it.
+pub fn art_dims(expr: &str) -> Option<(usize, usize)> {
+    let body = expr.trim();
+    let body = body.strip_prefix("symx:").unwrap_or(body);
+    let head = body.split('|').next()?;
+    let (w, h) = head.split_once('x')?;
+    let (w, h) = (w.trim().parse::<usize>().ok()?, h.trim().parse::<usize>().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// Centre and size, in world units, of the open inside of the building at `(hx, hy)`:
+/// what the full-screen room view fits to the screen. None if it has no inside.
+pub fn room_world_bounds(world: &worldbox_core::World, hx: usize, hy: usize) -> Option<(Vec2, Vec2)> {
+    if let Some(cs) = world.custom_house_at(hx, hy) {
+        if cs.interior_art.is_empty() {
+            return None;
+        }
+        return Some(custom_structure_world_bounds(cs, true));
+    }
+    let bkind = world.buildings[hy * WORLD_W + hx];
+    if bkind.is_enterable() {
+        return Some((building_world_center(hx, hy, bkind), open_home_world_size(bkind)));
+    }
+    None
 }
 
 /// Maps normalized room coordinates `(room_x, room_y)` into world space for either a custom house or built-in home.
@@ -141,10 +190,12 @@ pub fn indoor_unit_world_pos_for_world(
     room_y: f32,
 ) -> Vec2 {
     if let Some(cs) = world.custom_house_at(hx, hy) {
+        // Exactly where the room's walking grid has them (it is read off the same picture), so
+        // people stand on the floor and not on the furniture
         let (center, open_sz) = custom_structure_world_bounds(cs, true);
         return Vec2::new(
-            center.x + (room_x - 0.5) * open_sz.x * 0.78,
-            center.y + (0.5 - room_y) * open_sz.y * 0.72,
+            center.x + (room_x - 0.5) * open_sz.x,
+            center.y + (0.5 - room_y) * open_sz.y,
         );
     }
     let bkind = world.buildings[hy * WORLD_W + hx];
@@ -998,6 +1049,8 @@ pub fn sync_custom_structures(
     mut pool: ResMut<CustomStructurePool>,
     mut sp_q: Query<&mut Sprite>,
     mut tf_q: Query<&mut Transform>,
+    children_q: Query<&Children>,
+    mut vis_q: Query<&mut Visibility>,
 ) {
     let world = &sandbox.world;
     let elapsed = time.elapsed_secs();
@@ -1050,7 +1103,7 @@ pub fn sync_custom_structures(
         let img = if let Some(h) = pool.image_cache.get(frame_expr) {
             h.clone()
         } else if let Some(h) =
-            pixel_art_to_image(&mut images, frame_expr, worldbox_core::MAX_STRUCT_ART_DIM)
+            pixel_art_to_image(&mut images, frame_expr, worldbox_core::MAX_INTERIOR_ART_DIM)
         {
             pool.image_cache.insert(frame_expr.to_string(), h.clone());
             h
@@ -1065,6 +1118,19 @@ pub fn sync_custom_structures(
             }
             if let Ok(mut rtf) = tf_q.get_mut(root_e) {
                 rtf.translation.z = target_z;
+            }
+            // The name tag would sit over the inside: hidden while it is open
+            if let Ok(kids) = children_q.get(root_e) {
+                let want = if is_open { Visibility::Hidden } else { Visibility::Inherited };
+                for &k in kids.iter() {
+                    if k != sprite_e {
+                        if let Ok(mut v) = vis_q.get_mut(k) {
+                            if *v != want {
+                                *v = want;
+                            }
+                        }
+                    }
+                }
             }
             if let Ok(mut tf) = tf_q.get_mut(sprite_e) {
                 if is_open {

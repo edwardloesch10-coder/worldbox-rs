@@ -479,11 +479,9 @@ impl WorldRuntime {
         }
 
         if changed {
+            // The next full frame (sent every second while anyone watches) carries the change;
+            // sending another here doubled the heavy frames and made indoor people stutter
             *self.dirty.write().await = true;
-            if self.tx.receiver_count() > 0 {
-                let msg = self.world_state_message().await;
-                let _ = self.tx.send(msg);
-            }
         }
     }
 

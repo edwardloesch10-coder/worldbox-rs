@@ -61,6 +61,12 @@ pub struct UnitVisual {
     pub walk_phase: f32,
 }
 
+/// A person's floating name: the dark pill (`text: false`) or the name on it.
+#[derive(Component)]
+pub struct UnitNameTag {
+    pub text: bool,
+}
+
 #[derive(Resource, Default)]
 pub struct UnitVisualPool {
     pub map: HashMap<u32, UnitVisual>,
@@ -828,7 +834,7 @@ pub fn sync_unit_sprites(
                 let wx = (u.x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
                 let wy = (0.5 - u.y / WORLD_H as f32) * WORLD_SPRITE_H;
                 let wz = 2.0 + (u.y / WORLD_H as f32) * 0.5;
-                (wx, wy + 2.0, wz, true, u.x, u.y)
+                (wx, wy + 2.0, wz, sandbox.selected_home.is_none(), u.x, u.y)
             };
         let target_wy = base_wy + wave_bob;
         let r_idx = match u.race {
@@ -1476,6 +1482,7 @@ pub fn sync_unit_sprites(
                                 ..default()
                             },
                             Transform::from_xyz(0.0, 12.5, 0.07),
+                            UnitNameTag { text: false },
                         ));
                         parent.spawn((
                             Text2d::new(u.name.clone()),
@@ -1485,6 +1492,7 @@ pub fn sync_unit_sprites(
                             },
                             TextColor(Color::srgb(0.99, 0.96, 0.86)),
                             Transform::from_xyz(0.0, 12.7, 0.08).with_scale(Vec3::splat(0.45)),
+                            UnitNameTag { text: true },
                         ));
                     }
                     let emo_key = if u.emotion.is_empty() {

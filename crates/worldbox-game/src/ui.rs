@@ -912,7 +912,7 @@ fn spawn_power_row(parent: &mut ChildBuilder, tab: PowerTab, powers: &[GodPower]
 }
 
 /// A small button on the World Chat's title bar; its label flips with the panel's state.
-fn spawn_chat_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
+pub(crate) fn spawn_chat_btn(parent: &mut ChildBuilder, label: &str, action: UiAction) {
     parent
         .spawn((
             Button,

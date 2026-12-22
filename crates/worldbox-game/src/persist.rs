@@ -475,7 +475,32 @@ pub fn poll_authoritative_frame(
         let theme_line = lines.next().unwrap_or("").trim();
 
         if !state_b64.is_empty() {
-            if let Ok((world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
+            if let Ok((mut world, server_speed)) = World::from_snapshot_b64_with_speed(state_b64) {
+                // A full frame doesn't carry where people stand inside a building (it reads them
+                // all as the middle of the room): keep the places the live updates gave them, so
+                // nobody indoors jumps to the middle and back twice a second
+                if world.seed == sandbox.world.seed {
+                    let old: std::collections::HashMap<u32, ((usize, usize), [f32; 4])> = sandbox
+                        .world
+                        .units
+                        .iter()
+                        .filter_map(|u| {
+                            u.inside_home.map(|h| {
+                                (u.id, (h, [u.home_room_x, u.home_room_y, u.home_target_x, u.home_target_y]))
+                            })
+                        })
+                        .collect();
+                    for u in world.units.iter_mut() {
+                        if let (Some(h), Some((oh, r))) = (u.inside_home, old.get(&u.id)) {
+                            if h == *oh {
+                                u.home_room_x = r[0];
+                                u.home_room_y = r[1];
+                                u.home_target_x = r[2];
+                                u.home_target_y = r[3];
+                            }
+                        }
+                    }
+                }
                 let new_seed = world.seed;
                 let unit_count = world.units.len();
                 sandbox.world = world;
@@ -519,10 +544,12 @@ pub fn poll_authoritative_frame(
         if let Some(header) = lines.next() {
             let mut hp = header.split('\t');
             if let Some(tick) = hp.next().and_then(|s| s.parse::<u64>().ok()) {
-                if tick >= sandbox.world.tick_count {
-                    sandbox.world.tick_count = tick;
-                    persist.last_saved_tick = tick;
+                if tick < sandbox.world.tick_count {
+                    // Older than the full frame just applied: it would pull people backwards
+                    return;
                 }
+                sandbox.world.tick_count = tick;
+                persist.last_saved_tick = tick;
             }
             if let Some(spd) = hp.next().and_then(|s| s.parse::<u32>().ok()) {
                 sandbox.sim_speed = spd;

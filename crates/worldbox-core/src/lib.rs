@@ -20,7 +20,7 @@ pub use pixel_art::{
     validate_creation_art, validate_pixel_art, PixelArt, ART_APPLE, ART_ARMOR, ART_BOAT, ART_BOW,
     ART_FALLBACK_ITEM, ART_PICKAXE, ART_SHIELD, ART_STONE, ART_SWORD, ART_TORCH, ART_WOOD,
     MAX_ANIM_FPS, MAX_AVATAR_ART_DIM, MAX_EXTRA_ANIM_FRAMES, MAX_ITEM_ART_DIM, MAX_PALETTE_COLORS,
-    MAX_STRUCT_ART_DIM,
+    MAX_INTERIOR_ART_DIM, MAX_STRUCT_ART_DIM,
 };
 pub use snapshot::{
     b64_decode, b64_encode, count_routine_work_minutes, OfflineAdhocSpec, OfflineAgentSpec,

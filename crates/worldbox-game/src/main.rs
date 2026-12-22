@@ -5,6 +5,7 @@ mod input;
 mod persist;
 mod pixel_art;
 mod render;
+mod room;
 mod sprites;
 mod ui;
 
@@ -88,6 +89,10 @@ pub struct SandboxRes {
     pub chat_minimized: bool,
     /// World Chat opened up wide and tall.
     pub chat_enlarged: bool,
+    /// Where the camera was before a building's inside was opened full screen.
+    pub room_saved_cam: Option<(Vec3, f32)>,
+    /// Logical pixels on the left the World Chat covers (the room view fits beside it).
+    pub room_view_left_px: f32,
     pub show_dock: bool,
     pub pan_mode: bool,
     pub zoom_scale: f32,
@@ -129,6 +134,8 @@ impl Default for SandboxRes {
             pointer_over_chat: false,
             chat_minimized: false,
             chat_enlarged: false,
+            room_saved_cam: None,
+            room_view_left_px: 16.0,
             show_dock: false,
             pan_mode: false,
             zoom_scale: 0.58,
@@ -178,6 +185,7 @@ fn main() {
                 dragons::setup_dragon_sprites,
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
+                room::setup_room_view,
             )
                 .chain(),
         )
@@ -191,6 +199,7 @@ fn main() {
                     persist::poll_world_restore,
                     persist::poll_live_agent_sync,
                     (ui::build_world_chat, ui::layout_world_chat, ui::scroll_world_chat).chain(),
+                    room::measure_room_view_space,
                     input::camera_controls,
                     input::map_pointer_input,
                     step_simulation,
@@ -209,6 +218,8 @@ fn main() {
                     dragons::sync_dragon_sprites,
                     render::draw_effects_and_gizmos,
                     chat::position_floating_bubble,
+                    room::sync_room_view,
+                    room::size_name_tags,
                     ui::sync_hud,
                     ui::sync_minecraft_inventory,
                     ui::sync_zoom_label,

@@ -3159,9 +3159,35 @@ impl World {
     /// only the dominant interior floor (and bottom-center doorway/mat) is `Ground`.
     pub fn interior_plane(&self, hx: usize, hy: usize) -> Option<PlaneGrid> {
         let cs = self.custom_house_at(hx, hy)?;
+        // Read off the picture once per picture: people indoors ask every tick
+        thread_local! {
+            static PLANES: std::cell::RefCell<std::collections::HashMap<u64, Option<PlaneGrid>>> =
+                std::cell::RefCell::new(std::collections::HashMap::new());
+        }
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            cs.interior_art.hash(&mut h);
+            h.finish()
+        };
+        if let Some(hit) = PLANES.with(|m| m.borrow().get(&key).cloned()) {
+            return hit;
+        }
+        let plane = Self::plane_from_interior_art(&cs.interior_art);
+        PLANES.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() > 256 {
+                m.clear();
+            }
+            m.insert(key, plane.clone());
+        });
+        plane
+    }
+
+    fn plane_from_interior_art(interior_art: &str) -> Option<PlaneGrid> {
         let art = crate::pixel_art::parse_pixel_art(
-            &cs.interior_art,
-            crate::pixel_art::MAX_STRUCT_ART_DIM,
+            interior_art,
+            crate::pixel_art::MAX_INTERIOR_ART_DIM,
         )
         .ok()?;
         let w = art.width;
@@ -3276,7 +3302,7 @@ impl World {
         let clean_interior = match interior_art {
             Some(raw) if !raw.trim().is_empty() => {
                 let trimmed = raw.trim().to_string();
-                let parsed_int = crate::pixel_art::validate_creation_art(&trimmed, true)
+                let parsed_int = crate::pixel_art::validate_interior_art(&trimmed)
                     .map_err(|e| format!("interior_art invalid: {}", e))?;
                 if let Ok(parsed_ext) = crate::pixel_art::validate_creation_art(&clean_art, true) {
                     if parsed_int.pixels == parsed_ext.pixels
@@ -5517,8 +5543,14 @@ impl World {
                     let rdx = self.units[i].home_target_x - self.units[i].home_room_x;
                     let rdy = self.units[i].home_target_y - self.units[i].home_room_y;
                     let rdist = (rdx * rdx + rdy * rdy).sqrt();
+                    // Walk about 1.25 pixels of the room's picture a tick, so a person keeps the
+                    // same pace in a fine 128x96 room as in a small 48x48 one
+                    let max_step = room_plane
+                        .as_ref()
+                        .map(|p| 1.25 / p.height.max(1) as f32)
+                        .unwrap_or(0.026);
                     if rdist > 0.01 {
-                        let step = rdist.min(0.026);
+                        let step = rdist.min(max_step);
                         let nx = (self.units[i].home_room_x + rdx / rdist * step).clamp(0.14, 0.86);
                         let ny = (self.units[i].home_room_y + rdy / rdist * step).clamp(0.16, 0.86);
                         if let Some(ref plane) = room_plane {

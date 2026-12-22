@@ -10,6 +10,9 @@
 pub mod decor;
 mod resident_art;
 pub mod residents;
+mod rooms_a;
+mod rooms_b;
+mod rooms_c;
 mod town_extras;
 use town_extras as te;
 
@@ -22,6 +25,9 @@ struct Canvas {
     h: usize,
     palette: Vec<&'static str>,
     px: Vec<u8>,
+    /// Pixels per drawing unit: every drawing call is in units of `s` pixels. Rooms are 128x96
+    /// pixels laid out on a 64x48 grid (`s` 2); set `s` to 1 to draw fine detail pixel by pixel.
+    s: isize,
 }
 
 impl Canvas {
@@ -32,12 +38,25 @@ impl Canvas {
             h,
             palette: palette.to_vec(),
             px: vec![0; w * h],
+            s: 1,
         }
     }
 
+    /// A town room: 128x96 pixels, drawn on a 64x48 grid (each unit 2x2 pixels) until `s` is
+    /// set to 1 for the fine detail.
+    fn new_room(palette: &[&'static str]) -> Self {
+        let mut c = Self::new(128, 96, palette);
+        c.s = 2;
+        c
+    }
+
     fn set(&mut self, x: isize, y: isize, col: u8) {
-        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
-            self.px[y as usize * self.w + x as usize] = col;
+        for py in y * self.s..(y + 1) * self.s {
+            for px in x * self.s..(x + 1) * self.s {
+                if px >= 0 && py >= 0 && (px as usize) < self.w && (py as usize) < self.h {
+                    self.px[py as usize * self.w + px as usize] = col;
+                }
+            }
         }
     }
 
@@ -295,7 +314,12 @@ impl Canvas {
 /// - 3/4 top-down north wall (7px tall with plaster, wainscoting & crown molding)
 /// - Staggered hardwood plank floor (two close warm wood tones -> 100% Ground!)
 /// - Framed bottom-center doorway + welcome mat
-fn make_interior_shell_48(
+/// The town's wide rooms: 64 wide by 48 high, so a building's inside fills a wide screen. Back
+/// wall in rows 0..=8 (panel rows 2..=5, wainscot 6..=7, dark line at 8), plank floor from row 9
+/// to 45, outer wall 2 pixels thick, and the door gap at the bottom middle (columns 28..=35)
+/// with a mat in rows 42..=44.
+#[allow(clippy::too_many_arguments)]
+fn make_interior_shell_64(
     palette: &[&'static str],
     wall_dark: u8,
     wall_panel: u8,
@@ -304,15 +328,30 @@ fn make_interior_shell_48(
     floor_b: u8,
     mat_col: u8,
 ) -> Canvas {
-    let mut c = Canvas::new(48, 48, palette);
-    c.rect(0, 0, 48, 48, wall_dark);
-    c.rect(2, 2, 44, 4, wall_panel);
-    c.rect(2, 6, 44, 2, wall_wainscot);
-    c.hline(2, 45, 8, wall_dark);
+    make_interior_shell(64, palette, wall_dark, wall_panel, wall_wainscot, floor_a, floor_b, mat_col)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_interior_shell(
+    w: isize,
+    palette: &[&'static str],
+    wall_dark: u8,
+    wall_panel: u8,
+    wall_wainscot: u8,
+    floor_a: u8,
+    floor_b: u8,
+    mat_col: u8,
+) -> Canvas {
+    let mut c = Canvas::new_room(palette);
+    let door = w / 2 - 4;
+    c.rect(0, 0, w, 48, wall_dark);
+    c.rect(2, 2, w - 4, 4, wall_panel);
+    c.rect(2, 6, w - 4, 2, wall_wainscot);
+    c.hline(2, w - 3, 8, wall_dark);
     for y in 9..46 {
         let is_seam = y % 4 == 0;
         let stagger = if (y / 4) % 2 == 0 { 0 } else { 5 };
-        for x in 2..46 {
+        for x in 2..(w - 2) {
             let plank = if is_seam || (x + stagger) % 10 == 0 {
                 floor_b
             } else {
@@ -321,12 +360,12 @@ fn make_interior_shell_48(
             c.set(x, y, plank);
         }
     }
-    c.hline(2, 45, 9, floor_b);
-    c.rect(20, 46, 8, 2, floor_a);
-    c.rect(19, 45, 1, 3, wall_dark);
-    c.rect(28, 45, 1, 3, wall_dark);
-    c.rect(20, 42, 8, 3, mat_col);
-    c.stroke_rect(20, 42, 8, 3, wall_dark);
+    c.hline(2, w - 3, 9, floor_b);
+    c.rect(door, 46, 8, 2, floor_a);
+    c.rect(door - 1, 45, 1, 3, wall_dark);
+    c.rect(door + 8, 45, 1, 3, wall_dark);
+    c.rect(door, 42, 8, 3, mat_col);
+    c.stroke_rect(door, 42, 8, 3, wall_dark);
     c
 }
 
@@ -439,83 +478,6 @@ fn cafe_exterior() -> String {
     c.encode()
 }
 
-fn cafe_interior() -> String {
-    // 1:#281a15 wall_dark  2:#e8d4b4 cream_wall 3:#8c5a34 wainscot   4:#d6a972 floor_a
-    // 5:#c99c66 floor_b    6:#52311c wood_dark  7:#b53832 rug_red    8:#f7ebd6 cream_marble
-    // 9:#f2b744 pastry_gd  a:#9db0c4 steel      b:#3d7f46 plant_dk   c:#69b359 plant_hi
-    // d:#e86a82 tart_pink  e:#fff4b8 lamp_glow  f:#3b2d38 chalkboard
-    let mut c = make_interior_shell_48(
-        &[
-            "#281a15", "#e8d4b4", "#8c5a34", "#d6a972", "#c99c66", "#52311c", "#b53832",
-            "#f7ebd6", "#f2b744", "#9db0c4", "#3d7f46", "#69b359", "#e86a82", "#fff4b8",
-            "#3b2d38",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Chalkboard coffee menu + sunny framed window + hanging pendant lamps on north wall
-    c.rect(5, 2, 14, 5, 1);
-    c.rect(6, 3, 12, 3, 15);
-    c.hline(7, 16, 4, 8);
-    c.hline(7, 13, 5, 9);
-    c.rect(25, 2, 11, 5, 1);
-    c.rect(26, 3, 9, 3, 14);
-    c.vline(30, 3, 5, 3);
-    c.set(22, 3, 9); // small hanging coffee plaque
-    // Marble-topped espresso bar counter + glass pastry cabinet
-    c.rect(4, 10, 31, 7, 1);
-    c.rect(5, 11, 29, 3, 8);
-    c.rect(5, 14, 29, 2, 6);
-    for x in (8..32).step_by(5) {
-        c.vline(x, 14, 15, 3);
-    }
-    // Gleaming espresso machine + golden mug
-    c.rect(6, 9, 7, 4, 1);
-    c.rect(7, 10, 5, 2, 10);
-    c.set(8, 10, 14);
-    c.set(11, 11, 7);
-    c.rect(14, 11, 2, 2, 9);
-    // Glass pastry display cabinet
-    c.rect(19, 10, 14, 4, 1);
-    c.rect(20, 11, 12, 2, 14);
-    for (x, col) in [(21, 9), (23, 13), (25, 9), (27, 13), (29, 9), (31, 13)] {
-        c.set(x, 12, col);
-    }
-    // Cozy round wooden barstools right in front of espresso bar!
-    for sx in [8isize, 14, 21, 28] {
-        c.rect(sx, 18, 3, 2, 6);
-        c.set(sx + 1, 18, 3);
-    }
-    // Lush potted fiddle-leaf cafe plants in corners
-    c.rect(39, 10, 5, 6, 1);
-    c.rect(40, 13, 3, 2, 3);
-    c.circle(41.5, 11.5, 2.8, 2.2, 11);
-    c.circle(41.0, 10.8, 1.8, 1.4, 12);
-    c.rect(4, 38, 5, 6, 1);
-    c.rect(5, 41, 3, 2, 3);
-    c.circle(6.5, 39.5, 2.6, 2.2, 11);
-    c.circle(6.0, 38.8, 1.6, 1.3, 12);
-    // Woven crimson & cream checkered rug in center
-    c.rect(15, 23, 18, 13, 7);
-    c.stroke_rect(16, 24, 16, 11, 8);
-    c.rect(18, 26, 12, 7, 8);
-    c.rect(20, 28, 8, 3, 7);
-    // Three cozy round bistro tables with flanking wooden chairs & rose vases
-    for &(tx, ty) in &[(6isize, 24isize), (36, 23), (36, 35)] {
-        c.rect(tx, ty + 1, 7, 6, 1);
-        c.rect(tx + 1, ty + 2, 5, 4, 3);
-        c.rect(tx + 2, ty + 3, 3, 2, 8);
-        c.set(tx + 3, ty + 3, 13);
-        c.rect(tx - 2, ty + 3, 2, 3, 6);
-        c.rect(tx + 7, ty + 3, 2, 3, 6);
-    }
-    c.encode()
-}
-
 // ---------------------------------------------------------------------------
 // 2. General Store (48x48 white clapboard false-front with a tin-roofed porch)
 // ---------------------------------------------------------------------------
@@ -614,67 +576,6 @@ fn general_store_exterior() -> String {
     c.circle(36.0, 39.5, 2.4, 1.8, 1);
     c.circle(36.0, 39.5, 1.6, 1.0, 15);
     c.set(36, 37, 14);
-    c.encode()
-}
-
-fn general_store_interior() -> String {
-    // 1:#231e1a wall_dark  2:#e6cfa5 plaster    3:#7d522e wainscot   4:#d9b884 floor_a
-    // 5:#ccb07c floor_b    6:#4a2e1a shelf_dk   7:#2b6e49 rug_green  8:#d9483b jar_red
-    // 9:#f2c14e brass_gd   a:#4d8fc9 jar_blue   b:#b57b38 crate_gd   c:#5aa655 herb_grn
-    // d:#f7efe0 cloth_crm  e:#fff2a6 lamp       f:#784d2c oak_mid
-    let mut c = make_interior_shell_48(
-        &[
-            "#231e1a", "#e6cfa5", "#7d522e", "#d9b884", "#ccb07c", "#4a2e1a", "#2b6e49",
-            "#d9483b", "#f2c14e", "#4d8fc9", "#b57b38", "#5aa655", "#f7efe0", "#fff2a6",
-            "#784d2c",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Wall-to-wall stocked mercantile shelves along north wall
-    c.rect(3, 2, 42, 8, 1);
-    c.rect(4, 3, 40, 6, 6);
-    c.hline(4, 43, 5, 15);
-    c.hline(4, 43, 8, 15);
-    for (i, x) in (5..42).step_by(3).enumerate() {
-        let col = [8, 9, 10, 12, 13][i % 5];
-        c.rect(x, 3, 2, 2, col);
-        c.rect(x, 6, 2, 2, [10, 12, 8, 13, 9][i % 5]);
-    }
-    // L-shaped oak checkout counter on west with brass register, lamp & ledger
-    c.rect(3, 14, 10, 20, 1);
-    c.rect(4, 15, 8, 18, 15);
-    c.rect(5, 16, 6, 16, 3);
-    c.rect(6, 18, 4, 4, 1);
-    c.rect(7, 19, 2, 2, 9);
-    c.rect(6, 25, 4, 3, 13);
-    c.set(8, 30, 14); // counter brass lantern
-    // Right display tables, cloth bolts, potion jars & supply crates
-    c.rect(34, 13, 10, 8, 1);
-    c.rect(35, 14, 8, 6, 11);
-    c.rect(36, 15, 2, 4, 8);
-    c.rect(39, 15, 3, 4, 10);
-    c.rect(35, 25, 9, 9, 1);
-    c.rect(36, 26, 7, 7, 15);
-    c.rect(37, 27, 2, 2, 12);
-    c.rect(40, 27, 2, 2, 9);
-    c.rect(38, 30, 3, 2, 14);
-    // Corner apple & herb barrels in south corners
-    c.rect(4, 37, 6, 6, 1);
-    c.rect(5, 38, 4, 4, 11);
-    c.rect(6, 39, 2, 2, 8);
-    c.rect(38, 37, 6, 6, 1);
-    c.rect(39, 38, 4, 4, 11);
-    c.rect(40, 39, 2, 2, 12);
-    // Braided forest-green & gold-trimmed runner rug in center
-    c.rect(17, 17, 14, 22, 7);
-    c.stroke_rect(18, 18, 12, 20, 13);
-    c.stroke_rect(20, 20, 8, 16, 9);
-    c.rect(21, 21, 6, 14, 7);
     c.encode()
 }
 
@@ -836,73 +737,6 @@ fn library_studio_exterior() -> String {
         }
         c.hline(x0, x1, 45, 1);
     }
-    c.encode()
-}
-
-fn library_studio_interior() -> String {
-    // 1:#1d1b29 wall_dark  2:#dfd7c8 wall_crm   3:#5c4230 wainscot   4:#cfa674 floor_a
-    // 5:#c29967 floor_b    6:#472d1c mahogany   7:#2d4f82 rug_blue   8:#ebc765 rug_gold
-    // 9:#d14343 book_red   a:#3aa69b book_teal  b:#f7f4eb canvas_wh  c:#e67c3e paint_or
-    // d:#9ad4ff win_sky    e:#734c31 oak_mid    f:#5c9e54 plant_grn
-    let mut c = make_interior_shell_48(
-        &[
-            "#1d1b29", "#dfd7c8", "#5c4230", "#cfa674", "#c29967", "#472d1c", "#2d4f82",
-            "#ebc765", "#d14343", "#3aa69b", "#f7f4eb", "#e67c3e", "#9ad4ff", "#734c31",
-            "#5c9e54",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Tall skylight studio window on north wall
-    c.rect(19, 2, 10, 6, 1);
-    c.rect(20, 3, 8, 4, 13);
-    c.vline(24, 3, 6, 1);
-    // Flanking mahogany bookcases packed with jewel-toned volumes
-    for bx in [3isize, 31] {
-        c.rect(bx, 2, 14, 8, 1);
-        c.rect(bx + 1, 3, 12, 6, 6);
-        c.hline(bx + 1, bx + 12, 5, 14);
-        c.hline(bx + 1, bx + 12, 8, 14);
-        for (i, x) in (bx + 1..bx + 12).step_by(2).enumerate() {
-            c.rect(x, 3, 1, 2, [9, 8, 10, 12, 7][i % 5]);
-            c.rect(x, 6, 1, 2, [10, 9, 7, 8, 12][i % 5]);
-        }
-    }
-    // West wall bookcase + plush crimson reading armchair + tiny side table
-    c.rect(3, 13, 6, 18, 1);
-    c.rect(4, 14, 4, 16, 6);
-    for (i, y) in (15..29).step_by(3).enumerate() {
-        c.hline(5, 7, y, [9, 10, 8, 12, 7][i % 5]);
-    }
-    c.rect(4, 34, 7, 7, 1);
-    c.rect(5, 35, 5, 5, 9);
-    c.rect(6, 36, 3, 3, 8);
-    // East Art Studio corner: large easel + painting + drafting desk + potted fern
-    c.rect(35, 13, 9, 9, 1);
-    c.rect(36, 14, 7, 7, 11);
-    c.hline(36, 42, 15, 13);
-    c.hline(36, 42, 16, 13);
-    c.hline(36, 42, 18, 15);
-    c.hline(36, 42, 19, 15);
-    c.set(38, 17, 9);
-    c.set(40, 15, 8);
-    c.rect(34, 26, 10, 11, 1);
-    c.rect(35, 27, 8, 9, 14);
-    c.rect(36, 28, 4, 5, 11);
-    c.set(41, 28, 9);
-    c.set(41, 30, 10);
-    c.set(41, 32, 12);
-    c.set(41, 34, 8);
-    c.circle(40.5, 41.0, 2.5, 2.2, 15);
-    // Royal-blue & gold ornate reading rug in center
-    c.rect(14, 17, 17, 17, 7);
-    c.stroke_rect(15, 18, 15, 15, 8);
-    c.rect(18, 21, 9, 9, 7);
-    c.stroke_rect(19, 22, 7, 7, 8);
     c.encode()
 }
 
@@ -1081,75 +915,6 @@ fn village_inn_exterior() -> String {
     c.set(46, 44, 6);
     c.circle(16.0, 45.0, 1.8, 1.5, 14);
     c.set(16, 44, 6);
-    c.encode()
-}
-
-fn village_inn_interior() -> String {
-    // 1:#221712 wall_dark  2:#e3d0b1 plaster    3:#6e4427 wainscot   4:#cca16c floor_a
-    // 5:#bf945f floor_b    6:#5c6069 stone_dk   7:#8b909c stone_hi   8:#e85822 fire_or
-    // 9:#ffd954 fire_gold  a:#b83535 quilt_red  b:#f7f4ed pillow_wh  c:#4a2b17 oak_dark
-    // d:#7d4e2b oak_mid    e:#a85d28 rug_amber  f:#3e8048 plant_grn
-    let mut c = make_interior_shell_48(
-        &[
-            "#221712", "#e3d0b1", "#6e4427", "#cca16c", "#bf945f", "#5c6069", "#8b909c",
-            "#e85822", "#ffd954", "#b83535", "#f7f4ed", "#4a2b17", "#7d4e2b", "#a85d28",
-            "#3e8048",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        14,
-    );
-    // Grand river-stone hearth & crackling fireplace along north center
-    c.rect(16, 1, 16, 9, 1);
-    c.rect(17, 2, 14, 7, 6);
-    for x in (18..30).step_by(3) {
-        c.rect(x, 3, 2, 2, 7);
-    }
-    c.rect(20, 5, 8, 4, 1);
-    c.rect(21, 6, 6, 3, 8);
-    c.rect(22, 7, 4, 2, 9);
-    c.set(23, 6, 9);
-    c.set(25, 6, 9);
-    c.rect(18, 9, 12, 2, 7);
-    // Warm amber hearth rug glowing softly in front of fireplace
-    c.rect(17, 13, 14, 7, 14);
-    c.stroke_rect(18, 14, 12, 5, 9);
-    c.rect(21, 15, 6, 3, 8);
-
-    // Rustic Tavern Tap Bar + round stools on west side
-    c.rect(3, 10, 8, 13, 1);
-    c.rect(4, 11, 6, 11, 13);
-    c.rect(5, 12, 4, 9, 12);
-    c.rect(5, 13, 3, 2, 9);
-    c.rect(5, 18, 3, 2, 11);
-    for sy in [13isize, 18] {
-        c.rect(12, sy, 2, 3, 12);
-        c.set(12, sy + 1, 13);
-    }
-    // Communal oak banquet table with benches on south-west
-    c.rect(5, 28, 12, 9, 1);
-    c.rect(6, 29, 10, 7, 13);
-    c.rect(7, 30, 8, 5, 3);
-    c.set(9, 32, 9);
-    c.set(13, 32, 11);
-    c.rect(7, 26, 8, 2, 12);
-    c.rect(7, 37, 8, 2, 12);
-
-    // Two cozy timber-frame guest beds on east side with plump pillows, quilts & glowing bedside lamps
-    for by in [11isize, 26] {
-        c.rect(34, by, 10, 12, 1);
-        c.rect(35, by + 1, 8, 10, 12);
-        c.rect(36, by + 2, 6, 3, 11);
-        c.rect(36, by + 5, 6, 5, 10);
-        c.hline(36, 41, by + 6, 9);
-        c.rect(29, by + 1, 4, 4, 1);
-        c.rect(30, by + 2, 2, 2, 13);
-        c.set(31, by + 2, 9);
-    }
-    c.circle(6.5, 42.0, 2.5, 2.2, 15);
     c.encode()
 }
 
@@ -1782,24 +1547,24 @@ struct Lot {
 ///   Trailer in the woods, and east to the Elementary School and the Baseball Field; the
 ///   community garden lies just south of it.
 const TOWN_PLAN: [Lot; 18] = [
-    Lot { name: "Loggers Bar", dx: -27, dy: -36, footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
-    Lot { name: "Gun Shop", dx: 10, dy: -36, footprint: 3, exterior: te::gun_shop_exterior, interior: te::gun_shop_interior },
-    Lot { name: "Car Dealership", dx: 40, dy: -36, footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
-    Lot { name: "Antique Shop", dx: -15, dy: -25, footprint: 3, exterior: te::antique_shop_exterior, interior: te::antique_shop_interior },
-    Lot { name: "Library & Studio", dx: 14, dy: -24, footprint: 3, exterior: library_studio_exterior, interior: library_studio_interior },
-    Lot { name: "Redwood Coffee", dx: -9, dy: -13, footprint: 3, exterior: cafe_exterior, interior: cafe_interior },
-    Lot { name: "General Store", dx: 9, dy: -13, footprint: 3, exterior: general_store_exterior, interior: general_store_interior },
-    Lot { name: "Community Church", dx: -34, dy: -18, footprint: 3, exterior: te::church_exterior, interior: te::church_interior },
-    Lot { name: "Victorian Inn", dx: -27, dy: 0, footprint: 3, exterior: village_inn_exterior, interior: village_inn_interior },
-    Lot { name: "Town Park", dx: 0, dy: 3, footprint: 4, exterior: te::town_park_exterior, interior: te::town_park_interior },
-    Lot { name: "Town Hall", dx: 26, dy: 3, footprint: 4, exterior: te::town_hall_exterior, interior: te::town_hall_interior },
-    Lot { name: "Water Tower", dx: 36, dy: -14, footprint: 4, exterior: te::water_tower_exterior, interior: te::water_tower_interior },
-    Lot { name: "Elementary School", dx: 38, dy: 19, footprint: 4, exterior: te::school_exterior, interior: te::school_interior },
-    Lot { name: "Baseball Field", dx: 58, dy: 21, footprint: 4, exterior: te::baseball_field_exterior, interior: te::baseball_field_interior },
-    Lot { name: "Lurve Mansion", dx: -36, dy: 21, footprint: 4, exterior: te::mansion_exterior, interior: te::mansion_interior },
-    Lot { name: "Yellow Cottage", dx: -19, dy: 19, footprint: 3, exterior: te::yellow_cottage_exterior, interior: te::yellow_cottage_interior },
-    Lot { name: "Ranch House", dx: 16, dy: 23, footprint: 3, exterior: te::ranch_house_exterior, interior: te::ranch_house_interior },
-    Lot { name: "Old Trailer", dx: -58, dy: 33, footprint: 3, exterior: te::old_trailer_exterior, interior: te::old_trailer_interior },
+    Lot { name: "Loggers Bar", dx: -27, dy: -36, footprint: 3, exterior: te::loggers_bar_exterior, interior: rooms_a::loggers_bar_room },
+    Lot { name: "Gun Shop", dx: 10, dy: -36, footprint: 3, exterior: te::gun_shop_exterior, interior: rooms_a::gun_shop_room },
+    Lot { name: "Car Dealership", dx: 40, dy: -36, footprint: 4, exterior: te::car_dealership_exterior, interior: rooms_a::car_dealership_room },
+    Lot { name: "Antique Shop", dx: -15, dy: -25, footprint: 3, exterior: te::antique_shop_exterior, interior: rooms_a::antique_shop_room },
+    Lot { name: "Library & Studio", dx: 14, dy: -24, footprint: 3, exterior: library_studio_exterior, interior: rooms_b::library_studio_room },
+    Lot { name: "Redwood Coffee", dx: -9, dy: -13, footprint: 3, exterior: cafe_exterior, interior: rooms_a::coffee_room },
+    Lot { name: "General Store", dx: 9, dy: -13, footprint: 3, exterior: general_store_exterior, interior: rooms_a::general_store_room },
+    Lot { name: "Community Church", dx: -34, dy: -18, footprint: 3, exterior: te::church_exterior, interior: rooms_b::church_room },
+    Lot { name: "Victorian Inn", dx: -27, dy: 0, footprint: 3, exterior: village_inn_exterior, interior: rooms_b::inn_room },
+    Lot { name: "Town Park", dx: 0, dy: 3, footprint: 4, exterior: te::town_park_exterior, interior: rooms_c::town_park_room },
+    Lot { name: "Town Hall", dx: 26, dy: 3, footprint: 4, exterior: te::town_hall_exterior, interior: rooms_b::town_hall_room },
+    Lot { name: "Water Tower", dx: 36, dy: -14, footprint: 4, exterior: te::water_tower_exterior, interior: rooms_b::water_tower_room },
+    Lot { name: "Elementary School", dx: 38, dy: 19, footprint: 4, exterior: te::school_exterior, interior: rooms_b::school_room },
+    Lot { name: "Baseball Field", dx: 58, dy: 21, footprint: 4, exterior: te::baseball_field_exterior, interior: rooms_c::baseball_field_room },
+    Lot { name: "Lurve Mansion", dx: -36, dy: 21, footprint: 4, exterior: te::mansion_exterior, interior: rooms_c::mansion_room },
+    Lot { name: "Yellow Cottage", dx: -19, dy: 19, footprint: 3, exterior: te::yellow_cottage_exterior, interior: rooms_c::yellow_cottage_room },
+    Lot { name: "Ranch House", dx: 16, dy: 23, footprint: 3, exterior: te::ranch_house_exterior, interior: rooms_c::ranch_house_room },
+    Lot { name: "Old Trailer", dx: -58, dy: 33, footprint: 3, exterior: te::old_trailer_exterior, interior: rooms_c::old_trailer_room },
 ];
 
 /// Row of the highway and column of Main Street, relative to the centre of the square (each is
@@ -2085,6 +1850,46 @@ mod tree_tests {
             let share = core as f32 / cells as f32;
             assert!(share <= 0.11, "seed {}: {:.0}% of the middle of town is trees", seed, 100.0 * share);
             assert!(core >= 40, "seed {}: only {} redwoods left in town", seed, core);
+        }
+    }
+}
+
+#[cfg(test)]
+mod room_preview {
+    use super::TOWN_PLAN;
+    use crate::pixel_art::{parse_pixel_art, MAX_INTERIOR_ART_DIM};
+
+    /// Every room in town is drawn wide and fine, 128x96, so it fills the screen and holds a crowd.
+    #[test]
+    fn every_room_is_128_by_96() {
+        for lot in &TOWN_PLAN {
+            let p = parse_pixel_art(&(lot.interior)(), MAX_INTERIOR_ART_DIM)
+                .unwrap_or_else(|e| panic!("{}: {e}", lot.name));
+            assert_eq!((p.width, p.height), (128, 96), "{}", lot.name);
+        }
+    }
+
+    /// Writes each building's inside (and outside) as raw RGBA into `$ROOM_DIR`, named
+    /// `<Name>_in_<w>x<h>.rgba`; `$ROOM_ONLY` (comma-separated names) limits which.
+    /// `ROOM_DIR=/tmp/x cargo test -p worldbox-core --lib room_preview -- --ignored`
+    #[test]
+    #[ignore]
+    fn dump_rooms() {
+        let dir = std::env::var("ROOM_DIR").expect("set ROOM_DIR");
+        let only = std::env::var("ROOM_ONLY").unwrap_or_default();
+        for lot in &TOWN_PLAN {
+            if !only.is_empty() && !only.split(',').any(|n| n.trim() == lot.name) {
+                continue;
+            }
+            for (tag, art) in [("in", (lot.interior)()), ("out", (lot.exterior)())] {
+                let p = parse_pixel_art(&art, MAX_INTERIOR_ART_DIM).unwrap();
+                let mut raw = Vec::with_capacity(p.width * p.height * 4);
+                for px in &p.pixels {
+                    raw.extend_from_slice(px);
+                }
+                std::fs::write(format!("{dir}/{}_{tag}_{}x{}.rgba", lot.name, p.width, p.height), raw)
+                    .unwrap();
+            }
         }
     }
 }

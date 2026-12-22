@@ -5,7 +5,7 @@
 //! shop. Each is a 48x48 exterior
 //! plus a 48x48 top-down cutaway interior, drawn with the same `Canvas` as the downtown shops.
 
-use super::{make_interior_shell_48, Canvas};
+use super::Canvas;
 
 const OUTLINE: &str = "#1c1a1d";
 
@@ -86,24 +86,6 @@ fn car_front(c: &mut Canvas, x: isize, y: isize, body: u8, shade: u8, glass: u8,
     c.set(x + 11, y + 6, outline);
     c.rect(x + 1, y + 7, 2, 1, tyre);
     c.rect(x + 9, y + 7, 2, 1, tyre);
-}
-
-/// Top-down car, 10x18 (front at the top), at `(x, y)`.
-#[allow(clippy::too_many_arguments)]
-fn car_top(c: &mut Canvas, x: isize, y: isize, body: u8, shade: u8, glass: u8, light: u8, tyre: u8, outline: u8) {
-    for (wy, wx) in [(y + 3, x - 1), (y + 3, x + 10), (y + 12, x - 1), (y + 12, x + 10)] {
-        c.rect(wx, wy, 1, 3, tyre);
-    }
-    c.rect(x + 1, y, 8, 18, outline);
-    c.rect(x, y + 1, 10, 16, outline);
-    c.rect(x + 1, y + 1, 8, 16, body);
-    c.rect(x + 2, y + 5, 6, 3, glass);
-    c.rect(x + 2, y + 8, 6, 4, shade);
-    c.rect(x + 2, y + 12, 6, 2, glass);
-    c.set(x + 1, y + 1, light);
-    c.set(x + 8, y + 1, light);
-    c.vline(x + 4, y + 1, y + 4, shade);
-    c.vline(x + 5, y + 1, y + 4, shade);
 }
 
 /// Pointed-arch (lancet) stained-glass window, 5 wide, apex at `(x + 2, y)`, `h` tall.
@@ -215,90 +197,6 @@ pub(super) fn water_tower_exterior() -> String {
     c.encode()
 }
 
-pub(super) fn water_tower_interior() -> String {
-    // Pump room under the tank: cinder-block walls, concrete floor, the riser coming down
-    // through the ceiling into the pump, gauges, a ladder up to the tank, chlorine drums.
-    let mut c = make_interior_shell_48(
-        &[
-            "#2a2c30", "#9a9c98", "#6e706c", "#b4b2aa", "#a8a69e", "#7c8790", "#3d4650",
-            "#c4ccd2", "#c8322c", "#2f6fb0", "#87593a", "#f2efe4", "#4e5860", "#f2c23a",
-            "#3fa35a",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Cinder-block coursing on the north wall
-    for y in [3isize, 5] {
-        c.hline(2, 45, y, 3);
-    }
-    for y in 2..6isize {
-        let off = if (y / 2) % 2 == 0 { 0 } else { 3 };
-        for x in (2 + off..46).step_by(6) {
-            c.set(x, y, 3);
-        }
-    }
-    // Control panel with status lights, two pressure gauges, ladder up into the tank
-    c.rect(13, 1, 9, 6, 1);
-    c.rect(14, 2, 7, 4, 13);
-    for (x, col) in [(15isize, 15u8), (17, 15), (19, 9)] {
-        c.set(x, 3, col);
-    }
-    c.hline(15, 19, 5, 8);
-    for gx in [6.5f32, 40.5] {
-        c.circle(gx, 3.5, 2.2, 2.2, 1);
-        c.circle(gx, 3.5, 1.4, 1.4, 12);
-        c.set(gx as isize + 1, 3, 9);
-    }
-    for x in [28isize, 32] {
-        c.vline(x, 0, 12, 11);
-    }
-    for y in (1..12isize).step_by(2) {
-        c.hline(29, 31, y, 11);
-    }
-    // Pipe run along the foot of the north wall
-    c.rect(2, 9, 26, 2, 13);
-    c.hline(2, 27, 9, 6);
-    // The riser: a fat steel pipe coming down into the room
-    c.circle(23.5, 20.5, 6.0, 6.0, 1);
-    c.circle(23.5, 20.5, 5.0, 5.0, 13);
-    c.circle(23.5, 20.5, 4.0, 4.0, 6);
-    c.circle(22.5, 19.5, 2.0, 2.0, 8);
-    for (x, y) in [(17isize, 20isize), (29, 20), (23, 14), (23, 26)] {
-        c.set(x, y, 8);
-    }
-    // Pump and motor with a red valve wheel, plumbed into the riser
-    c.rect(5, 21, 11, 8, 1);
-    c.rect(6, 22, 9, 6, 13);
-    c.rect(7, 23, 4, 4, 6);
-    c.hline(11, 14, 24, 8);
-    c.rect(15, 23, 4, 3, 1);
-    c.hline(15, 18, 24, 6);
-    c.circle(10.5, 31.5, 2.5, 2.5, 9);
-    c.circle(10.5, 31.5, 1.2, 1.2, 4);
-    c.set(10, 31, 1);
-    // Yellow safety line round the pump
-    for x in (4..=17isize).step_by(2) {
-        c.set(x, 19, 14);
-        c.set(x, 35, 14);
-    }
-    // Chlorine drums
-    for (dx, dy) in [(38.5f32, 30.5f32), (42.5, 33.5), (38.5, 36.5)] {
-        c.circle(dx, dy, 2.6, 2.6, 1);
-        c.circle(dx, dy, 1.8, 1.8, 10);
-        c.set(dx as isize, dy as isize, 12);
-    }
-    // Workbench with tools
-    c.rect(32, 12, 13, 5, 1);
-    c.rect(33, 13, 11, 3, 11);
-    c.hline(34, 37, 14, 8);
-    c.rect(40, 13, 2, 2, 9);
-    c.encode()
-}
-
 // ---------------------------------------------------------------------------
 // Car Dealership (footprint 4): glass showroom on the highway with a lot full of cars
 // ---------------------------------------------------------------------------
@@ -367,63 +265,6 @@ pub(super) fn car_dealership_exterior() -> String {
         car_front(&mut c, x, 37, body, shade, 6, light, 15, 13, 1);
         c.set(x + 7, 38, 9);
     }
-    c.encode()
-}
-
-pub(super) fn car_dealership_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#2a2c30", "#9fd0e6", "#e6e8e4", "#dcdcd6", "#cfcfc8", "#6e4a30", "#3a78c2",
-            "#c8322c", "#82201d", "#2f6fb0", "#46525a", "#2c2c30", "#3f7a45", "#f2c23a",
-            "#f8f8f4",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Polished showroom tiles over the shell's planks
-    for y in 10..46isize {
-        for x in 2..46isize {
-            if y >= 42 && (19..=28).contains(&x) {
-                continue;
-            }
-            let col = if ((x / 4) + (y / 4)) % 2 == 0 { 4 } else { 5 };
-            c.set(x, y, col);
-        }
-    }
-    c.hline(2, 45, 9, 5);
-    // Window wall mullions and a "SALE" banner
-    for x in (8..46isize).step_by(8) {
-        c.vline(x, 2, 5, 3);
-    }
-    c.rect(15, 1, 18, 7, 1);
-    c.rect(16, 2, 16, 5, 8);
-    let tw = Canvas::text_width("SALE");
-    c.text(16 + (16 - tw) / 2, 2, "SALE", 15);
-    // Two cars on display, one on a turntable
-    c.circle(13.5, 22.5, 10.0, 10.5, 3);
-    c.circle(13.5, 22.5, 9.0, 9.5, 5);
-    car_top(&mut c, 9, 13, 8, 9, 11, 14, 12, 1);
-    car_top(&mut c, 31, 13, 10, 7, 11, 14, 12, 1);
-    // Salesman's desk with a computer and two chairs
-    c.rect(4, 36, 12, 5, 1);
-    c.rect(5, 37, 10, 3, 6);
-    c.rect(7, 37, 3, 2, 12);
-    c.set(12, 38, 15);
-    for x in [5isize, 12] {
-        c.rect(x, 41, 3, 2, 7);
-    }
-    // Potted plants and a bunch of balloons
-    for (px, py) in [(43.5f32, 12.5f32), (4.5, 12.5)] {
-        c.circle(px, py, 2.0, 2.0, 13);
-    }
-    for (bx, by, col) in [(40.5f32, 36.5f32, 8u8), (43.5, 35.5, 14), (42.0, 39.0, 10)] {
-        c.circle(bx, by, 1.6, 1.8, col);
-    }
-    c.line(41, 40, 42, 43, 1);
     c.encode()
 }
 
@@ -532,78 +373,6 @@ pub(super) fn town_park_exterior() -> String {
     c.encode()
 }
 
-pub(super) fn town_park_interior() -> String {
-    // Hedged lawn seen from above: gazebo, oaks, benches, flower beds, picnic table.
-    let mut c = Canvas::new(
-        48,
-        48,
-        &[
-            "#1f3d24", "#2f5e2c", "#3f7a35", "#74ad4c", "#80b856", "#2a5a2a", "#4f8f3f", "#f2efe4",
-            "#557a74", "#3b5550", "#87593a", "#d8402f", "#f2c23a", "#5a3a24", "#b4b2aa",
-        ],
-    );
-    c.rect(0, 0, 48, 48, 1);
-    c.rect(1, 1, 46, 46, 2);
-    for y in 1..47isize {
-        for x in 1..47isize {
-            if (x + y) % 5 == 0 {
-                c.set(x, y, 3);
-            }
-        }
-    }
-    // Mown lawn in stripes
-    for y in 4..44isize {
-        for x in 4..44isize {
-            c.set(x, y, if (x / 4) % 2 == 0 { 4 } else { 5 });
-        }
-    }
-    // Gate in the hedge at the bottom centre
-    for y in 44..48isize {
-        for x in 20..28isize {
-            c.set(x, y, if (x / 4) % 2 == 0 { 4 } else { 5 });
-        }
-    }
-    // Gazebo roof from above: octagon with ridges and a finial
-    c.circle(23.5, 16.5, 7.6, 7.6, 1);
-    c.circle(23.5, 16.5, 6.6, 6.6, 9);
-    for k in 0..8 {
-        let a = k as f32 * std::f32::consts::FRAC_PI_4;
-        for r in 1..7 {
-            let x = (23.5 + a.cos() * r as f32).round() as isize;
-            let y = (16.5 + a.sin() * r as f32).round() as isize;
-            c.set(x, y, 10);
-        }
-    }
-    c.rect(23, 16, 2, 2, 8);
-    // Oaks in the corners
-    for (tx, ty) in [(8.5f32, 8.5f32), (39.5, 8.5), (8.5, 34.5)] {
-        c.circle(tx, ty, 5.6, 5.6, 1);
-        c.circle(tx, ty, 4.8, 4.8, 6);
-        c.circle(tx - 1.2, ty - 1.2, 2.8, 2.8, 7);
-    }
-    // Benches facing the gazebo
-    for (bx, by) in [(12isize, 26isize), (30, 26)] {
-        c.rect(bx, by, 7, 3, 1);
-        c.hline(bx + 1, bx + 5, by + 1, 11);
-    }
-    // Flower beds
-    for (fx, fy) in [(23.5f32, 30.5f32), (40.0, 22.0)] {
-        c.circle(fx, fy, 3.2, 2.2, 14);
-        for (dx, dy, col) in [(-2isize, 0isize, 12u8), (0, -1, 13), (2, 0, 12), (0, 1, 13), (-1, 1, 12), (1, -1, 12)] {
-            c.set(fx as isize + dx, fy as isize + dy, col);
-        }
-    }
-    // Picnic table
-    c.rect(32, 34, 10, 2, 1);
-    c.rect(31, 37, 12, 4, 1);
-    c.rect(32, 38, 10, 2, 11);
-    c.rect(32, 42, 10, 2, 1);
-    // Lamp post and a stone birdbath
-    c.circle(16.5, 39.5, 1.5, 1.5, 15);
-    c.set(16, 39, 8);
-    c.encode()
-}
-
 // ---------------------------------------------------------------------------
 // Elementary School (footprint 4): red brick with a bell cupola, a flagpole and tall windows
 // ---------------------------------------------------------------------------
@@ -699,60 +468,6 @@ pub(super) fn school_exterior() -> String {
     c.encode()
 }
 
-pub(super) fn school_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#2a1f1a", "#efe3c4", "#9c6a3e", "#d9b98a", "#ccab7c", "#2f5a44", "#b53832",
-            "#f4f4ee", "#c89a5c", "#6e4a30", "#3a78c2", "#d8402f", "#2f6fb0", "#3fa35a",
-            "#f2c23a",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Chalkboard with the day's lesson, a wall clock, and a strip of the alphabet
-    c.rect(11, 0, 26, 8, 1);
-    c.rect(12, 1, 24, 6, 6);
-    c.text(14, 2, "ABC", 8);
-    c.hline(28, 33, 3, 8);
-    c.hline(28, 31, 5, 8);
-    c.hline(12, 35, 7, 10);
-    c.circle(42.5, 3.5, 2.2, 2.2, 1);
-    c.circle(42.5, 3.5, 1.5, 1.5, 8);
-    c.set(42, 3, 1);
-    c.set(42, 2, 1);
-    for (i, x) in (3..10isize).step_by(2).enumerate() {
-        c.rect(x, 2, 1, 2, [12u8, 15, 14, 13][i % 4]);
-    }
-    // Teacher's desk with an apple
-    c.rect(16, 10, 16, 5, 1);
-    c.rect(17, 11, 14, 3, 9);
-    c.set(29, 11, 12);
-    c.set(29, 10, 14);
-    c.rect(18, 11, 3, 2, 8);
-    // Rows of pupils' desks with their chairs
-    for y in [19isize, 27, 35] {
-        for x in [7isize, 21, 35] {
-            c.rect(x, y, 7, 4, 1);
-            c.rect(x + 1, y + 1, 5, 2, 9);
-            c.rect(x + 2, y + 4, 3, 2, 11);
-        }
-    }
-    // Globe on a stand and the cubbies
-    c.circle(5.5, 12.5, 2.6, 2.6, 1);
-    c.circle(5.5, 12.5, 1.9, 1.9, 13);
-    c.set(5, 12, 14);
-    c.set(6, 13, 14);
-    c.rect(42, 14, 4, 22, 1);
-    for y in (15..35isize).step_by(3) {
-        c.rect(43, y, 2, 2, [12u8, 11, 15, 14][((y / 3) % 4) as usize]);
-    }
-    c.encode()
-}
-
 // ---------------------------------------------------------------------------
 // Baseball Field (footprint 4): diamond, light towers, scoreboard, bleachers and dugout
 // ---------------------------------------------------------------------------
@@ -843,68 +558,6 @@ pub(super) fn baseball_field_exterior() -> String {
     c.encode()
 }
 
-pub(super) fn baseball_field_interior() -> String {
-    let mut c = Canvas::new(
-        48,
-        48,
-        &[
-            "#1f2a1f", "#2f5e3a", "#f2c23a", "#6fa64a", "#7ab354", "#c08a55", "#9c6a3e", "#f4f4ee",
-            "#9aa0a6", "#5c6268", "#a8432f", "#d9b27a", "#c4cad0", "#1f3d2c", "#eaa944",
-        ],
-    );
-    // Outfield fence round the edge, gate at the bottom
-    c.rect(0, 0, 48, 48, 1);
-    c.rect(1, 1, 46, 46, 2);
-    c.hline(1, 46, 3, 3);
-    for y in 4..45isize {
-        for x in 4..44isize {
-            c.set(x, y, if (x / 4) % 2 == 0 { 4 } else { 5 });
-        }
-    }
-    for y in 45..48isize {
-        for x in 20..28isize {
-            c.set(x, y, if (x / 4) % 2 == 0 { 4 } else { 5 });
-        }
-    }
-    // Scoreboard over the centre-field fence
-    c.rect(16, 0, 16, 3, 14);
-    for x in (18..31isize).step_by(3) {
-        c.set(x, 1, 15);
-    }
-    // Infield: dirt base paths round the infield grass, the mound, bases and home plate
-    let (cx, cy) = (23.5f32, 25.5f32);
-    for y in 10..42isize {
-        for x in 6..42isize {
-            let d = (x as f32 - cx).abs() + (y as f32 - cy).abs();
-            if d <= 13.0 && d > 9.0 {
-                c.set(x, y, 6);
-            }
-        }
-    }
-    c.circle(cx, cy, 2.2, 2.2, 6);
-    c.hline(23, 24, 25, 8);
-    for (x, y) in [(23isize, 13isize), (10, 25), (36, 25), (23, 37)] {
-        c.rect(x, y, 2, 2, 8);
-    }
-    // Foul lines out to the corners
-    c.line(22, 38, 5, 21, 8);
-    c.line(25, 38, 42, 21, 8);
-    // Dugouts either side of home, bleachers down the left-field line
-    c.rect(4, 40, 12, 4, 1);
-    c.rect(5, 41, 10, 2, 11);
-    c.rect(32, 40, 12, 4, 1);
-    c.rect(33, 41, 10, 2, 11);
-    c.rect(4, 6, 4, 14, 1);
-    for y in (7..19isize).step_by(2) {
-        c.hline(5, 6, y, 13);
-    }
-    // A bat and a bucket of balls by the first-base dugout
-    c.line(35, 36, 40, 34, 12);
-    c.circle(41.5, 37.5, 1.5, 1.5, 9);
-    c.set(41, 37, 8);
-    c.encode()
-}
-
 // ---------------------------------------------------------------------------
 // Community Church (footprint 3): white clapboard with a steeple, cross and stained glass
 // ---------------------------------------------------------------------------
@@ -979,61 +632,6 @@ pub(super) fn church_exterior() -> String {
     for sx in [5.5f32, 42.5] {
         c.circle(sx, 43.5, 3.0, 2.4, 1);
         c.circle(sx, 43.5, 2.2, 1.6, 15);
-    }
-    c.encode()
-}
-
-pub(super) fn church_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#2a1f1a", "#efe8d8", "#9c6a3e", "#c9a06c", "#bb925e", "#5a3a24", "#9a2a2a",
-            "#7a5034", "#f8f4ec", "#d9a43a", "#3a78c2", "#d8402f", "#f2c23a", "#3f7a45",
-            "#b6c2ca",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Stained-glass windows and a gold cross on the north wall
-    for x in [5isize, 38] {
-        c.rect(x, 1, 5, 7, 1);
-        for (i, y) in (2..7isize).enumerate() {
-            c.hline(x + 1, x + 3, y, [11u8, 13, 12, 14, 11][i]);
-        }
-    }
-    c.rect(22, 1, 4, 7, 1);
-    c.vline(23, 1, 6, 10);
-    c.vline(24, 1, 6, 10);
-    c.hline(21, 26, 3, 10);
-    // Altar with candles, pulpit, organ, flowers
-    c.rect(15, 10, 18, 5, 1);
-    c.rect(16, 11, 16, 3, 9);
-    c.hline(16, 31, 13, 10);
-    for x in [17isize, 30] {
-        c.set(x, 10, 13);
-        c.set(x, 11, 10);
-    }
-    c.rect(5, 10, 6, 6, 1);
-    c.rect(6, 11, 4, 4, 8);
-    c.rect(37, 9, 8, 7, 1);
-    c.rect(38, 10, 6, 5, 6);
-    for x in (38..44isize).step_by(2) {
-        c.vline(x, 10, 12, 15);
-    }
-    for fx in [13.5f32, 34.5] {
-        c.circle(fx, 12.0, 1.4, 1.4, 14);
-        c.set(fx as isize, 11, 12);
-    }
-    // Pews either side of the centre aisle
-    for y in (18..=38isize).step_by(5) {
-        for x in [4isize, 28] {
-            c.rect(x, y, 16, 3, 1);
-            c.rect(x + 1, y + 1, 14, 1, 8);
-            c.hline(x + 1, x + 14, y, 6);
-        }
     }
     c.encode()
 }
@@ -1138,73 +736,6 @@ pub(super) fn antique_shop_exterior() -> String {
     for (x, h) in [(5isize, 3isize), (9, 2), (19, 3), (29, 2), (37, 3), (46, 4)] {
         c.vline(x, 46 - h, 46, 13);
         c.set(x - 1, 46 - h + 1, 13);
-    }
-    c.encode()
-}
-
-pub(super) fn antique_shop_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#241a14", "#c8b89a", "#7a5a3a", "#b08a60", "#a17c54", "#5a3a24", "#8a6a5a",
-            "#c9a040", "#9fb4bc", "#d8d8d0", "#8e2d29", "#4f7a45", "#ece6d6", "#e6d8a8",
-            "#87593a",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Old paintings in gilt frames, a mirror, a mounted clock
-    for (x, w, col) in [(12isize, 7isize, 12u8), (21, 5, 9), (30, 8, 11)] {
-        c.rect(x, 1, w, 6, 8);
-        c.rect(x + 1, 2, w - 2, 4, col);
-    }
-    // Grandfather clock
-    c.rect(3, 2, 6, 14, 1);
-    c.rect(4, 3, 4, 12, 6);
-    c.circle(5.5, 5.5, 1.4, 1.4, 14);
-    c.vline(5, 9, 13, 8);
-    // Glass display counter of old jewellery, with the till
-    c.rect(13, 11, 22, 6, 1);
-    c.rect(14, 12, 20, 4, 9);
-    for (x, y) in [(16isize, 13isize), (19, 14), (23, 13), (26, 14), (30, 13)] {
-        c.set(x, y, 8);
-    }
-    c.rect(29, 9, 5, 3, 1);
-    c.rect(30, 10, 3, 1, 8);
-    // Shelves crammed with odds and ends along the east wall
-    c.rect(40, 10, 6, 32, 1);
-    c.rect(41, 11, 4, 30, 6);
-    for y in (12..40isize).step_by(4) {
-        c.hline(41, 44, y + 2, 1);
-        c.set(41, y, 13);
-        c.set(42, y + 1, 8);
-        c.set(43, y, 11);
-        c.set(44, y + 1, 12);
-    }
-    // Gramophone, a red velvet armchair, a steamer trunk, a stack of chairs, a lamp
-    c.circle(9.5, 22.5, 3.0, 3.0, 8);
-    c.circle(9.5, 22.5, 1.6, 1.6, 6);
-    c.rect(7, 25, 5, 3, 15);
-    c.rect(4, 31, 10, 6, 1);
-    c.rect(5, 32, 8, 4, 11);
-    c.hline(5, 12, 32, 15);
-    c.rect(28, 33, 9, 6, 1);
-    c.rect(29, 34, 7, 4, 15);
-    c.vline(31, 34, 37, 8);
-    c.vline(34, 34, 37, 8);
-    c.rect(18, 36, 5, 5, 1);
-    c.rect(19, 37, 3, 3, 15);
-    c.circle(34.0, 24.0, 2.4, 2.4, 12);
-    c.set(34, 24, 14);
-    // Cobwebs in the corners
-    for (x, y, dx) in [(2isize, 9isize, 1isize), (45, 9, -1)] {
-        for k in 0..4 {
-            c.set(x + dx * k, y + 3 - k, 10);
-        }
-        c.set(x + dx, y + 1, 10);
     }
     c.encode()
 }
@@ -1319,71 +850,6 @@ pub(super) fn old_trailer_exterior() -> String {
     c.encode()
 }
 
-pub(super) fn old_trailer_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#241a14", "#8a6038", "#6a4628", "#d8c890", "#ccbb82", "#a8643a", "#5a5a3a",
-            "#6e3e22", "#4a4a50", "#6ab0d0", "#c4ccd2", "#c8322c", "#d8d0b8", "#2f6fb0",
-            "#5f8a3a",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Fake wood panelling and a water stain
-    for x in (4..46isize).step_by(4) {
-        c.vline(x, 2, 7, 3);
-    }
-    c.circle(17.0, 3.0, 2.0, 1.2, 3);
-    // Saggy couch facing an old TV on a milk crate
-    c.rect(4, 10, 15, 6, 1);
-    c.rect(5, 11, 13, 4, 6);
-    c.vline(9, 12, 14, 8);
-    c.vline(13, 12, 14, 8);
-    c.set(7, 12, 12);
-    c.rect(7, 21, 9, 6, 1);
-    c.rect(8, 22, 7, 4, 9);
-    c.rect(9, 22, 5, 3, 10);
-    c.rect(8, 27, 7, 4, 14);
-    c.hline(8, 14, 29, 1);
-    // Kitchenette: stove, sink piled with dishes
-    c.rect(29, 9, 17, 6, 1);
-    c.rect(30, 10, 15, 4, 3);
-    c.rect(31, 10, 5, 4, 9);
-    c.set(32, 11, 1);
-    c.set(34, 12, 1);
-    c.rect(39, 10, 5, 3, 11);
-    c.set(40, 11, 13);
-    c.set(42, 11, 12);
-    // Folding table, two chairs, an overflowing ashtray
-    c.rect(31, 22, 9, 6, 1);
-    c.rect(32, 23, 7, 4, 13);
-    c.set(35, 24, 9);
-    for x in [29isize, 40] {
-        c.rect(x, 24, 2, 3, 14);
-    }
-    // Mattress on the floor
-    c.rect(3, 34, 13, 9, 1);
-    c.rect(4, 35, 11, 7, 13);
-    c.rect(5, 36, 4, 2, 11);
-    c.circle(11.0, 39.0, 1.6, 1.0, 5);
-    // Beer cans everywhere, a trash bag, a box fan
-    for (x, y) in [(21isize, 17isize), (24, 31), (28, 37), (37, 33), (19, 40), (26, 13)] {
-        c.set(x, y, 11);
-        c.set(x, y + 1, 12);
-    }
-    c.circle(42.5, 30.5, 2.5, 2.5, 1);
-    c.circle(42.0, 30.0, 1.4, 1.4, 9);
-    c.rect(38, 37, 6, 6, 1);
-    c.rect(39, 38, 4, 4, 9);
-    c.line(39, 38, 42, 41, 11);
-    c.line(39, 41, 42, 38, 11);
-    c.encode()
-}
-
 // ---------------------------------------------------------------------------
 // Loggers Bar (footprint 3): dark plank false front, neon BAR sign, axes and a crosscut saw
 // ---------------------------------------------------------------------------
@@ -1474,71 +940,6 @@ pub(super) fn loggers_bar_exterior() -> String {
         c.rect(kx + 1, 40, 3, 3, 14);
         c.hline(kx + 1, kx + 3, 41, 11);
     }
-    c.encode()
-}
-
-pub(super) fn loggers_bar_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#1e1612", "#6a4628", "#4a3020", "#8a6040", "#7e5638", "#3a2618", "#8e2d29",
-            "#a8784a", "#3fa35a", "#eaa944", "#2f7a4a", "#ff5a48", "#c4ccd2", "#ffd860",
-            "#e8dcc0",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Back bar: bottles on shelves, a mirror, a neon sign and a dartboard
-    for x in (3..26isize).step_by(2) {
-        c.set(x, 2, [9u8, 10, 15, 9][((x / 2) % 4) as usize]);
-        c.set(x, 4, [10u8, 9, 9, 15][((x / 2) % 4) as usize]);
-    }
-    c.hline(2, 25, 3, 6);
-    c.hline(2, 25, 5, 6);
-    c.rect(11, 1, 8, 4, 13);
-    c.text(27, 2, "BAR", 12);
-    c.circle(42.5, 3.5, 2.2, 2.2, 7);
-    c.circle(42.5, 3.5, 1.2, 1.2, 15);
-    c.set(42, 3, 12);
-    // The bar counter with beer taps, and stools
-    c.rect(3, 10, 30, 5, 1);
-    c.rect(4, 11, 28, 2, 8);
-    c.hline(4, 31, 13, 6);
-    for x in [10isize, 12, 14] {
-        c.set(x, 10, 13);
-    }
-    for sx in [6.5f32, 11.5, 16.5, 21.5, 26.5] {
-        c.circle(sx, 17.0, 1.5, 1.5, 1);
-        c.set(sx as isize, 17, 12);
-    }
-    // Pool table
-    c.rect(26, 22, 16, 10, 1);
-    c.rect(27, 23, 14, 8, 6);
-    c.rect(28, 24, 12, 6, 11);
-    for (x, y) in [(28isize, 24isize), (39, 24), (28, 29), (39, 29), (33, 24), (34, 29)] {
-        c.set(x, y, 1);
-    }
-    for (x, y, col) in [(31isize, 26isize, 15u8), (35, 27, 12), (36, 25, 10), (37, 27, 9)] {
-        c.set(x, y, col);
-    }
-    c.line(29, 28, 34, 26, 14);
-    // Round tables with chairs
-    for (tx, ty) in [(8.5f32, 25.5f32), (8.5, 36.5)] {
-        c.circle(tx, ty, 3.0, 3.0, 1);
-        c.circle(tx, ty, 2.2, 2.2, 8);
-        c.set(tx as isize, ty as isize, 10);
-        for (dx, dy) in [(-4.5f32, 0.0f32), (4.5, 0.0)] {
-            c.circle(tx + dx, ty + dy, 1.1, 1.1, 6);
-        }
-    }
-    // Jukebox glowing in the corner
-    c.rect(39, 36, 7, 8, 1);
-    c.rect(40, 37, 5, 6, 14);
-    c.hline(40, 44, 39, 12);
-    c.rect(41, 40, 3, 2, 6);
     c.encode()
 }
 
@@ -1648,90 +1049,6 @@ pub(super) fn mansion_exterior() -> String {
     c.encode()
 }
 
-pub(super) fn mansion_interior() -> String {
-    // 1 dark wall 2 burgundy damask 3 white wainscot 4 marble light 5 marble dark 6 gold
-    // 7 velvet red 8 piano black 9 stair stone 10 dark wood 11 fire orange 12 lamp yellow
-    // 13 palm green 14 portrait skin 15 white
-    let mut c = Canvas::new(
-        48,
-        48,
-        &[
-            "#241a1a", "#7a2430", "#efe8da", "#e0d9cc", "#d3ccbe", "#e2b64c", "#a33040",
-            "#2b2b33", "#bdb6a8", "#5a3a24", "#f29a3a", "#ffd860", "#3f7a45", "#d9a77c",
-            "#fbf8f0",
-        ],
-    );
-    // Burgundy damask walls flecked with gold, over a white wainscot
-    c.rect(0, 0, 48, 48, 1);
-    c.rect(2, 2, 44, 4, 2);
-    for x in (3..45isize).step_by(4) {
-        c.set(x, 3, 6);
-        c.set(x + 2, 5, 6);
-    }
-    c.rect(2, 6, 44, 2, 3);
-    c.hline(2, 45, 8, 1);
-    // Chequered marble floor, and the doorway
-    for y in 9..46isize {
-        for x in 2..46isize {
-            c.set(x, y, if ((x - 2) / 3 + (y - 9) / 3) % 2 == 0 { 4 } else { 5 });
-        }
-    }
-    c.rect(20, 46, 8, 2, 4);
-    c.rect(19, 45, 1, 3, 1);
-    c.rect(28, 45, 1, 3, 1);
-    // The grand staircase sweeping down from the back wall between gold banisters
-    for (i, y) in (9..18isize).enumerate() {
-        let half = 4 + i as isize / 2;
-        c.hline(23 - half, 24 + half, y, if y % 2 == 0 { 9 } else { 15 });
-        c.set(22 - half, y, 6);
-        c.set(25 + half, y, 6);
-    }
-    c.rect(13, 17, 2, 2, 10);
-    c.rect(33, 17, 2, 2, 10);
-    // Grandfather Don Lurve's portrait in a gold frame, and the marble fireplace
-    c.rect(5, 1, 8, 7, 6);
-    c.rect(6, 2, 6, 5, 10);
-    c.hline(7, 10, 2, 15);
-    c.circle(8.5, 3.8, 1.5, 1.2, 14);
-    c.rect(7, 5, 4, 2, 1);
-    c.set(8, 5, 15);
-    c.rect(35, 1, 9, 8, 1);
-    c.rect(36, 2, 7, 6, 15);
-    c.rect(37, 4, 5, 4, 1);
-    c.rect(38, 5, 3, 3, 11);
-    c.set(39, 5, 12);
-    c.set(39, 2, 6);
-    // Lamps on side tables at the foot of the stairs
-    for x in [9isize, 37] {
-        c.rect(x, 11, 3, 3, 10);
-        c.set(x + 1, 12, 12);
-    }
-    // A grand piano and its bench
-    c.rect(4, 29, 11, 9, 1);
-    c.rect(5, 30, 9, 7, 8);
-    c.circle(9.5, 37.5, 4.0, 2.0, 8);
-    c.hline(5, 13, 30, 15);
-    for x in (6..13isize).step_by(2) {
-        c.set(x, 30, 1);
-    }
-    c.rect(7, 26, 5, 2, 10);
-    // Red velvet sofas facing each other across a low table
-    for y in [21isize, 33] {
-        c.rect(33, y, 11, 4, 1);
-        c.rect(34, y + 1, 9, 2, 7);
-    }
-    c.rect(35, 27, 7, 4, 1);
-    c.rect(36, 28, 5, 2, 10);
-    c.hline(36, 40, 28, 6);
-    // Potted palms in the corners
-    for (x, y) in [(4.5f32, 12.0f32), (43.5, 12.0), (4.5, 42.5), (43.5, 42.5)] {
-        c.circle(x, y, 2.4, 2.4, 1);
-        c.circle(x, y, 1.8, 1.8, 13);
-        c.set(x as isize, y as isize, 10);
-    }
-    c.encode()
-}
-
 // ---------------------------------------------------------------------------
 // Yellow Cottage (footprint 3): little yellow clapboard cottage behind a white picket fence
 // ---------------------------------------------------------------------------
@@ -1801,68 +1118,6 @@ pub(super) fn yellow_cottage_exterior() -> String {
         c.hline(29, 46, y, 5);
     }
     c.rect(20, 42, 8, 6, 5);
-    c.encode()
-}
-
-pub(super) fn yellow_cottage_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#2a1f1a", "#f2e2b0", "#d8cdb4", "#d6a972", "#c99c66", "#6e4a30", "#6a8ab0",
-            "#c8322c", "#f2c23a", "#f6f1e2", "#2c2c30", "#f29a3a", "#3f7a45", "#e87aa0",
-            "#c27a48",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Sprigged wallpaper, a window with gingham curtains, a plate rack
-    for y in [3isize, 5] {
-        for x in (3 + y % 4..45).step_by(4) {
-            c.set(x, y, 14);
-        }
-    }
-    c.rect(19, 1, 10, 6, 1);
-    c.rect(20, 2, 8, 4, 10);
-    c.rect(20, 2, 2, 4, 8);
-    c.rect(26, 2, 2, 4, 8);
-    // Bed with a patchwork quilt
-    c.rect(3, 10, 12, 15, 1);
-    c.rect(4, 11, 10, 3, 10);
-    for y in 14..24isize {
-        for x in 4..14isize {
-            c.set(x, y, [8u8, 9, 7, 14][(((x - 4) / 3 + (y - 14) / 3) % 4) as usize]);
-        }
-    }
-    // Wood stove with a copper kettle, and a kitchen shelf
-    c.rect(36, 9, 8, 8, 1);
-    c.rect(37, 10, 6, 6, 11);
-    c.rect(38, 13, 4, 2, 12);
-    c.circle(39.5, 11.0, 1.4, 1.0, 15);
-    c.vline(40, 0, 8, 11);
-    c.rect(28, 9, 7, 4, 1);
-    c.rect(29, 10, 5, 2, 6);
-    c.set(30, 10, 15);
-    c.set(32, 10, 9);
-    // Round table with a jug of flowers and two chairs
-    c.circle(24.0, 26.0, 4.0, 3.4, 1);
-    c.circle(24.0, 26.0, 3.2, 2.6, 6);
-    c.set(24, 25, 14);
-    c.set(23, 26, 13);
-    c.set(25, 26, 8);
-    for x in [17isize, 29] {
-        c.rect(x, 25, 3, 3, 6);
-    }
-    // Rag rug, rocking chair, a cat asleep by the stove
-    c.circle(13.0, 36.0, 6.0, 3.6, 7);
-    c.circle(13.0, 36.0, 3.6, 1.8, 10);
-    c.rect(36, 30, 6, 5, 1);
-    c.rect(37, 31, 4, 3, 15);
-    c.line(35, 36, 42, 36, 6);
-    c.circle(39.5, 19.5, 1.8, 1.2, 12);
-    c.set(41, 19, 12);
     c.encode()
 }
 
@@ -1939,59 +1194,6 @@ pub(super) fn ranch_house_exterior() -> String {
         c.circle(sx, 42.0, 2.6, 2.0, 1);
         c.circle(sx, 42.0, 1.8, 1.3, 14);
     }
-    c.encode()
-}
-
-pub(super) fn ranch_house_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#241f1a", "#9a7048", "#6e4e30", "#c8a070", "#bb9262", "#d8742a", "#7a8a3a",
-            "#5a3a24", "#6ab0d0", "#eeeae0", "#d9a43a", "#fff3b8", "#9fb4bc", "#3f7a45",
-            "#a8643a",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        7,
-    );
-    // Wood-panelled den: a long orange sofa, shag rug, glass coffee table, TV console
-    for x in (3..46isize).step_by(3) {
-        c.vline(x, 2, 7, 3);
-    }
-    c.rect(4, 10, 22, 6, 1);
-    c.rect(5, 11, 20, 4, 6);
-    for x in [11isize, 18] {
-        c.vline(x, 12, 14, 15);
-    }
-    c.rect(6, 19, 18, 10, 15);
-    for y in 19..29isize {
-        for x in 6..24isize {
-            if (x * 7 + y * 3) % 5 == 0 {
-                c.set(x, y, 6);
-            }
-        }
-    }
-    c.rect(10, 22, 10, 4, 1);
-    c.rect(11, 23, 8, 2, 13);
-    c.rect(7, 33, 16, 5, 1);
-    c.rect(8, 34, 14, 3, 8);
-    c.rect(12, 34, 6, 3, 1);
-    c.rect(13, 35, 4, 1, 9);
-    // Kitchen: counter with a breakfast bar and stools, a harvest-gold fridge
-    c.rect(30, 9, 16, 5, 1);
-    c.rect(31, 10, 14, 3, 10);
-    c.rect(41, 9, 5, 9, 1);
-    c.rect(42, 10, 3, 7, 11);
-    c.rect(30, 22, 4, 14, 1);
-    c.rect(31, 23, 2, 12, 10);
-    for y in [25isize, 30] {
-        c.circle(36.0, y as f32 + 0.5, 1.4, 1.4, 6);
-    }
-    // Lamp and a potted plant
-    c.circle(27.5, 12.5, 1.8, 1.8, 12);
-    c.circle(42.5, 40.5, 2.4, 2.4, 14);
     c.encode()
 }
 
@@ -2074,66 +1276,6 @@ pub(super) fn town_hall_exterior() -> String {
         if y > 0 {
             c.hline(x0 + 1, 23, y, 6);
         }
-    }
-    c.encode()
-}
-
-pub(super) fn town_hall_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#241c18", "#e9e2cf", "#6e4a30", "#b8875a", "#a97a50", "#2d4f3e", "#e2b64c",
-            "#f4f1e8", "#8a2f2a", "#2f5d8a", "#5a3a24", "#c8c2b4", "#87593a", "#4f7d45",
-            "#d8cfb8",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-    );
-    // Town seal between two flags, a notice board and the wall clock
-    c.circle(23.5, 4.0, 3.2, 3.2, 1);
-    c.circle(23.5, 4.0, 2.4, 2.4, 7);
-    c.circle(23.5, 4.0, 1.4, 1.4, 6);
-    c.vline(16, 1, 12, 11);
-    c.rect(17, 1, 4, 3, 9);
-    c.hline(17, 20, 2, 8);
-    c.vline(31, 1, 12, 11);
-    c.rect(27, 1, 4, 3, 10);
-    c.hline(27, 30, 2, 8);
-    c.rect(3, 1, 9, 6, 11);
-    c.rect(4, 2, 7, 4, 15);
-    for (x, y) in [(5isize, 3isize), (8, 2), (9, 4)] {
-        c.set(x, y, 9);
-    }
-    c.circle(40.5, 3.5, 2.4, 2.4, 1);
-    c.circle(40.5, 3.5, 1.7, 1.7, 8);
-    c.set(40, 3, 1);
-    c.set(40, 2, 1);
-    // The council's long desk on its dais, with name plates and the gavel
-    c.rect(7, 10, 34, 6, 1);
-    c.rect(8, 11, 32, 4, 11);
-    c.hline(8, 39, 11, 13);
-    for x in (10..38isize).step_by(6) {
-        c.rect(x, 13, 3, 1, 15);
-    }
-    c.set(23, 12, 7);
-    c.set(24, 12, 13);
-    // Podium facing the desk
-    c.rect(21, 18, 6, 4, 1);
-    c.rect(22, 19, 4, 2, 13);
-    // Public benches either side of the aisle to the door
-    for y in [25isize, 31, 37] {
-        for x in [5isize, 27] {
-            c.rect(x, y, 16, 3, 1);
-            c.rect(x + 1, y + 1, 14, 1, 13);
-        }
-    }
-    // Potted plants in the corners
-    for x in [4.0f32, 43.0] {
-        c.circle(x, 12.0, 2.2, 2.2, 1);
-        c.circle(x, 12.0, 1.5, 1.5, 14);
     }
     c.encode()
 }
@@ -2230,93 +1372,28 @@ pub(super) fn gun_shop_exterior() -> String {
     c.encode()
 }
 
-pub(super) fn gun_shop_interior() -> String {
-    let mut c = make_interior_shell_48(
-        &[
-            "#221a14", "#a89878", "#5a4630", "#b08a60", "#a17c54", "#4e5b3a", "#5d646b",
-            "#87593a", "#e9dfc6", "#e2742a", "#a3322a", "#e8dcbc", "#2c3438", "#8a8f94",
-            "#c9a040",
-        ],
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-    );
-    // Rifles standing in the rack along the back wall
-    for x in (13..36isize).step_by(3) {
-        c.vline(x, 1, 7, 7);
-        c.rect(x, 5, 2, 3, 8);
-    }
-    // A mounted deer head over the door to the back
-    c.circle(5.5, 4.5, 2.0, 2.0, 8);
-    c.line(4, 3, 2, 0, 9);
-    c.line(7, 3, 9, 0, 9);
-    c.set(3, 0, 9);
-    c.set(8, 0, 9);
-    c.set(5, 6, 1);
-    // Glass counter with boxes of shells and the till
-    c.rect(12, 12, 24, 5, 1);
-    c.rect(13, 13, 22, 3, 13);
-    for x in (15..34isize).step_by(4) {
-        c.rect(x, 14, 2, 1, 15);
-    }
-    c.rect(30, 10, 5, 3, 1);
-    c.rect(31, 11, 3, 1, 14);
-    // Shelves of ammunition and gear along the east wall
-    c.rect(40, 10, 6, 30, 1);
-    c.rect(41, 11, 4, 28, 8);
-    for y in (12..38isize).step_by(4) {
-        c.hline(41, 44, y + 2, 1);
-        c.rect(41, y, 2, 2, [11u8, 10, 12][((y / 4) % 3) as usize]);
-        c.set(44, y + 1, 15);
-    }
-    // A rack of blaze-orange vests on the west side
-    c.rect(3, 20, 2, 18, 1);
-    for y in [21isize, 26, 31] {
-        c.rect(5, y, 5, 4, 1);
-        c.rect(6, y + 1, 3, 2, 10);
-    }
-    c.encode()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pixel_art::{parse_pixel_art, MAX_STRUCT_ART_DIM};
 
     #[test]
-    fn every_new_town_building_parses_at_48x48() {
+    fn every_new_town_outside_parses_at_48x48() {
         let all = [
             water_tower_exterior(),
-            water_tower_interior(),
             car_dealership_exterior(),
-            car_dealership_interior(),
             town_park_exterior(),
-            town_park_interior(),
             school_exterior(),
-            school_interior(),
             baseball_field_exterior(),
-            baseball_field_interior(),
             church_exterior(),
-            church_interior(),
             antique_shop_exterior(),
-            antique_shop_interior(),
             old_trailer_exterior(),
-            old_trailer_interior(),
             loggers_bar_exterior(),
-            loggers_bar_interior(),
             mansion_exterior(),
-            mansion_interior(),
             yellow_cottage_exterior(),
-            yellow_cottage_interior(),
             ranch_house_exterior(),
-            ranch_house_interior(),
             town_hall_exterior(),
-            town_hall_interior(),
             gun_shop_exterior(),
-            gun_shop_interior(),
         ];
         for (i, art) in all.iter().enumerate() {
             let parsed = parse_pixel_art(art, MAX_STRUCT_ART_DIM)
@@ -2334,11 +1411,8 @@ mod tests {
         let dir = std::env::var("WB_ART_DIR").expect("set WB_ART_DIR");
         for (name, art) in [
             ("town_hall_exterior", town_hall_exterior()),
-            ("town_hall_interior", town_hall_interior()),
             ("gun_shop_exterior", gun_shop_exterior()),
-            ("gun_shop_interior", gun_shop_interior()),
             ("mansion_exterior", mansion_exterior()),
-            ("mansion_interior", mansion_interior()),
         ] {
             let p = parse_pixel_art(&art, MAX_STRUCT_ART_DIM).unwrap();
             let s = 8;

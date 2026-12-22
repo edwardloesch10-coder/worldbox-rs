@@ -96,6 +96,50 @@ pub fn camera_controls(
         .iter()
         .any(|i| matches!(i, Interaction::Hovered | Interaction::Pressed));
 
+    // Full-screen inside of a clicked building: the camera fits the room into the screen beside
+    // the World Chat and holds still (no panning or zooming) until it is closed
+    let view_now = camera.logical_viewport_size().filter(|v| v.x > 0.0 && v.y > 0.0);
+    let room_open = sandbox
+        .selected_home
+        .is_some_and(|(hx, hy)| crate::buildings::room_world_bounds(&sandbox.world, hx, hy).is_some());
+    let aspect = match (room_open, view_now) {
+        (true, Some(v)) => v.x / v.y,
+        _ => 0.0,
+    };
+    crate::buildings::ROOM_VIEW_ASPECT.store(aspect.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    if let Some((hx, hy)) = sandbox.selected_home {
+        if let Some((center, size)) = crate::buildings::room_world_bounds(&sandbox.world, hx, hy) {
+            if sandbox.room_saved_cam.is_none() {
+                sandbox.room_saved_cam = Some((cam_tf.translation, proj.scale));
+            }
+            if let Some(view) = view_now {
+                // The room takes the window's shape, so it fills the whole screen; the chat and
+                // the title bar float over it
+                cam_tf.translation.x = center.x;
+                cam_tf.translation.y = center.y;
+                proj.scale = (size.x / view.x).max(size.y / view.y);
+            }
+            wheel.clear();
+            motion.clear();
+            while !crate::chat::wb_pop_pinch_zoom().is_empty() {}
+            if keys.just_pressed(KeyCode::Escape) {
+                sandbox.selected_home = None;
+                sandbox.selected_unit = None;
+            }
+            if mouse.just_pressed(MouseButton::Left) && !over_button {
+                sandbox.left_drag_origin = cursor_opt;
+                sandbox.left_drag_panning = false;
+            }
+            sandbox.zoom_scale = proj.scale;
+            return;
+        }
+    }
+    if let Some((t, sc)) = sandbox.room_saved_cam.take() {
+        // Back out on the map where it was before the building was opened
+        cam_tf.translation = t;
+        proj.scale = sc;
+    }
+
     // Focus slightly zoomed in on the first community whenever a new world is generated
     if sandbox.pending_camera_focus {
         let focus = first_community_world_pos(&sandbox.world);
@@ -394,6 +438,50 @@ pub fn map_pointer_input(
         clear_drag_if_released(&mut sandbox);
         return;
     };
+
+    // Inside a building's full-screen view: a click picks someone in the room, a click outside
+    // the room goes back to the town, and nothing paints the map under it
+    if let Some((hx, hy)) = sandbox.selected_home {
+        if let Some((center, size)) = crate::buildings::room_world_bounds(&sandbox.world, hx, hy) {
+            sandbox.hover_tile = None;
+            let clean_click = mouse.just_released(MouseButton::Left)
+                && sandbox.left_drag_origin.is_some()
+                && !sandbox.left_drag_panning;
+            if clean_click {
+                let mut hit: Option<u32> = None;
+                let mut best = (size.x * 0.09).max(6.0).powi(2);
+                for u in &sandbox.world.units {
+                    if u.inside_home != Some((hx, hy)) {
+                        continue;
+                    }
+                    let pos = crate::buildings::indoor_unit_world_pos_for_world(
+                        &sandbox.world,
+                        hx,
+                        hy,
+                        u.home_room_x,
+                        u.home_room_y,
+                    );
+                    let d2 = pos.distance_squared(world_pos);
+                    if d2 <= best {
+                        best = d2;
+                        hit = Some(u.id);
+                    }
+                }
+                let half = size * 0.5;
+                let inside_room = (world_pos.x - center.x).abs() <= half.x
+                    && (world_pos.y - center.y).abs() <= half.y;
+                if let Some(uid) = hit {
+                    sandbox.selected_unit = Some(uid);
+                    sandbox.selected_dragon = None;
+                } else if !inside_room {
+                    sandbox.selected_home = None;
+                    sandbox.selected_unit = None;
+                }
+            }
+            clear_drag_if_released(&mut sandbox);
+            return;
+        }
+    }
 
     let norm_x = (world_pos.x + WORLD_SPRITE_W * 0.5) / WORLD_SPRITE_W;
     let norm_y = (WORLD_SPRITE_H * 0.5 - world_pos.y) / WORLD_SPRITE_H;
