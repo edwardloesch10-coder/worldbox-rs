@@ -5,6 +5,28 @@ use worldbox_core::{GodPower, World, WORLD_H, WORLD_W};
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::{CameraCommand, SandboxRes};
 
+/// Asks the page to change worlds through one of the ways off the map. `ways` lists the ways
+/// whose end was clicked (`"west-highway|town,east-highway|area"`: the same spot can be either
+/// end, and only the page knows which world it's in); the page takes the one that fits and
+/// answers with where to meet you over there (`"west-highway|area"`), or "" if none fits.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
+export function wb_take_way_out(ways) {
+  if (typeof window !== 'undefined' && typeof window.__wbTakeWayOut === 'function') {
+    return String(window.__wbTakeWayOut(String(ways || '')) || '');
+  }
+  return '';
+}
+"#)]
+extern "C" {
+    fn wb_take_way_out(ways: &str) -> String;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_take_way_out(_ways: &str) -> String {
+    String::new()
+}
+
 #[inline]
 fn tile_to_world_vec(tx: f32, ty: f32) -> Vec2 {
     Vec2::new(
@@ -132,6 +154,48 @@ pub fn camera_controls(
             (None, None) => {}
         }
         sandbox.active_interior_home = current_expanded;
+    }
+
+    // Arriving through a way off the map: once the other world is here (its seed differs from
+    // the one you left), centre once on where its road or trail meets the edge, then for a few
+    // seconds swallow the automatic re-centring a newly loaded world asks for (it can come more
+    // than once, and late), so you stay where you came in. Your own dragging isn't fought.
+    if let Some((key, asked, seen, left_seed)) = sandbox.pending_arrival.clone() {
+        let now = time.elapsed_secs_f64();
+        let target = key.split_once('|').and_then(|(slug, side)| {
+            let area = worldbox_core::village::Area::from_slug(slug)?;
+            let side = match side {
+                "town" => worldbox_core::village::WaySide::Town,
+                _ => worldbox_core::village::WaySide::Area,
+            };
+            Some(worldbox_core::village::way_crossing(area, side))
+        });
+        match (target, seen) {
+            (None, _) => sandbox.pending_arrival = None,
+            (Some((tx, ty)), None) if sandbox.world.seed != left_seed => {
+                let pos = tile_to_world_vec(tx as f32 + 1.0, ty as f32 + 1.0);
+                cam_tf.translation.x = pos.x;
+                cam_tf.translation.y = pos.y;
+                proj.scale = 0.6;
+                sandbox.pending_camera_focus = false;
+                sandbox.pending_camera_cmd = None;
+                sandbox.pending_arrival = Some((key, asked, Some(now), left_seed));
+            }
+            (Some(_), None) => {
+                if now - asked > 30.0 {
+                    sandbox.pending_arrival = None;
+                }
+            }
+            (Some(_), Some(first)) => {
+                sandbox.pending_camera_focus = false;
+                if matches!(sandbox.pending_camera_cmd, Some(CameraCommand::FitWorld)) {
+                    sandbox.pending_camera_cmd = None;
+                }
+                if now - first > 4.0 {
+                    sandbox.pending_arrival = None;
+                }
+            }
+        }
     }
 
     // Focus slightly zoomed in on the first community whenever a new world is generated
@@ -364,14 +428,30 @@ pub fn camera_controls(
         cam_tf.translation.y += drag.y * proj.scale;
     }
 
-    // Keep camera reasonably anchored near the world
-    cam_tf.translation.x = cam_tf.translation.x.clamp(-WORLD_SPRITE_W * 0.55, WORLD_SPRITE_W * 0.55);
-    cam_tf.translation.y = cam_tf.translation.y.clamp(-WORLD_SPRITE_H * 0.55, WORLD_SPRITE_H * 0.55);
+    // Never show past the edge of what is on screen (the map outdoors, the room inside a
+    // building): zoomed out no further than it filling the window, and the view kept on it, so
+    // no blue shows round the outside when dragging (re-checked every frame, so resizing holds)
+    let bounds = match crate::buildings::active_expanded_home(&sandbox) {
+        Some((hx, hy)) => crate::buildings::expanded_room_size(&sandbox.world, hx, hy),
+        None => Vec2::new(WORLD_SPRITE_W, WORLD_SPRITE_H),
+    };
+    if let Some(view) = camera.logical_viewport_size().filter(|v| v.x > 0.0 && v.y > 0.0) {
+        proj.scale = proj.scale.min((bounds.x / view.x).min(bounds.y / view.y));
+        let half = view * proj.scale * 0.5;
+        let max_x = (bounds.x * 0.5 - half.x).max(0.0);
+        let max_y = (bounds.y * 0.5 - half.y).max(0.0);
+        cam_tf.translation.x = cam_tf.translation.x.clamp(-max_x, max_x);
+        cam_tf.translation.y = cam_tf.translation.y.clamp(-max_y, max_y);
+    } else {
+        cam_tf.translation.x = cam_tf.translation.x.clamp(-bounds.x * 0.5, bounds.x * 0.5);
+        cam_tf.translation.y = cam_tf.translation.y.clamp(-bounds.y * 0.5, bounds.y * 0.5);
+    }
     sandbox.zoom_scale = proj.scale;
 }
 
 /// Maps mouse clicks/drags on the open world to GodPower painting or Unit/Kingdom inspection.
 pub fn map_pointer_input(
+    time: Res<Time>,
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window>,
@@ -408,8 +488,10 @@ pub fn map_pointer_input(
         return;
     };
 
-    let top_guard = if sandbox.show_top_bar { 76.0 } else { 36.0 };
-    let bot_guard = if sandbox.show_dock { 126.0 } else { 42.0 };
+    // Keep clicks off the toolbars only while they're shown: with them hidden the map runs to
+    // the window's edges, and the ways off the map are right at its top and bottom edges.
+    let top_guard = if sandbox.show_top_bar { 76.0 } else { 0.0 };
+    let bot_guard = if sandbox.show_dock { 126.0 } else { 0.0 };
     if over_ui
         || sandbox.pointer_over_chat
         || cursor.y < top_guard
@@ -559,6 +641,35 @@ pub fn map_pointer_input(
                 sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { uk };
                 clear_drag_if_released(&mut sandbox);
                 return;
+            }
+
+            // 2a. Where the highway or a trail runs off the edge of the map: clicking there goes
+            //     through to the world on the other side (an empty one off that edge of town,
+            //     or back to town from one).
+            let ways = worldbox_core::village::ways_at(gx, gy);
+            if !ways.is_empty() {
+                let list = ways
+                    .iter()
+                    .map(|(area, side)| {
+                        let side = match side {
+                            worldbox_core::village::WaySide::Town => "town",
+                            worldbox_core::village::WaySide::Area => "area",
+                        };
+                        format!("{}|{}", area.slug(), side)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let meet = wb_take_way_out(&list);
+                if !meet.is_empty() {
+                    sandbox.selected_home = None;
+                    sandbox.selected_unit = None;
+                    sandbox.selected_dragon = None;
+                    sandbox.selected_tile = None;
+                    let left_seed = sandbox.world.seed;
+                    sandbox.pending_arrival = Some((meet, time.elapsed_secs_f64(), None, left_seed));
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
             }
 
             // 2b. Check clickable AI-created Custom Houses (with cutaway interior_art)

@@ -92,6 +92,10 @@ pub struct SandboxRes {
     pub pending_camera_focus: bool,
     pub pending_camera_cmd: Option<CameraCommand>,
     pub pending_focus_unit: Option<String>,
+    /// After taking a way off the map: where to meet you in the other world (`"<area>|town"` or
+    /// `"<area>|area"`), when it was asked for and when the other world first showed (seconds),
+    /// and the seed of the world you left (a new seed means the other world is here).
+    pub pending_arrival: Option<(String, f64, Option<f64>, u64)>,
     pub left_drag_origin: Option<Vec2>,
     pub left_drag_panning: bool,
     pub space_used_for_pan: bool,
@@ -142,6 +146,7 @@ impl Default for SandboxRes {
             pending_camera_focus: true,
             pending_camera_cmd: None,
             pending_focus_unit: None,
+            pending_arrival: None,
             left_drag_origin: None,
             left_drag_panning: false,
             space_used_for_pan: false,

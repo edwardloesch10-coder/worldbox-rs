@@ -12,6 +12,8 @@ mod resident_art;
 pub mod residents;
 mod town_extras;
 use town_extras as te;
+pub mod ways;
+pub use ways::{way_crossing, ways_at, Area, WaySide};
 
 use crate::world::{
     custom_structure_tile_rect, CustomItem, TileKind, World, WorldItem, WORLD_H, WORLD_W,
@@ -1940,6 +1942,44 @@ fn clear_trees_around_roads_and_shops(world: &mut World) {
     }
 }
 
+/// Clears the town's meadow out of the redwoods: a rounded box round `(vx, vy)` with a ragged
+/// edge, and a few thickets left standing in its outer reaches. The empty worlds off the map's
+/// edges get the same kind of clearing.
+fn clear_town_meadow(world: &mut World, vx: isize, vy: isize) {
+    let seed = world.seed;
+    for y in 0..WORLD_H as isize {
+        for x in 0..WORLD_W as isize {
+            let u = ((x - (vx + 1)) as f32 / 72.0).abs();
+            let v = ((y - (vy + 2)) as f32 / 48.0).abs();
+            let r = u * u * u + v * v * v;
+            let edge = 0.82
+                + 0.36
+                    * crate::world::fbm(
+                        x as f32 * 0.09 + 5.0,
+                        y as f32 * 0.09 + 9.0,
+                        seed ^ 0x70_57EE,
+                    );
+            if r >= edge {
+                continue;
+            }
+            let thicket = r > 0.50
+                && crate::world::fbm(
+                    x as f32 * 0.16 + 41.0,
+                    y as f32 * 0.16 + 3.0,
+                    seed ^ 0x6_80FE,
+                ) > 0.62;
+            let idx = y as usize * WORLD_W + x as usize;
+            let new = if thicket {
+                TileKind::Forest
+            } else {
+                TileKind::Plains
+            };
+            world.tiles[idx] = new;
+            world.resource_hp[idx] = new.initial_resource_charges();
+        }
+    }
+}
+
 /// One building in the town plan.
 struct Lot {
     name: &'static str,
@@ -2002,41 +2042,9 @@ const TOWN_TREES: [(isize, isize); 36] = [
 /// - Keeps Population = 0 (zero NPCs; 100% AI-agent controlled)
 pub fn seed_classic_village(world: &mut World) {
     let (vx, vy) = ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize + 1);
-    let seed = world.seed;
 
-    // 1. Clear a meadow for the town out of the redwoods: a rounded box with a ragged edge, and
-    //    a few thickets left standing in its outer reaches.
-    for y in 0..WORLD_H as isize {
-        for x in 0..WORLD_W as isize {
-            let u = ((x - (vx + 1)) as f32 / 72.0).abs();
-            let v = ((y - (vy + 2)) as f32 / 48.0).abs();
-            let r = u * u * u + v * v * v;
-            let edge = 0.82
-                + 0.36
-                    * crate::world::fbm(
-                        x as f32 * 0.09 + 5.0,
-                        y as f32 * 0.09 + 9.0,
-                        seed ^ 0x70_57EE,
-                    );
-            if r >= edge {
-                continue;
-            }
-            let thicket = r > 0.50
-                && crate::world::fbm(
-                    x as f32 * 0.16 + 41.0,
-                    y as f32 * 0.16 + 3.0,
-                    seed ^ 0x6_80FE,
-                ) > 0.62;
-            let idx = y as usize * WORLD_W + x as usize;
-            let new = if thicket {
-                TileKind::Forest
-            } else {
-                TileKind::Plains
-            };
-            world.tiles[idx] = new;
-            world.resource_hp[idx] = new.initial_resource_charges();
-        }
-    }
+    // 1. Clear a meadow for the town out of the redwoods.
+    clear_town_meadow(world, vx, vy);
     for &(dx, dy) in &TOWN_TREES {
         let (x, y) = (vx + dx, vy + dy);
         if x >= 2 && y >= 2 && x < WORLD_W as isize - 2 && y < WORLD_H as isize - 2 {
@@ -2169,7 +2177,7 @@ pub fn seed_classic_village(world: &mut World) {
     paint_lane(
         world,
         dirt,
-        &[at(0, 26), at(9, 28), at(16, 27), at(26, 29), at(37, 27), at(47, 28), at(57, 26), at(66, 28), at(78, 25), at(92, 27)],
+        &[at(0, 26), at(9, 28), at(16, 27), at(26, 29), at(37, 27), at(47, 28), at(57, 26), at(66, 28), at(78, 25), at(92, 27), at(102, 27), at(110, 27)],
         1.5,
     );
     paint_walk(world, dirt, &[at(-20, 20), at(-20, 26)]);
@@ -2178,7 +2186,9 @@ pub fn seed_classic_village(world: &mut World) {
     paint_walk(world, dirt, &[at(37, 20), at(37, 26)]);
     paint_walk(world, dirt, &[at(57, 22), at(57, 25)]);
     paint_walk(world, dirt, &[at(-59, 34), at(-56, 34)]);
-    paint_lane(world, dirt, &[at(-57, 36), at(-60, 44), at(-56, 52), at(-60, 62)], 1.1);
+    // The trail past the trailer runs on south to the edge of the map (the way to South Woods).
+    paint_lane(world, dirt, &[at(-57, 36), at(-60, 44), at(-56, 52), at(-60, 62), at(-60, 64)], 1.1);
+    paint_walk(world, dirt, &[at(-61, 62), at(-61, 66)]);
     paint_walk(world, dirt, &[at(-35, -17), at(-35, -15)]);
     paint_lane(world, dirt, &[at(-34, -14), at(-28, -12), at(-22, -11), at(-17, -9)], 1.3);
     paint_lane(world, dirt, &[at(-34, -14), at(-43, -16), at(-52, -13), at(-62, -15), at(-76, -12)], 1.1);
@@ -2188,6 +2198,13 @@ pub fn seed_classic_village(world: &mut World) {
     paint_lane(world, dirt, &[at(17, 6), at(23, 8), at(27, 14), at(32, 20), at(36, 22)], 1.2);
     paint_rect(world, vx - 32, vy - 35, vx - 22, vy - 33, dirt);
     paint_rect(world, vx + 5, vy - 35, vx + 15, vy - 33, dirt);
+    // The east lane's last stretch to the edge of the map (the way to East Meadow), and a
+    // trail from the gun shop round its east side and north to the top edge (to North Ridge).
+    paint_walk(world, dirt, &[at(108, 27), at(113, 27)]);
+    paint_walk(world, dirt, &[at(13, -35), at(13, -66), at(9, -66), at(9, -69)]);
+    // The five ways off the map: the highway at both ends and three trails run right off the
+    // edge, each to an empty world of its own (see `ways`).
+    ways::lay_ways_out_of_town(world);
     paint_walk(world, dirt, &[at(-10, 29), at(-10, 32)]);
     paint_rect(world, vx - 17, vy + 33, vx - 4, vy + 34, dirt);
     paint_rect(world, vx - 16, vy + 35, vx - 5, vy + 40, TileKind::Farmland);

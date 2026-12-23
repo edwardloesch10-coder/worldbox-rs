@@ -902,7 +902,11 @@
     function applyServerIdToUrl(serverId, displayName) {
       const clean = slugifyServerId(serverId) || makeFreshServerId("village");
       try {
-        history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}`);
+        // Keep ?api= (a local or other game server) in the address, with the world, so a
+        // reload comes back to the same world on the same server.
+        const api = new URLSearchParams(location.search).get("api");
+        const query = api ? `?world=${clean}&api=${api}` : "";
+        history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}${query}`);
       } catch {}
       localStorage.setItem("wb_agent_world_id", clean);
       window.__wbCurrentServerId = clean;
@@ -911,6 +915,44 @@
       }
       return clean;
     }
+
+    // Ways off the map, Stardew-style: the highway and three trails run off the edges of town,
+    // and clicking where one leaves goes through to an empty world of its own,
+    // "<town>__<area>"; clicking where its road or trail leaves that world comes back to town.
+    // The game sends every way whose end was clicked ("west-highway|town,east-highway|area");
+    // this takes the one that fits the world we're in and answers where to meet us over there.
+    const WAY_AREAS = {
+      "west-highway": "West Highway",
+      "east-highway": "East Highway",
+      "south-woods": "South Woods",
+      "east-meadow": "East Meadow",
+      "north-ridge": "North Ridge",
+    };
+    window.__wbTakeWayOut = (list) => {
+      const cur = window.__wbCurrentServerId || "";
+      if (!cur) return "";
+      const join = cur.lastIndexOf("__");
+      const hereSlug = join > 0 ? cur.slice(join + 2) : "";
+      const inArea = Boolean(WAY_AREAS[hereSlug]);
+      const ways = String(list || "")
+        .split(",")
+        .map((w) => w.trim().split("|"))
+        .filter(([slug, side]) => WAY_AREAS[slug] && (side === "town" || side === "area"));
+      if (inArea) {
+        // Out here, only this world's own road or trail leads anywhere: back to town.
+        if (!ways.some(([slug, side]) => slug === hereSlug && side === "area")) return "";
+        const town = localStorage.getItem(`wb_way_home:${cur}`) || cur.slice(0, join);
+        applyServerIdToUrl(town);
+        return `${hereSlug}|town`;
+      }
+      const way = ways.find(([, side]) => side === "town");
+      if (!way) return "";
+      const slug = way[0];
+      const id = `${cur.slice(0, 48 - 2 - slug.length)}__${slug}`;
+      localStorage.setItem(`wb_way_home:${id}`, cur);
+      applyServerIdToUrl(id, `${WAY_AREAS[slug]} (${cur})`);
+      return `${slug}|area`;
+    };
 
     const initialWorldParam = slugifyServerId(new URLSearchParams(location.search).get("world"));
 

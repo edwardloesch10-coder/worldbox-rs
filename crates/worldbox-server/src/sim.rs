@@ -14,7 +14,7 @@ use worldbox_core::{
     format_hhmm, validate_and_normalize_routine, ActionTarget, ActiveBehavior, AdhocTask,
     AdhocTaskStatus, AgentAction, AgentActionKind, AgentCharacter, AgentScheduler, AgentStepEvent,
     OfflineAdhocSpec, OfflineAgentSpec, Race, RoutineBlock, RoutineBlockInput, World,
-    WorldGenConfig, WORLD_H, WORLD_W,
+    WORLD_H, WORLD_W,
 };
 
 use crate::db::{AdhocTaskRecord, CharacterRecord, RoutineBlockRecord, Store};
@@ -487,7 +487,7 @@ impl WorldRuntime {
                                 world_id, err
                             );
                             (
-                                World::generate_empty_with_config(seed, &WorldGenConfig::classic()),
+                                World::generate_for_world_id(&world_id, seed),
                                 1,
                                 snap.theme_line,
                                 0,
@@ -497,7 +497,7 @@ impl WorldRuntime {
                     }
                 }
                 _ => (
-                    World::generate_empty_with_config(seed, &WorldGenConfig::classic()),
+                    World::generate_for_world_id(&world_id, seed),
                     1,
                     String::new(),
                     0,
