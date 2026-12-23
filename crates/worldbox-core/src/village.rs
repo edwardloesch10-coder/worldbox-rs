@@ -1473,11 +1473,14 @@ fn place_shop_item(
         .unwrap_or((rx.clamp(0.2, 0.8), ry.clamp(0.2, 0.8)));
     let id = world.next_custom_id;
     world.next_custom_id = world.next_custom_id.saturating_add(1);
+    let rarity = crate::world::ItemRarity::roll(&mut world.rng);
+    let display_name =
+        crate::world::format_item_name_with_rarity(name, category, hold_style, rarity);
     world.world_items.push(WorldItem {
         id,
         item: CustomItem {
             id,
-            name: name.to_string(),
+            name: display_name,
             category: category.to_string(),
             description: description.to_string(),
             qty: 1,
@@ -1486,6 +1489,7 @@ fn place_shop_item(
             anim_frames: Vec::new(),
             anim_fps: 0,
             anim_motion: anim_motion.to_string(),
+            rarity,
         },
         x: hx as f32 + 0.5,
         y: hy as f32 + 0.5,

@@ -8,13 +8,14 @@ use crate::agent::{
 use crate::rng::Rng;
 use crate::world::{
     BlastEffect, BuildingKind, ChatMessage, CustomItem, CustomStructure, Dragon, DragonScale,
-    DragonState, InteractionEvent, Inventory, ItemKind, Kingdom, Race, TileKind, Traits, Unit,
-    UnitAnim, VictoryInfo, World, WorldEvent, WorldFx, WorldItem, TICKS_PER_YEAR, WORLD_H, WORLD_W,
+    DragonState, InteractionEvent, Inventory, ItemKind, ItemRarity, Kingdom, Race, TileKind,
+    Traits, Unit, UnitAnim, VictoryInfo, World, WorldEvent, WorldFx, WorldItem, TICKS_PER_YEAR,
+    WORLD_H, WORLD_W,
 };
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
 const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
-const SNAPSHOT_VERSION: u8 = 14;
+const SNAPSHOT_VERSION: u8 = 15;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -172,6 +173,7 @@ impl World {
                 }
                 w.u8(item.anim_fps);
                 w.str(&item.anim_motion);
+                w.u8(item.rarity.to_u8());
             }
             w.u32(u.held_item_id.unwrap_or(0));
             match &u.active_anim {
@@ -298,6 +300,7 @@ impl World {
             }
             w.u8(wi.item.anim_fps);
             w.str(&wi.item.anim_motion);
+            w.u8(wi.item.rarity.to_u8());
         }
 
         // Authoritative AI-agent world chat messages (v12)
@@ -580,6 +583,11 @@ impl World {
                     } else {
                         (Vec::new(), 0, "none".to_string())
                     };
+                    let rarity = if ver >= 15 {
+                        ItemRarity::from_u8(r.u8()?)
+                    } else {
+                        ItemRarity::Common
+                    };
                     items.push(CustomItem {
                         id,
                         name,
@@ -591,6 +599,7 @@ impl World {
                         anim_frames,
                         anim_fps,
                         anim_motion,
+                        rarity,
                     });
                 }
                 items
@@ -839,6 +848,11 @@ impl World {
                 }
                 let anim_fps = r.u8()?;
                 let anim_motion = r.str()?;
+                let rarity = if ver >= 15 {
+                    ItemRarity::from_u8(r.u8()?)
+                } else {
+                    ItemRarity::Common
+                };
                 items.push(WorldItem {
                     id,
                     item: CustomItem {
@@ -852,6 +866,7 @@ impl World {
                         anim_frames,
                         anim_fps,
                         anim_motion,
+                        rarity,
                     },
                     x,
                     y,
@@ -1383,18 +1398,24 @@ impl World {
                                 0,
                                 "none".to_string(),
                             ) {
-                                Ok(_) => {
+                                Ok(item_id) => {
+                                    let (display_name, blast_color) = self.units[ui]
+                                        .custom_items
+                                        .iter()
+                                        .find(|it| it.id == item_id)
+                                        .map(|it| (it.name.clone(), it.rarity.aura_rgb()))
+                                        .unwrap_or_else(|| (name.clone(), [255, 224, 102]));
                                     self.blasts.push(BlastEffect {
                                         x: self.units[ui].x,
                                         y: self.units[ui].y,
                                         max_radius: 1.8,
                                         age: 0.0,
                                         duration: 0.3,
-                                        color: [255, 224, 102],
+                                        color: blast_color,
                                     });
                                     custom_log = Some(format!(
                                         "{} crafted {} x{}!",
-                                        ev.character_name, name, qty
+                                        ev.character_name, display_name, qty
                                     ));
                                 }
                                 Err(err) => {

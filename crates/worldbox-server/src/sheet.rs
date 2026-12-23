@@ -102,7 +102,16 @@ pub fn sheet_view(rec: &CharacterRecord, unit: Option<&Unit>, ai_connected: bool
         let custom: Vec<Value> = u
             .custom_items
             .iter()
-            .map(|c| json!({ "name": c.name, "qty": c.qty, "category": c.category }))
+            .map(|c| {
+                json!({
+                    "name": c.name,
+                    "qty": c.qty,
+                    "category": c.category,
+                    "rarity": c.rarity.as_str(),
+                    "rarity_label": c.rarity.label(),
+                    "aura_color": c.rarity.aura_hex(),
+                })
+            })
             .collect();
         json!({
             "equipped": {

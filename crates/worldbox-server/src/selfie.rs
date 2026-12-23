@@ -61,6 +61,34 @@ impl Canvas {
         }
     }
 
+    fn draw_rarity_aura(&mut self, cx: i32, cy: i32, radius: i32, rarity: worldbox_core::ItemRarity) {
+        let [r, g, b] = rarity.aura_rgb();
+        let rad = radius.max(4) as f32;
+        let max_a = match rarity {
+            worldbox_core::ItemRarity::Legendary => 145.0,
+            worldbox_core::ItemRarity::Epic => 125.0,
+            worldbox_core::ItemRarity::Uncommon => 105.0,
+            worldbox_core::ItemRarity::Common => 95.0,
+        };
+        let x0 = (cx - radius).max(0);
+        let y0 = (cy - radius).max(0);
+        let x1 = (cx + radius).min(self.w as i32 - 1);
+        let y1 = (cy + radius).min(self.h as i32 - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let dx = (x - cx) as f32 / rad;
+                let dy = (y - cy) as f32 / rad;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d < 1.0 {
+                    let a = ((1.0 - d).powf(1.7) * max_a).round() as u8;
+                    if a > 0 {
+                        self.blend_px(x, y, [r, g, b, a]);
+                    }
+                }
+            }
+        }
+    }
+
     fn stroke_rect(&mut self, x0: i32, y0: i32, rw: i32, rh: i32, thick: i32, c: [u8; 4]) {
         self.fill_rect(x0, y0, rw, thick, c);
         self.fill_rect(x0, y0 + rh - thick, rw, thick, c);
@@ -626,6 +654,7 @@ pub fn render_world_selfie_png(
                         if let Ok(art) = parse_pixel_art(&wi.item.art, MAX_ITEM_ART_DIM) {
                             let sx = rx0 + (rx * rw as f32).round() as i32;
                             let sy = ry0 + (ry * rh as f32).round() as i32;
+                            canvas.draw_rarity_aura(sx, sy, 22, wi.item.rarity);
                             canvas.blit_nearest(&art.pixels, art.width, art.height, sx - 12, sy - 12, 24, 24, VIEW_H as i32);
                         }
                     }
@@ -659,7 +688,10 @@ pub fn render_world_selfie_png(
                 if let Some(hid) = u.held_item_id {
                     if let Some(it) = u.custom_items.iter().find(|it| it.id == hid) {
                         if let Ok(art) = parse_pixel_art(&it.art, MAX_ITEM_ART_DIM) {
-                            canvas.blit_nearest(&art.pixels, art.width, art.height, sx + uw / 4, sy - uh / 2, 22, 22, VIEW_H as i32);
+                            let ix = sx + uw / 4;
+                            let iy = sy - uh / 2;
+                            canvas.draw_rarity_aura(ix + 11, iy + 11, 20, it.rarity);
+                            canvas.blit_nearest(&art.pixels, art.width, art.height, ix, iy, 22, 22, VIEW_H as i32);
                         }
                     }
                 }
@@ -870,6 +902,7 @@ pub fn render_world_selfie_png(
             if let Ok(art) = parse_pixel_art(&wi.item.art, MAX_ITEM_ART_DIM) {
                 let sz_px = (sz_t * px_per_tile).round() as i32;
                 let (sx, sy) = to_screen(wx, wy);
+                canvas.draw_rarity_aura(sx, sy, (sz_px * 9) / 10, wi.item.rarity);
                 canvas.blit_nearest(
                     &art.pixels,
                     art.width,
@@ -997,12 +1030,15 @@ pub fn render_world_selfie_png(
             if let Some(it) = u.custom_items.iter().find(|it| it.id == hid) {
                 if let Ok(art) = parse_pixel_art(&it.art, MAX_ITEM_ART_DIM) {
                     let isz = (0.80 * px_per_tile).round() as i32;
+                    let ix = sx + uw / 4;
+                    let iy = sy - uh / 2;
+                    canvas.draw_rarity_aura(ix + isz / 2, iy + isz / 2, (isz * 9) / 10, it.rarity);
                     canvas.blit_nearest(
                         &art.pixels,
                         art.width,
                         art.height,
-                        sx + uw / 4,
-                        sy - uh / 2,
+                        ix,
+                        iy,
                         isz,
                         isz,
                         VIEW_H as i32,

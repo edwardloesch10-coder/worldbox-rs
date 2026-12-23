@@ -1060,6 +1060,15 @@
     .pc-slot .k { font-size: 0.66rem; color: #9aa0ab; text-transform: capitalize; }
     .pc-slot .v { font-size: 0.8rem; color: #fafafa; margin-top: 2px; }
     .pc-slot .v.empty { color: #6d727d; }
+    .pc-slot.pc-rarity-common { border: 1.5px solid #409cff; background: rgba(64, 156, 255, 0.12); box-shadow: 0 0 10px rgba(64, 156, 255, 0.28); }
+    .pc-slot.pc-rarity-uncommon { border: 1.5px solid #38da72; background: rgba(56, 218, 114, 0.12); box-shadow: 0 0 10px rgba(56, 218, 114, 0.30); }
+    .pc-slot.pc-rarity-epic { border: 1.5px solid #ba55ff; background: rgba(186, 85, 255, 0.15); box-shadow: 0 0 12px rgba(186, 85, 255, 0.38); }
+    .pc-slot.pc-rarity-legendary { border: 1.5px solid #ffe830; background: rgba(255, 232, 48, 0.16); box-shadow: 0 0 14px rgba(255, 232, 48, 0.48); }
+    .pc-rarity-tag { font-weight: 700; text-transform: uppercase; font-size: 0.6rem; letter-spacing: 0.04em; margin-right: 4px; }
+    .pc-rarity-tag.common { color: #68b4ff; }
+    .pc-rarity-tag.uncommon { color: #5ae88a; }
+    .pc-rarity-tag.epic { color: #d084ff; }
+    .pc-rarity-tag.legendary { color: #fff05a; }
     .pc-list-item {
       display: flex; justify-content: space-between; align-items: center; gap: 10px;
       background: #1f2125; border: 1px solid #3c3f47; border-radius: 8px; padding: 10px 12px; cursor: pointer;
@@ -1256,9 +1265,12 @@
       const slots = Object.entries(inv.equipped || {}).map(([k, v]) => `
         <div class="pc-slot"><div class="k">${escapeHtml(k)}</div>
           <div class="v ${v ? "" : "empty"}">${v ? escapeHtml(v) : "Empty"}</div></div>`).join("");
-      const items = (inv.items || []).map((it) => `
-        <div class="pc-slot"><div class="k">${escapeHtml(it.category || "item")}</div>
-          <div class="v">${escapeHtml(it.name)}${Number(it.qty) > 1 ? ` x${fmt(it.qty)}` : ""}</div></div>`).join("");
+      const items = (inv.items || []).map((it) => {
+        const rarity = ["common", "uncommon", "epic", "legendary"].includes(it.rarity) ? it.rarity : "common";
+        const rlabel = it.rarity_label || (rarity.charAt(0).toUpperCase() + rarity.slice(1));
+        return `<div class="pc-slot pc-rarity-${escapeHtml(rarity)}"><div class="k"><span class="pc-rarity-tag ${escapeHtml(rarity)}">${escapeHtml(rlabel)}</span>${escapeHtml(it.category || "item")}</div>
+          <div class="v">${escapeHtml(it.name)}${Number(it.qty) > 1 ? ` x${fmt(it.qty)}` : ""}</div></div>`;
+      }).join("");
       invHtml = `
         <div class="pc-grid">${slots}</div>
         <div class="pc-grid">

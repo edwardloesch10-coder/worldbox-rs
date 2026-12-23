@@ -1804,13 +1804,18 @@ pub fn sync_minecraft_inventory(
     mut images: ResMut<Assets<Image>>,
     mut inv_ui: ResMut<InventoryUiRes>,
     mut panel_q: Query<&mut Node, (With<MinecraftInvPanel>, Without<DragCursorIcon>)>,
-    mut slot_q: Query<(&MinecraftInvSlot, &Interaction, &mut BorderColor)>,
+    mut slot_q: Query<(
+        &MinecraftInvSlot,
+        &Interaction,
+        &mut BorderColor,
+        &mut BackgroundColor,
+    )>,
     mut icon_q: Query<
         (&MinecraftInvSlotIcon, &mut ImageNode, &mut Visibility),
         Without<DragCursorIcon>,
     >,
     mut qty_q: Query<(&MinecraftInvSlotQty, &mut Text), Without<MinecraftInvCaption>>,
-    mut cap_q: Query<&mut Text, With<MinecraftInvCaption>>,
+    mut cap_q: Query<(&mut Text, &mut TextColor), With<MinecraftInvCaption>>,
     mut drag_q: Query<
         (&mut Node, &mut ImageNode, &mut Visibility),
         (With<DragCursorIcon>, Without<MinecraftInvPanel>),
@@ -1853,6 +1858,7 @@ pub fn sync_minecraft_inventory(
         qty: u16,
         art: String,
         custom_id: Option<u32>,
+        rarity: Option<worldbox_core::ItemRarity>,
     }
 
     let u = &sandbox.world.units[ui_idx];
@@ -1872,6 +1878,7 @@ pub fn sync_minecraft_inventory(
             qty: u.wood as u16,
             art: ART_WOOD.to_string(),
             custom_id: None,
+            rarity: None,
         });
     }
     if u.stone > 0 {
@@ -1883,6 +1890,7 @@ pub fn sync_minecraft_inventory(
             qty: u.stone as u16,
             art: ART_STONE.to_string(),
             custom_id: None,
+            rarity: None,
         });
     }
     if u.has_boat {
@@ -1894,6 +1902,7 @@ pub fn sync_minecraft_inventory(
             qty: 1,
             art: ART_BOAT.to_string(),
             custom_id: None,
+            rarity: None,
         });
     }
     for opt in [
@@ -1913,6 +1922,7 @@ pub fn sync_minecraft_inventory(
                 qty: 1,
                 art: item_kind_art(kind).to_string(),
                 custom_id: None,
+                rarity: None,
             });
         }
     }
@@ -1925,6 +1935,7 @@ pub fn sync_minecraft_inventory(
             qty: ci.qty,
             art: ci.art.clone(),
             custom_id: Some(ci.id),
+            rarity: Some(ci.rarity),
         });
     }
 
@@ -1955,7 +1966,7 @@ pub fn sync_minecraft_inventory(
 
     // Detect currently hovered slot (0..=16)
     let mut hovered_slot: Option<usize> = None;
-    for (slot, interaction, _) in slot_q.iter() {
+    for (slot, interaction, _, _) in slot_q.iter() {
         if matches!(*interaction, Interaction::Hovered | Interaction::Pressed) {
             hovered_slot = Some(slot.0);
         }
@@ -2066,19 +2077,40 @@ pub fn sync_minecraft_inventory(
 
     let active_idx = hovered_slot.unwrap_or(inv_ui.selected_slot);
 
-    for (slot, interaction, mut border) in slot_q.iter_mut() {
+    for (slot, interaction, mut border, mut bg) in slot_q.iter_mut() {
         let is_hand = slot.0 == HAND_SLOT_IDX;
         let is_hovered = matches!(*interaction, Interaction::Hovered | Interaction::Pressed);
         let is_selected = slot.0 == active_idx;
-        border.0 = if is_hovered {
-            MC_SLOT_ACTIVE_BORDER
-        } else if is_hand {
-            Color::srgb(0.32, 0.90, 0.56)
-        } else if is_selected {
-            BORDER_HOVER
+        let slot_rarity = slot_key_at(slot.0, &inv_ui.inv_slots, &hand_key)
+            .as_deref()
+            .and_then(|k| catalog.get(k))
+            .and_then(|e| e.rarity);
+        if let Some(r) = slot_rarity {
+            let [rr, rg, rb] = r.aura_rgb();
+            let (rf, gf, bf) = (rr as f32 / 255.0, rg as f32 / 255.0, rb as f32 / 255.0);
+            let fill_alpha = match r {
+                worldbox_core::ItemRarity::Legendary => 0.30,
+                worldbox_core::ItemRarity::Epic => 0.25,
+                _ => 0.20,
+            };
+            bg.0 = Color::srgba(rf, gf, bf, fill_alpha);
+            border.0 = if is_hovered {
+                MC_SLOT_ACTIVE_BORDER
+            } else {
+                Color::srgb(rf, gf, bf)
+            };
         } else {
-            MC_SLOT_BORDER
-        };
+            bg.0 = MC_SLOT_BG;
+            border.0 = if is_hovered {
+                MC_SLOT_ACTIVE_BORDER
+            } else if is_hand {
+                Color::srgb(0.32, 0.90, 0.56)
+            } else if is_selected {
+                BORDER_HOVER
+            } else {
+                MC_SLOT_BORDER
+            };
+        }
     }
 
     for (icon_slot, mut img_node, mut vis) in icon_q.iter_mut() {
@@ -2129,7 +2161,7 @@ pub fn sync_minecraft_inventory(
         **txt = String::new();
     }
 
-    if let Ok(mut cap) = cap_q.get_single_mut() {
+    if let Ok((mut cap, mut cap_color)) = cap_q.get_single_mut() {
         let active_key = slot_key_at(active_idx, &inv_ui.inv_slots, &hand_key);
         if let Some(entry) = active_key.as_deref().and_then(|k| catalog.get(k)) {
             let prefix = if active_idx == HAND_SLOT_IDX {
@@ -2137,14 +2169,40 @@ pub fn sync_minecraft_inventory(
             } else {
                 ""
             };
-            if entry.description.is_empty() {
-                **cap = format!("{}{} ({}) x{}", prefix, entry.name, entry.category, entry.qty);
+            let rarity_tag = if let Some(r) = entry.rarity {
+                let [rr, rg, rb] = r.aura_rgb();
+                cap_color.0 = Color::srgb(
+                    (rr as f32 / 255.0 * 1.12).min(1.0),
+                    (rg as f32 / 255.0 * 1.12).min(1.0),
+                    (rb as f32 / 255.0 * 1.12).min(1.0),
+                );
+                let low = entry.name.to_ascii_lowercase();
+                let already_prefixed = low.starts_with("common ")
+                    || low.starts_with("uncommon ")
+                    || low.starts_with("epic ")
+                    || low.starts_with("legendary ");
+                if already_prefixed {
+                    String::new()
+                } else {
+                    format!("[{}] ", r.label())
+                }
             } else {
-                **cap = format!("{}{} — {}", prefix, entry.name, entry.description);
+                cap_color.0 = TEXT_MUTED;
+                String::new()
+            };
+            if entry.description.is_empty() {
+                **cap = format!(
+                    "{}{}{} ({}) x{}",
+                    prefix, rarity_tag, entry.name, entry.category, entry.qty
+                );
+            } else {
+                **cap = format!("{}{}{} — {}", prefix, rarity_tag, entry.name, entry.description);
             }
         } else if catalog.is_empty() {
+            cap_color.0 = TEXT_MUTED;
             **cap = "Empty — drag items between Hand (1x1) and Inventory (4x4)".to_string();
         } else {
+            cap_color.0 = TEXT_MUTED;
             **cap = "Click & drag items between Hand (1x1) and Inventory (4x4)".to_string();
         }
     }

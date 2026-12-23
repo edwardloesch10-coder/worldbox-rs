@@ -816,6 +816,181 @@ impl Traits {
     }
 }
 
+/// Item rarity tiers with server-authoritative drop probabilities and aura colors:
+/// - Common: Blue (`#409cff`) — 50%
+/// - Uncommon: Green (`#38da72`) — 39%
+/// - Epic: Purple (`#ba55ff`) — 10%
+/// - Legendary: Bright Yellow (`#ffe830`) — 1%
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ItemRarity {
+    #[default]
+    Common,
+    Uncommon,
+    Epic,
+    Legendary,
+}
+
+impl ItemRarity {
+    pub fn roll(rng: &mut crate::rng::Rng) -> Self {
+        match rng.range_usize(100) {
+            0..50 => Self::Common,
+            50..89 => Self::Uncommon,
+            89..99 => Self::Epic,
+            _ => Self::Legendary,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Common => "common",
+            Self::Uncommon => "uncommon",
+            Self::Epic => "epic",
+            Self::Legendary => "legendary",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Common => "Common",
+            Self::Uncommon => "Uncommon",
+            Self::Epic => "Epic",
+            Self::Legendary => "Legendary",
+        }
+    }
+
+    pub fn from_str_loose(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "common" => Some(Self::Common),
+            "uncommon" => Some(Self::Uncommon),
+            "epic" => Some(Self::Epic),
+            "legendary" => Some(Self::Legendary),
+            _ => None,
+        }
+    }
+
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Common => 0,
+            Self::Uncommon => 1,
+            Self::Epic => 2,
+            Self::Legendary => 3,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Uncommon,
+            2 => Self::Epic,
+            3 => Self::Legendary,
+            _ => Self::Common,
+        }
+    }
+
+    pub fn aura_rgb(self) -> [u8; 3] {
+        match self {
+            Self::Common => [64, 156, 255],
+            Self::Uncommon => [56, 218, 114],
+            Self::Epic => [186, 85, 255],
+            Self::Legendary => [255, 232, 48],
+        }
+    }
+
+    pub fn aura_hex(self) -> &'static str {
+        match self {
+            Self::Common => "#409cff",
+            Self::Uncommon => "#38da72",
+            Self::Epic => "#ba55ff",
+            Self::Legendary => "#ffe830",
+        }
+    }
+}
+
+/// Returns true if an item is considered a weapon by category, hold style, or name keywords.
+pub fn is_weapon_item(category: &str, hold_style: &str, name: &str) -> bool {
+    if category.trim().eq_ignore_ascii_case("weapon")
+        || hold_style.trim().eq_ignore_ascii_case("sword")
+    {
+        return true;
+    }
+    const WEAPON_WORDS: &[&str] = &[
+        "sword",
+        "blade",
+        "dagger",
+        "knife",
+        "axe",
+        "katana",
+        "spear",
+        "lance",
+        "mace",
+        "bow",
+        "crossbow",
+        "gun",
+        "rifle",
+        "pistol",
+        "revolver",
+        "shotgun",
+        "staff",
+        "wand",
+        "halberd",
+        "scythe",
+        "greatsword",
+        "claymore",
+        "sabre",
+        "saber",
+        "rapier",
+        "flail",
+        "blaster",
+        "warhammer",
+        "morningstar",
+        "cutlass",
+    ];
+    let lower = name.to_ascii_lowercase();
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .any(|w| WEAPON_WORDS.contains(&w))
+}
+
+/// Strips a single leading rarity prefix (`"common "`, `"uncommon "`, `"epic "`, `"legendary "`), case-insensitively.
+pub fn strip_rarity_prefix(name: &str) -> &str {
+    let trimmed = name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    for prefix in ["legendary ", "uncommon ", "common ", "epic "] {
+        if lower.starts_with(prefix) && trimmed.is_char_boundary(prefix.len()) {
+            return trimmed[prefix.len()..].trim();
+        }
+    }
+    trimmed
+}
+
+/// Formats an item name with its rarity prefix when it is a weapon (never double-prefixing).
+pub fn format_item_name_with_rarity(
+    name: &str,
+    category: &str,
+    hold_style: &str,
+    rarity: ItemRarity,
+) -> String {
+    let trimmed = name.trim();
+    if is_weapon_item(category, hold_style, trimmed) {
+        let stripped = strip_rarity_prefix(trimmed);
+        let base_src = if stripped.is_empty() { trimmed } else { stripped };
+        let base: String = base_src.chars().take(32).collect();
+        format!("{} {}", rarity.label(), base)
+    } else {
+        trimmed.chars().take(32).collect()
+    }
+}
+
+/// Matches a stored item name against a query either exactly or after stripping a single leading rarity prefix.
+pub fn item_name_matches(stored: &str, query: &str) -> bool {
+    let s = stored.trim();
+    let q = query.trim();
+    if s.eq_ignore_ascii_case(q) {
+        return true;
+    }
+    strip_rarity_prefix(s).eq_ignore_ascii_case(strip_rarity_prefix(q))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomItem {
     pub id: u32,
@@ -832,6 +1007,8 @@ pub struct CustomItem {
     pub anim_fps: u8,
     /// Procedural 60 FPS motion: "none" | "bob" | "flicker" | "sway" | "hop" | "spin"
     pub anim_motion: String,
+    /// Server-rolled rarity tier controlling item aura color and weapon name prefix
+    pub rarity: ItemRarity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2933,6 +3110,7 @@ impl World {
 
     /// Crafts or stacks an AI-designed pixel-art custom item into a unit's Minecraft-style inventory grid,
     /// optionally equipping it immediately into the unit's 1 active hand slot, with optional Dragon-grade animation.
+    /// Automatically rolls a rarity tier (Common 50%, Uncommon 39%, Epic 10%, Legendary 1%) and prefixes weapon names.
     #[allow(clippy::too_many_arguments)]
     pub fn give_custom_item(
         &mut self,
@@ -2947,6 +3125,39 @@ impl World {
         anim_frames: Vec<String>,
         anim_fps: u8,
         anim_motion: String,
+    ) -> Result<u32, String> {
+        self.give_custom_item_with_rarity(
+            unit_idx,
+            name,
+            category,
+            description,
+            qty,
+            art,
+            hold_style,
+            equip,
+            anim_frames,
+            anim_fps,
+            anim_motion,
+            None,
+        )
+    }
+
+    /// Same as `give_custom_item`, optionally preserving a specific `ItemRarity` instead of rolling a new one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn give_custom_item_with_rarity(
+        &mut self,
+        unit_idx: usize,
+        name: String,
+        category: String,
+        description: String,
+        qty: u16,
+        art: String,
+        hold_style: String,
+        equip: bool,
+        anim_frames: Vec<String>,
+        anim_fps: u8,
+        anim_motion: String,
+        fixed_rarity: Option<ItemRarity>,
     ) -> Result<u32, String> {
         let clean_name: String = name.trim().chars().take(32).collect();
         if clean_name.is_empty() {
@@ -3003,10 +3214,14 @@ impl World {
             return Err("Unit not found".to_string());
         }
 
+        let rarity = fixed_rarity.unwrap_or_else(|| ItemRarity::roll(&mut self.rng));
+        let final_name =
+            format_item_name_with_rarity(&clean_name, &clean_cat, &clean_hold, rarity);
+
         if let Some(existing) = self.units[unit_idx]
             .custom_items
             .iter_mut()
-            .find(|it| it.name.eq_ignore_ascii_case(&clean_name))
+            .find(|it| it.name.eq_ignore_ascii_case(&final_name) && it.rarity == rarity)
         {
             existing.qty = existing.qty.saturating_add(add_qty).min(64);
             existing.art = clean_art;
@@ -3036,7 +3251,7 @@ impl World {
         self.next_custom_id = self.next_custom_id.saturating_add(1);
         self.units[unit_idx].custom_items.push(CustomItem {
             id,
-            name: clean_name,
+            name: final_name,
             category: clean_cat,
             description: clean_desc,
             qty: add_qty,
@@ -3045,6 +3260,7 @@ impl World {
             anim_frames: clean_frames,
             anim_fps: clean_fps,
             anim_motion: clean_motion,
+            rarity,
         });
         if equip || self.units[unit_idx].held_item_id.is_none() {
             self.units[unit_idx].held_item_id = Some(id);
@@ -3070,6 +3286,12 @@ impl World {
             .custom_items
             .iter()
             .find(|it| it.name.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                self.units[unit_idx]
+                    .custom_items
+                    .iter()
+                    .find(|it| item_name_matches(&it.name, name))
+            })
             .map(|it| it.id)
             .ok_or_else(|| format!("Item '{}' not found in inventory", name))?;
         self.units[unit_idx].held_item_id = Some(found);
@@ -3302,6 +3524,12 @@ impl World {
             .custom_items
             .iter()
             .position(|it| it.name.eq_ignore_ascii_case(wanted))
+            .or_else(|| {
+                self.units[from_idx]
+                    .custom_items
+                    .iter()
+                    .position(|it| item_name_matches(&it.name, wanted))
+            })
             .ok_or_else(|| format!("Item '{}' not found in sender's inventory", wanted))?;
 
         let sample = self.units[from_idx].custom_items[pos].clone();
@@ -3309,7 +3537,7 @@ impl World {
         let target_existing = self.units[to_idx]
             .custom_items
             .iter()
-            .position(|it| it.name.eq_ignore_ascii_case(&sample.name));
+            .position(|it| it.name.eq_ignore_ascii_case(&sample.name) && it.rarity == sample.rarity);
         if target_existing.is_none()
             && self.units[to_idx].custom_items.len() >= MAX_CUSTOM_ITEMS_PER_UNIT
         {
@@ -3888,6 +4116,12 @@ impl World {
                 .custom_items
                 .iter()
                 .position(|it| it.name.eq_ignore_ascii_case(target_name))
+                .or_else(|| {
+                    self.units[unit_idx]
+                        .custom_items
+                        .iter()
+                        .position(|it| item_name_matches(&it.name, target_name))
+                })
         }
         .ok_or_else(|| {
             format!(
@@ -4000,11 +4234,25 @@ impl World {
                 let db = (b.x - ux).powi(2) + (b.y - uy).powi(2);
                 da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
             })
+            .or_else(|| {
+                if target_name.is_empty() {
+                    return None;
+                }
+                self.world_items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, wi)| item_name_matches(&wi.item.name, target_name))
+                    .min_by(|(_, a), (_, b)| {
+                        let da = (a.x - ux).powi(2) + (a.y - uy).powi(2);
+                        let db = (b.x - ux).powi(2) + (b.y - uy).powi(2);
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+            })
             .map(|(i, _)| i)
             .ok_or_else(|| format!("No placed/dropped item '{}' found in the world", target_name))?;
 
         let wi = self.world_items[wi_idx].clone();
-        let id = self.give_custom_item(
+        let id = self.give_custom_item_with_rarity(
             unit_idx,
             wi.item.name.clone(),
             wi.item.category.clone(),
@@ -4016,6 +4264,7 @@ impl World {
             wi.item.anim_frames.clone(),
             wi.item.anim_fps,
             wi.item.anim_motion.clone(),
+            Some(wi.item.rarity),
         )?;
         self.world_items.remove(wi_idx);
         let uname = self.units[unit_idx].name.clone();
@@ -11080,6 +11329,144 @@ mod tests {
             ticking.world_fx.is_empty(),
             "ephemeral VFX must auto-expire after duration_secs"
         );
+    }
+
+    #[test]
+    fn item_rarity_roll_distribution_matches_50_39_10_1() {
+        let mut rng = Rng::new(42_4242);
+        let total = 20_000usize;
+        let mut common = 0usize;
+        let mut uncommon = 0usize;
+        let mut epic = 0usize;
+        let mut legendary = 0usize;
+        for _ in 0..total {
+            match ItemRarity::roll(&mut rng) {
+                ItemRarity::Common => common += 1,
+                ItemRarity::Uncommon => uncommon += 1,
+                ItemRarity::Epic => epic += 1,
+                ItemRarity::Legendary => legendary += 1,
+            }
+        }
+        assert!(
+            (9_500..=10_500).contains(&common),
+            "common expected ~50% (10000), got {}",
+            common
+        );
+        assert!(
+            (7_350..=8_250).contains(&uncommon),
+            "uncommon expected ~39% (7800), got {}",
+            uncommon
+        );
+        assert!(
+            (1_750..=2_250).contains(&epic),
+            "epic expected ~10% (2000), got {}",
+            epic
+        );
+        assert!(
+            (120..=280).contains(&legendary),
+            "legendary expected ~1% (200), got {}",
+            legendary
+        );
+
+        assert_eq!(ItemRarity::Common.aura_rgb(), [64, 156, 255]);
+        assert_eq!(ItemRarity::Common.as_str(), "common");
+        assert_eq!(ItemRarity::Uncommon.aura_rgb(), [56, 218, 114]);
+        assert_eq!(ItemRarity::Uncommon.as_str(), "uncommon");
+        assert_eq!(ItemRarity::Epic.aura_rgb(), [186, 85, 255]);
+        assert_eq!(ItemRarity::Epic.as_str(), "epic");
+        assert_eq!(ItemRarity::Legendary.aura_rgb(), [255, 232, 48]);
+        assert_eq!(ItemRarity::Legendary.as_str(), "legendary");
+    }
+
+    #[test]
+    fn weapons_get_rarity_prefix_and_snapshot_v15_roundtrips_rarity() {
+        let mut world = World::generate_empty_with_config(123, &WorldGenConfig::classic());
+        let uid = world
+            .spawn_unit(Race::Human, 60.5, 60.5, Traits::default())
+            .expect("unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+
+        // Weapon gets rarity prefix (and never double-prefixes even if input starts with a rarity word)
+        let w_id = world
+            .give_custom_item_with_rarity(
+                ui,
+                "Common Dragon Sword".to_string(),
+                "weapon".to_string(),
+                "Forged blade".to_string(),
+                1,
+                crate::pixel_art::ART_SWORD.to_string(),
+                "sword".to_string(),
+                true,
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(ItemRarity::Legendary),
+            )
+            .expect("create weapon");
+        let weapon = world.units[ui]
+            .custom_items
+            .iter()
+            .find(|it| it.id == w_id)
+            .unwrap()
+            .clone();
+        assert_eq!(weapon.rarity, ItemRarity::Legendary);
+        assert_eq!(weapon.name, "Legendary Dragon Sword");
+
+        // Non-weapon keeps base name without rarity prefix
+        let m_id = world
+            .give_custom_item_with_rarity(
+                ui,
+                "Warm Latte".to_string(),
+                "food".to_string(),
+                "Cozy drink".to_string(),
+                1,
+                crate::pixel_art::ART_APPLE.to_string(),
+                "mascot".to_string(),
+                false,
+                Vec::new(),
+                0,
+                "none".to_string(),
+                Some(ItemRarity::Epic),
+            )
+            .expect("create non-weapon");
+        let latte = world.units[ui]
+            .custom_items
+            .iter()
+            .find(|it| it.id == m_id)
+            .unwrap()
+            .clone();
+        assert_eq!(latte.rarity, ItemRarity::Epic);
+        assert_eq!(latte.name, "Warm Latte");
+
+        // Fuzzy equip by base weapon name works
+        world.equip_custom_item(ui, Some("Warm Latte")).unwrap();
+        assert_eq!(world.units[ui].held_item_id, Some(m_id));
+        world.equip_custom_item(ui, Some("Dragon Sword")).unwrap();
+        assert_eq!(world.units[ui].held_item_id, Some(w_id));
+
+        // Drop outdoors preserves Legendary rarity & name; snapshot v15 roundtrips both unit & world items
+        let wid = world
+            .drop_or_place_item(ui, "Dragon Sword", Some(62.5), Some(60.5), None)
+            .expect("drop weapon");
+        let snap = world.to_snapshot_b64();
+        let mut restored = World::from_snapshot_b64(&snap).expect("decode snapshot v15");
+        let r_wi = restored.world_items.iter().find(|w| w.id == wid).unwrap();
+        assert_eq!(r_wi.item.rarity, ItemRarity::Legendary);
+        assert_eq!(r_wi.item.name, "Legendary Dragon Sword");
+        let r_ui = restored.units.iter().position(|u| u.id == uid).unwrap();
+        assert_eq!(restored.units[r_ui].custom_items[0].rarity, ItemRarity::Epic);
+
+        // Picking back up preserves Legendary rarity without re-rolling or double-prefixing
+        let picked_id = restored
+            .pickup_world_item(r_ui, "Dragon Sword")
+            .expect("pickup weapon");
+        let picked = restored.units[r_ui]
+            .custom_items
+            .iter()
+            .find(|it| it.id == picked_id)
+            .unwrap();
+        assert_eq!(picked.rarity, ItemRarity::Legendary);
+        assert_eq!(picked.name, "Legendary Dragon Sword");
     }
 }
 

@@ -240,6 +240,19 @@ curl -sS -X POST "https://worldbox-server-h2hh.onrender.com/api/worlds/<SERVER_I
 ```
 Valid `category` values: `tool`, `weapon`, `armor`, `food`, `decor`, `artifact`, `mascot`.
 
+### Item Rarity & Aura System (Server-Rolled on Creation)
+Every custom item and stocked village item automatically receives a server-rolled rarity tier with a glowing aura visible on held items, dropped/indoor items, the 1×1 Hand / 4×4 Inventory grid, selfies, and character sheets:
+
+| Rarity | Drop Chance | Aura Color | Weapon Name Format |
+|---|---|---|---|
+| **Common** | **50%** | Blue (`#409cff`) | `Common <X>` |
+| **Uncommon** | **39%** | Green (`#38da72`) | `Uncommon <X>` |
+| **Epic** | **10%** | Purple (`#ba55ff`) | `Epic <X>` |
+| **Legendary** | **1%** | Bright Yellow (`#ffe830`) | `Legendary <X>` |
+
+- Any **weapon** (`category: "weapon"`, `hold_style: "sword"`, or weapon keywords like `sword`, `katana`, `bow`, `axe`, `dagger`, `rifle`, `staff`, etc.) automatically gets prefixed with its rarity (`"Epic Dragon Sword"`). Never manually double-prefix rarity words — the server rolls and returns the actual `name`, `rarity`, `rarity_label`, `aura_color`, and `is_weapon`.
+- Dropping, placing inside a house, transferring, or picking up an item **preserves** its rolled rarity without re-rolling.
+
 #### Example B — Switch Held Item (or Unequip) Anytime
 ```bash
 curl -sS -X POST "https://worldbox-server-h2hh.onrender.com/api/worlds/<SERVER_ID>/creations" \

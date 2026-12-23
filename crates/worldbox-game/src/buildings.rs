@@ -1369,14 +1369,18 @@ pub fn sync_expanded_interior(
 
 #[derive(Resource, Default)]
 pub struct WorldItemPool {
-    /// world_item.id -> (root_entity, sprite_entity)
-    pub map: HashMap<u32, (Entity, Entity)>,
+    /// world_item.id -> (root_entity, sprite_entity, aura_entity, optional_weapon_label_entity)
+    pub map: HashMap<u32, (Entity, Entity, Entity, Option<Entity>)>,
     /// art_expr -> cached crisp nearest-neighbor Bevy texture
     pub image_cache: HashMap<String, Handle<Image>>,
+    /// Lazily created soft radial rarity aura halo texture
+    pub aura_tex: Option<Handle<Image>>,
 }
 
 /// Renders all dropped/placed items both outdoors on the ground AND inside open cutaway / expanded houses,
-/// with full 60 FPS multi-frame keyframe and procedural `anim_motion` playback.
+/// with full 60 FPS multi-frame keyframe and procedural `anim_motion` playback, rarity aura halo, and
+/// floating rarity-colored name labels for weapons.
+#[allow(clippy::too_many_arguments)]
 pub fn sync_world_items(
     time: Res<Time>,
     mut commands: Commands,
@@ -1391,9 +1395,13 @@ pub fn sync_world_items(
     let elapsed = time.elapsed_secs();
     let expanded_home = active_expanded_home(&sandbox);
     let alive_ids: HashSet<u32> = world.world_items.iter().map(|w| w.id).collect();
+    let aura_tex = pool
+        .aura_tex
+        .get_or_insert_with(|| crate::sprites::build_rarity_aura_texture(&mut images))
+        .clone();
 
     let mut to_remove = Vec::new();
-    for (&id, &(root_e, _)) in &pool.map {
+    for (&id, &(root_e, _, _, _)) in &pool.map {
         if !alive_ids.contains(&id) {
             commands.entity(root_e).despawn_recursive();
             to_remove.push(id);
@@ -1461,7 +1469,23 @@ pub fn sync_world_items(
             _ => (0.0, 0.0, Vec3::ONE),
         };
 
-        if let Some(&(root_e, sprite_e)) = pool.map.get(&wi.id) {
+        let (aura_speed, base_alpha, amp_alpha, size_mul) = match wi.item.rarity {
+            worldbox_core::ItemRarity::Common => (2.4, 0.36, 0.10, 2.05),
+            worldbox_core::ItemRarity::Uncommon => (3.0, 0.42, 0.12, 2.15),
+            worldbox_core::ItemRarity::Epic => (4.2, 0.50, 0.16, 2.30),
+            worldbox_core::ItemRarity::Legendary => (5.6, 0.60, 0.20, 2.50),
+        };
+        let pulse = (elapsed * aura_speed + wi.id as f32 * 0.9).sin() * 0.5 + 0.5;
+        let aura_alpha = (base_alpha + pulse * amp_alpha).clamp(0.18, 0.92);
+        let aura_size = size * (size_mul + pulse * 0.15);
+        let aura_color = crate::sprites::rarity_aura_color(wi.item.rarity, aura_alpha);
+        let is_weapon = worldbox_core::is_weapon_item(
+            &wi.item.category,
+            &wi.item.hold_style,
+            &wi.item.name,
+        );
+
+        if let Some(&(root_e, sprite_e, aura_e, label_opt)) = pool.map.get(&wi.id) {
             if let Ok(mut vis) = vis_q.get_mut(root_e) {
                 *vis = if visible {
                     Visibility::Visible
@@ -1472,6 +1496,13 @@ pub fn sync_world_items(
             if let Ok(mut rtf) = tf_q.get_mut(root_e) {
                 rtf.translation = Vec3::new(pos.x, pos.y, z);
             }
+            if let Ok(mut sp) = sp_q.get_mut(aura_e) {
+                sp.color = aura_color;
+                sp.custom_size = Some(aura_size);
+            }
+            if let Ok(mut atf) = tf_q.get_mut(aura_e) {
+                atf.translation = Vec3::new(0.0, off_y, -0.02);
+            }
             if let Ok(mut sp) = sp_q.get_mut(sprite_e) {
                 sp.image = img;
                 sp.custom_size = Some(size);
@@ -1481,10 +1512,17 @@ pub fn sync_world_items(
                 stf.rotation = Quat::from_rotation_z(rot_z);
                 stf.scale = scale;
             }
+            if let Some(label_e) = label_opt {
+                if let Ok(mut ltf) = tf_q.get_mut(label_e) {
+                    ltf.translation = Vec3::new(0.0, size.y * 0.62 + off_y, 0.05);
+                }
+            }
             continue;
         }
 
         let mut sprite_e = Entity::PLACEHOLDER;
+        let mut aura_e = Entity::PLACEHOLDER;
+        let mut label_e = None;
         let root_e = commands
             .spawn((
                 Transform::from_xyz(pos.x, pos.y, z),
@@ -1495,6 +1533,17 @@ pub fn sync_world_items(
                 },
             ))
             .with_children(|parent| {
+                aura_e = parent
+                    .spawn((
+                        Sprite {
+                            image: aura_tex.clone(),
+                            color: aura_color,
+                            custom_size: Some(aura_size),
+                            ..default()
+                        },
+                        Transform::from_xyz(0.0, off_y, -0.02),
+                    ))
+                    .id();
                 sprite_e = parent
                     .spawn((
                         Sprite {
@@ -1507,9 +1556,26 @@ pub fn sync_world_items(
                             .with_scale(scale),
                     ))
                     .id();
+                if is_weapon {
+                    let text_col = crate::sprites::rarity_aura_color(wi.item.rarity, 1.0);
+                    label_e = Some(
+                        parent
+                            .spawn((
+                                Text2d::new(wi.item.name.clone()),
+                                TextFont {
+                                    font_size: 13.0,
+                                    ..default()
+                                },
+                                TextColor(text_col),
+                                Transform::from_xyz(0.0, size.y * 0.62 + off_y, 0.05)
+                                    .with_scale(Vec3::splat(0.36)),
+                            ))
+                            .id(),
+                    );
+                }
             })
             .id();
-        pool.map.insert(wi.id, (root_e, sprite_e));
+        pool.map.insert(wi.id, (root_e, sprite_e, aura_e, label_e));
     }
 }
 

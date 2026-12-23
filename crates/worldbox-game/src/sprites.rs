@@ -4,7 +4,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::{ItemKind, Race, Traits, WORLD_H, WORLD_W};
+use worldbox_core::{ItemKind, ItemRarity, Race, Traits, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
 use crate::persist::PersistRes;
@@ -33,6 +33,8 @@ pub struct UnitSpriteBank {
     pub chat_dot: Handle<Image>,
     pub shadow: Handle<Image>,
     pub boat: Handle<Image>,
+    /// Soft radial glow texture tinted by `ItemRarity` behind held & dropped custom items
+    pub rarity_aura: Handle<Image>,
     /// 2x pixel-density (24x32) expressive facial overlays keyed by emotion name
     pub face_overlays: HashMap<String, Handle<Image>>,
     /// Floating 10x10 pixel emote badges keyed by emotion name
@@ -53,6 +55,7 @@ pub struct UnitVisual {
     pub badge: Entity,
     pub chat_dot: Entity,
     pub held_custom: Entity,
+    pub held_custom_aura: Entity,
     pub last_x: f32,
     pub last_y: f32,
     pub vis_wx: f32,
@@ -92,6 +95,48 @@ fn make_rgba_image(
     );
     img.sampler = ImageSampler::nearest();
     images.add(img)
+}
+
+/// Builds a crisp 32x32 soft radial aura halo texture tinted by `ItemRarity`.
+pub fn build_rarity_aura_texture(images: &mut Assets<Image>) -> Handle<Image> {
+    const DIM: usize = 32;
+    let mut raw = Vec::with_capacity(DIM * DIM * 4);
+    let c = (DIM as f32 - 1.0) * 0.5;
+    for y in 0..DIM {
+        for x in 0..DIM {
+            let dx = (x as f32 - c) / c;
+            let dy = (y as f32 - c) / c;
+            let r = (dx * dx + dy * dy).sqrt();
+            let falloff = if r >= 1.0 {
+                0.0
+            } else {
+                let core = (1.0 - r).powf(1.8);
+                let ring = (-(r - 0.52).powi(2) / 0.03).exp() * 0.28;
+                (core + ring).clamp(0.0, 1.0)
+            };
+            let a = (falloff * 235.0).round() as u8;
+            raw.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    let mut img = Image::new(
+        Extent3d {
+            width: DIM as u32,
+            height: DIM as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        raw,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    img.sampler = ImageSampler::linear();
+    images.add(img)
+}
+
+/// Converts an `ItemRarity` into a Bevy `Color` with the requested alpha.
+pub fn rarity_aura_color(rarity: ItemRarity, alpha: f32) -> Color {
+    let [r, g, b] = rarity.aura_rgb();
+    Color::srgba(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, alpha)
 }
 
 #[inline]
@@ -510,6 +555,7 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
         chat_dot: make_rgba_image(&mut images, UNIT_W, UNIT_H, build_overlay("chat")),
         shadow: make_rgba_image(&mut images, 12, 6, build_shadow()),
         boat: make_rgba_image(&mut images, 18, 10, build_boat()),
+        rarity_aura: build_rarity_aura_texture(&mut images),
         face_overlays: {
             let mut map = HashMap::new();
             for emo in [
@@ -1203,7 +1249,7 @@ pub fn sync_unit_sprites(
             .unwrap_or(false);
 
         let elapsed = time.elapsed_secs();
-        let held_custom_info: Option<(Handle<Image>, &str, &str)> = u
+        let held_custom_info: Option<(Handle<Image>, &str, &str, ItemRarity)> = u
             .held_item_id
             .and_then(|hid| u.custom_items.iter().find(|it| it.id == hid))
             .and_then(|it| {
@@ -1229,7 +1275,7 @@ pub fn sync_unit_sprites(
                     pool.custom_item_cache.insert(expr.to_string(), h.clone());
                     h
                 };
-                Some((handle, it.hold_style.as_str(), it.anim_motion.as_str()))
+                Some((handle, it.hold_style.as_str(), it.anim_motion.as_str(), it.rarity))
             });
 
         // Evaluate active character emote/pose/interaction animation (dance, jump, yoga, wave, spin, high_five, hug, bow, toast, spar, cheer, custom)
@@ -1667,7 +1713,7 @@ pub fn sync_unit_sprites(
                     Visibility::Hidden
                 };
             }
-            if let Some((h_img, h_style, h_motion)) = held_custom_info {
+            if let Some((h_img, h_style, h_motion, h_rarity)) = held_custom_info {
                 let (mut h_pos, mut h_rot, h_sz) = hold_pose_transform(h_style, flip, walk_bob);
                 let mut h_scale = Vec3::ONE;
                 match h_motion {
@@ -1680,6 +1726,26 @@ pub fn sync_unit_sprites(
                     "sway" => h_rot *= Quat::from_rotation_z((elapsed * 3.5).sin() * 0.22),
                     "spin" => h_rot = Quat::from_rotation_z(elapsed * 3.0),
                     _ => {}
+                }
+                let (aura_speed, base_alpha, amp_alpha, size_mul) = match h_rarity {
+                    ItemRarity::Common => (2.4, 0.34, 0.10, 1.95),
+                    ItemRarity::Uncommon => (3.0, 0.40, 0.12, 2.05),
+                    ItemRarity::Epic => (4.2, 0.48, 0.16, 2.20),
+                    ItemRarity::Legendary => (5.6, 0.58, 0.20, 2.40),
+                };
+                let pulse = (elapsed * aura_speed + u.id as f32 * 0.7).sin() * 0.5 + 0.5;
+                let aura_alpha = (base_alpha + pulse * amp_alpha).clamp(0.15, 0.90);
+                let aura_sz = h_sz * (size_mul + pulse * 0.16);
+                if let Ok(mut v) = vis_q.get_mut(vis.held_custom_aura) {
+                    *v = Visibility::Inherited;
+                }
+                if let Ok(mut sp) = sp_q.get_mut(vis.held_custom_aura) {
+                    sp.color = rarity_aura_color(h_rarity, aura_alpha);
+                    sp.custom_size = Some(aura_sz);
+                }
+                if let Ok(mut tf) = tf_q.get_mut(vis.held_custom_aura) {
+                    tf.translation = Vec3::new(h_pos.x, h_pos.y, h_pos.z - 0.002);
+                    tf.scale = Vec3::ONE;
                 }
                 if let Ok(mut v) = vis_q.get_mut(vis.held_custom) {
                     *v = Visibility::Inherited;
@@ -1694,8 +1760,13 @@ pub fn sync_unit_sprites(
                     tf.rotation = h_rot * emote_rot;
                     tf.scale = h_scale;
                 }
-            } else if let Ok(mut v) = vis_q.get_mut(vis.held_custom) {
-                *v = Visibility::Hidden;
+            } else {
+                if let Ok(mut v) = vis_q.get_mut(vis.held_custom) {
+                    *v = Visibility::Hidden;
+                }
+                if let Ok(mut v) = vis_q.get_mut(vis.held_custom_aura) {
+                    *v = Visibility::Hidden;
+                }
             }
         } else {
             let mut shadow_e = Entity::PLACEHOLDER;
@@ -1710,6 +1781,7 @@ pub fn sync_unit_sprites(
             let mut badge_e = Entity::PLACEHOLDER;
             let mut chat_e = Entity::PLACEHOLDER;
             let mut held_custom_e = Entity::PLACEHOLDER;
+            let mut held_custom_aura_e = Entity::PLACEHOLDER;
 
             let root = commands
                 .spawn((
@@ -1852,10 +1924,17 @@ pub fn sync_unit_sprites(
                             },
                         ))
                         .id();
-                    let (hc_img, hc_pos, hc_rot, hc_sz, hc_vis) =
-                        if let Some((img, style, _motion)) = held_custom_info {
+                    let (hc_img, hc_pos, hc_rot, hc_sz, hc_vis, ha_col) =
+                        if let Some((img, style, _motion, rarity)) = held_custom_info {
                             let (p, r, s) = hold_pose_transform(style, false, 0.0);
-                            (img, p, r, s, Visibility::Inherited)
+                            (
+                                img,
+                                p,
+                                r,
+                                s,
+                                Visibility::Inherited,
+                                rarity_aura_color(rarity, 0.42),
+                            )
                         } else {
                             (
                                 bank.weapon_wood.clone(),
@@ -1863,8 +1942,21 @@ pub fn sync_unit_sprites(
                                 Quat::IDENTITY,
                                 Vec2::splat(8.0),
                                 Visibility::Hidden,
+                                Color::NONE,
                             )
                         };
+                    held_custom_aura_e = parent
+                        .spawn((
+                            Sprite {
+                                image: bank.rarity_aura.clone(),
+                                color: ha_col,
+                                custom_size: Some(hc_sz * 2.05),
+                                ..default()
+                            },
+                            Transform::from_xyz(hc_pos.x, hc_pos.y, hc_pos.z - 0.002),
+                            hc_vis,
+                        ))
+                        .id();
                     held_custom_e = parent
                         .spawn((
                             Sprite {
@@ -1953,6 +2045,7 @@ pub fn sync_unit_sprites(
                     badge: badge_e,
                     chat_dot: chat_e,
                     held_custom: held_custom_e,
+                    held_custom_aura: held_custom_aura_e,
                     last_x: anim_x,
                     last_y: anim_y,
                     vis_wx: target_wx,

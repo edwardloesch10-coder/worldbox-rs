@@ -944,7 +944,13 @@ async fn social_handler(
             "inside_home": home_name(u.inside_home),
             "emotion": u.emotion,
             "held_item": held_name(u),
-            "inventory": u.custom_items.iter().map(|it| json!({"name": it.name, "qty": it.qty})).collect::<Vec<_>>(),
+            "inventory": u.custom_items.iter().map(|it| json!({
+                "name": it.name,
+                "qty": it.qty,
+                "rarity": it.rarity.as_str(),
+                "rarity_label": it.rarity.label(),
+                "aura_color": it.rarity.aura_hex(),
+            })).collect::<Vec<_>>(),
             "active_anim": anim_json(u),
         })
     });
@@ -1096,6 +1102,9 @@ async fn list_creations_handler(
                         "description": it.description,
                         "qty": it.qty,
                         "hold_style": it.hold_style,
+                        "rarity": it.rarity.as_str(),
+                        "rarity_label": it.rarity.label(),
+                        "aura_color": it.rarity.aura_hex(),
                         "equipped": u.held_item_id == Some(it.id),
                         "art": it.art,
                         "anim_frames": it.anim_frames,
@@ -1138,6 +1147,9 @@ async fn list_creations_handler(
                 "name": wi.item.name,
                 "category": wi.item.category,
                 "description": wi.item.description,
+                "rarity": wi.item.rarity.as_str(),
+                "rarity_label": wi.item.rarity.label(),
+                "aura_color": wi.item.rarity.aura_hex(),
                 "x": wi.x,
                 "y": wi.y,
                 "inside_home": wi.inside_home.map(|(hx, hy, rx, ry)| json!({
@@ -1222,21 +1234,44 @@ async fn create_creation_handler(
                         body.anim_motion.unwrap_or_else(|| "none".to_string()),
                     )
                     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-                let applied = world.units[ui]
+                let created = world.units[ui]
                     .custom_items
                     .iter()
-                    .find(|it| it.id == id)
-                    .map(|it| (it.hold_style.clone(), it.anim_frames.len() + 1, it.anim_motion.clone()))
-                    .unwrap_or_default();
+                    .find(|it| it.id == id);
+                let (actual_name, hold, frames, motion, rarity, is_weapon) = created
+                    .map(|it| {
+                        (
+                            it.name.clone(),
+                            it.hold_style.clone(),
+                            it.anim_frames.len() + 1,
+                            it.anim_motion.clone(),
+                            it.rarity,
+                            worldbox_core::is_weapon_item(&it.category, &it.hold_style, &it.name),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        (
+                            body.name.clone(),
+                            String::new(),
+                            1,
+                            "none".to_string(),
+                            worldbox_core::ItemRarity::Common,
+                            false,
+                        )
+                    });
                 json!({
                     "ok": true,
                     "kind": "item",
                     "id": id,
                     "character_name": body.character_name,
-                    "name": body.name,
-                    "hold_style": applied.0,
-                    "frames": applied.1,
-                    "anim_motion": applied.2,
+                    "name": actual_name,
+                    "rarity": rarity.as_str(),
+                    "rarity_label": rarity.label(),
+                    "aura_color": rarity.aura_hex(),
+                    "is_weapon": is_weapon,
+                    "hold_style": hold,
+                    "frames": frames,
+                    "anim_motion": motion,
                     "equipped": world.units[ui].held_item_id == Some(id),
                 })
             }
@@ -1513,13 +1548,25 @@ async fn create_creation_handler(
                     })?;
 
                 // If item is not yet in inventory and `art` was provided, craft it first (still enforcing no-buildings-in-inventory!)
-                let has_item = !body.name.trim().is_empty()
-                    && world.units[ui]
+                let existing_name = if !body.name.trim().is_empty() {
+                    world.units[ui]
                         .custom_items
                         .iter()
-                        .any(|it| it.name.eq_ignore_ascii_case(body.name.trim()));
-                if !has_item && !body.art.trim().is_empty() {
-                    world
+                        .find(|it| it.name.eq_ignore_ascii_case(body.name.trim()))
+                        .or_else(|| {
+                            world.units[ui]
+                                .custom_items
+                                .iter()
+                                .find(|it| worldbox_core::item_name_matches(&it.name, body.name.trim()))
+                        })
+                        .map(|it| it.name.clone())
+                } else {
+                    None
+                };
+                let drop_name = if let Some(found) = existing_name {
+                    found
+                } else if !body.art.trim().is_empty() {
+                    let crafted_id = world
                         .give_custom_item(
                             ui,
                             body.name.clone(),
@@ -1534,7 +1581,15 @@ async fn create_creation_handler(
                             body.anim_motion.clone().unwrap_or_else(|| "none".to_string()),
                         )
                         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-                }
+                    world.units[ui]
+                        .custom_items
+                        .iter()
+                        .find(|it| it.id == crafted_id)
+                        .map(|it| it.name.clone())
+                        .unwrap_or_else(|| body.name.clone())
+                } else {
+                    body.name.clone()
+                };
 
                 // Resolve inside-house placement if house_name is given, OR if character is currently inside a home and no outdoor x/y was requested
                 let inside_home = if let Some(ref hname) = body.house_name {
@@ -1579,19 +1634,25 @@ async fn create_creation_handler(
                 let wid = world
                     .drop_or_place_item(
                         ui,
-                        &body.name,
+                        &drop_name,
                         body.x.map(|v| v as f32 + 0.5),
                         body.y.map(|v| v as f32 + 0.5),
                         inside_home,
                     )
                     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
                 let placed = world.world_items.iter().find(|w| w.id == wid);
+                let placed_rarity = placed
+                    .map(|w| w.item.rarity)
+                    .unwrap_or(worldbox_core::ItemRarity::Common);
                 json!({
                     "ok": true,
                     "kind": "place_item",
                     "id": wid,
                     "character_name": body.character_name,
-                    "name": placed.map(|w| w.item.name.clone()).unwrap_or(body.name.clone()),
+                    "name": placed.map(|w| w.item.name.clone()).unwrap_or(drop_name),
+                    "rarity": placed_rarity.as_str(),
+                    "rarity_label": placed_rarity.label(),
+                    "aura_color": placed_rarity.aura_hex(),
                     "x": placed.map(|w| w.x).unwrap_or(0.0),
                     "y": placed.map(|w| w.y).unwrap_or(0.0),
                     "inside_home": placed.and_then(|w| w.inside_home).map(|(hx, hy, rx, ry)| json!({

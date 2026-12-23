@@ -1499,6 +1499,7 @@ fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
         for it in &u.custom_items {
             it.id.hash(&mut h);
             it.qty.hash(&mut h);
+            it.rarity.to_u8().hash(&mut h);
         }
         u.avatar_art.as_deref().unwrap_or("").len().hash(&mut h);
         u.avatar_fps.hash(&mut h);
@@ -1524,6 +1525,7 @@ fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
     for wi in &world.world_items {
         wi.id.hash(&mut h);
         wi.inside_home.is_some().hash(&mut h);
+        wi.item.rarity.to_u8().hash(&mut h);
     }
     world.chat_messages.len().hash(&mut h);
     if let Some(last) = world.chat_messages.last() {
