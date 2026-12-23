@@ -1280,3 +1280,49 @@ mod tests {
         assert_eq!(bob.emotion, "excited");
     }
 }
+
+/// Pixels per tile in [`render_world_map_png`].
+pub const MAP_PX_PER_TILE: usize = 3;
+
+/// The whole world from above as a small map (`240x150` tiles at [`MAP_PX_PER_TILE`] px each):
+/// ground, woods, roads and trails, every building drawn from its own exterior art, and anyone
+/// outdoors as a dot. Used by the map page of the town and the worlds off its edges.
+pub fn render_world_map_png(world: &World) -> Result<Vec<u8>, String> {
+    let k = MAP_PX_PER_TILE as i32;
+    let mut canvas = Canvas::new(WORLD_W * MAP_PX_PER_TILE, WORLD_H * MAP_PX_PER_TILE);
+    for gy in 0..WORLD_H {
+        for gx in 0..WORLD_W {
+            let t = world.tile(gx, gy);
+            let c = if t == TileKind::Forest {
+                // Redwood canopy, a touch lighter and darker from tree to tree
+                let h = ((gx.wrapping_mul(2_654_435_761)) ^ (gy.wrapping_mul(40_503))) % 3;
+                [[40u8, 88, 52, 255], [46, 98, 58, 255], [36, 80, 48, 255]][h]
+            } else {
+                tile_color(t, gx, gy)
+            };
+            canvas.fill_rect(gx as i32 * k, gy as i32 * k, k, k, c);
+        }
+    }
+    for cs in &world.custom_structures {
+        let Some((x0, y0, x1, y1)) =
+            worldbox_core::world::custom_structure_tile_rect(cs.x, cs.y, cs.footprint)
+        else {
+            continue;
+        };
+        let (dx, dy) = (x0 as i32 * k, y0 as i32 * k);
+        let (dw, dh) = ((x1 - x0 + 1) as i32 * k, (y1 - y0 + 1) as i32 * k);
+        match parse_pixel_art(&cs.art, MAX_STRUCT_ART_DIM) {
+            Ok(art) => canvas.blit_nearest(&art.pixels, art.width, art.height, dx, dy, dw, dh, canvas.h as i32),
+            Err(_) => canvas.fill_rect(dx, dy, dw, dh, [150, 110, 80, 255]),
+        }
+    }
+    for u in &world.units {
+        if u.inside_home.is_some() {
+            continue;
+        }
+        let (ux, uy) = ((u.x * k as f32) as i32, (u.y * k as f32) as i32);
+        canvas.fill_rect(ux - 2, uy - 2, 4, 4, [28, 26, 30, 255]);
+        canvas.fill_rect(ux - 1, uy - 1, 2, 2, [250, 246, 236, 255]);
+    }
+    canvas.encode_png()
+}

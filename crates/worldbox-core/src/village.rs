@@ -13,7 +13,7 @@ pub mod residents;
 mod town_extras;
 use town_extras as te;
 pub mod ways;
-pub use ways::{way_crossing, ways_at, Area, WaySide};
+pub use ways::{highway_row, links, way_out, ways_from, Edge, Link, Spot};
 
 use crate::world::{
     custom_structure_tile_rect, CustomItem, TileKind, World, WorldItem, WORLD_H, WORLD_W,

@@ -187,6 +187,8 @@ fn build_router(state: AppState) -> Router {
             get(list_creations_handler).post(create_creation_handler),
         )
         .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
+        .route("/api/worlds/:world_id/map.png", get(world_map_png_handler))
+        .route("/api/ways", get(ways_handler))
         .route("/api/worlds/:world_id/chat", get(list_chat_handler))
         .route("/api/worlds/:world_id/social", get(social_handler))
         .route("/ws/worlds/:world_id", get(ws_world_handler))
@@ -846,6 +848,99 @@ async fn selfie_png_handler(
         HeaderValue::from_static("public, max-age=2"),
     );
     Ok((StatusCode::OK, headers, png_bytes).into_response())
+}
+
+/// The whole world from above, for the map page. Draws the world as it is now if it's running,
+/// else its last saved state, else the world it would start as, without starting it: the map
+/// page shows the town and all five worlds off its edges at once, more than may run together.
+async fn world_map_png_handler(
+    State(state): State<AppState>,
+    AxumPath(world_id): AxumPath<String>,
+) -> Result<Response, (StatusCode, String)> {
+    let id = db::normalize_world_id(&world_id);
+    let png_bytes = if let Some(rt) = state.worlds.running(&id).await {
+        let world = rt.world.read().await;
+        selfie::render_world_map_png(&world).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    } else {
+        let saved = state
+            .store
+            .get_world_snapshot(&id)
+            .await
+            .ok()
+            .flatten()
+            .map(|s| s.state_b64)
+            .filter(|b| !b.is_empty());
+        // A world no one has been to yet is always drawn the same, so draw it once.
+        let fresh = saved.is_none();
+        let cached = if fresh { fresh_maps().lock().ok().and_then(|m| m.get(&id).cloned()) } else { None };
+        match cached {
+            Some(bytes) => bytes,
+            None => {
+                let key = id.clone();
+                let bytes = tokio::task::spawn_blocking(move || {
+                    let world = saved
+                        .and_then(|b| worldbox_core::World::from_snapshot_b64_with_speed(&b).ok().map(|(w, _)| w))
+                        .unwrap_or_else(|| {
+                            let seed = db::deterministic_seed(&id).max(1) as u64;
+                            worldbox_core::World::generate_for_world_id(&id, seed)
+                        });
+                    selfie::render_world_map_png(&world)
+                })
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+                if fresh {
+                    if let Ok(mut m) = fresh_maps().lock() {
+                        if m.len() > 400 {
+                            m.clear();
+                        }
+                        m.insert(key, bytes.clone());
+                    }
+                }
+                bytes
+            }
+        }
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=5"));
+    Ok((StatusCode::OK, headers, png_bytes).into_response())
+}
+
+/// Map pictures of worlds no one has been to yet (they never change until someone goes in).
+fn fresh_maps() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>> {
+    static MAPS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> =
+        std::sync::OnceLock::new();
+    MAPS.get_or_init(Default::default)
+}
+
+/// The grid of worlds round a town and the ways between them, for the map page.
+async fn ways_handler() -> Json<Value> {
+    use worldbox_core::village::{highway_row, links, Spot};
+    let spots: Vec<Value> = Spot::all()
+        .into_iter()
+        .map(|s| json!({ "col": s.col, "row": s.row, "slug": s.slug(), "name": s.name() }))
+        .collect();
+    let ways: Vec<Value> = links()
+        .into_iter()
+        .map(|l| {
+            json!({
+                "a": [l.a.col, l.a.row],
+                "b": [l.b.col, l.b.row],
+                "along": l.along,
+                "east_west": l.east_west(),
+                "road": l.road,
+            })
+        })
+        .collect();
+    Json(json!({
+        "tiles_w": worldbox_core::WORLD_W,
+        "tiles_h": worldbox_core::WORLD_H,
+        "radius": worldbox_core::village::ways::GRID_RADIUS,
+        "highway_row": highway_row(),
+        "spots": spots,
+        "ways": ways,
+    }))
 }
 
 async fn list_chat_handler(

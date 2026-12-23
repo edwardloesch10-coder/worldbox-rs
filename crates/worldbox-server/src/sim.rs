@@ -173,6 +173,12 @@ impl WorldManager {
         mgr
     }
 
+    /// The world's runtime if it is running now (never starts one).
+    pub async fn running(&self, raw_world_id: &str) -> Option<Arc<WorldRuntime>> {
+        let id = crate::db::normalize_world_id(raw_world_id);
+        self.worlds.read().await.get(&id).cloned()
+    }
+
     pub async fn open_world_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self.worlds.read().await.keys().cloned().collect();
         ids.sort();

@@ -1115,6 +1115,19 @@
   `;
   document.head.appendChild(pcStyle);
 
+  // "Map": the town and the five worlds off its edges, on a page of its own.
+  const mapBtn = document.createElement("button");
+  mapBtn.id = "map-btn";
+  mapBtn.className = "pc-top-btn";
+  mapBtn.textContent = "Map";
+  mapBtn.addEventListener("click", () => {
+    const world = window.__wbCurrentServerId || currentWorldId || "";
+    const api = params.get("api");
+    const base = location.pathname.includes("/worldbox-rs/") ? "/worldbox-rs/" : "/";
+    window.open(`${base}map.html?world=${encodeURIComponent(world)}${api ? `&api=${api}` : ""}`, "_blank");
+  });
+  topRight.insertBefore(mapBtn, spawnCta);
+
   const pcListBtn = document.createElement("button");
   pcListBtn.id = "pc-list-btn";
   pcListBtn.className = "pc-top-btn";

@@ -5,25 +5,33 @@ use worldbox_core::{GodPower, World, WORLD_H, WORLD_W};
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::{CameraCommand, SandboxRes};
 
-/// Asks the page to change worlds through one of the ways off the map. `ways` lists the ways
-/// whose end was clicked (`"west-highway|town,east-highway|area"`: the same spot can be either
-/// end, and only the page knows which world it's in); the page takes the one that fits and
-/// answers with where to meet you over there (`"west-highway|area"`), or "" if none fits.
+/// Asks the page to go through a way off the map to the world at `to` ("" for the town, or an
+/// area's slug), from the world it's in (`from_area` says whether that is an area or the town).
+/// Answers whether it went.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-export function wb_take_way_out(ways) {
+export function wb_take_way_out(to, from_area) {
   if (typeof window !== 'undefined' && typeof window.__wbTakeWayOut === 'function') {
-    return String(window.__wbTakeWayOut(String(ways || '')) || '');
+    return Boolean(window.__wbTakeWayOut(String(to || ''), Boolean(from_area)));
   }
-  return '';
+  return false;
+}
+export function wb_current_world_id() {
+  return (typeof window !== 'undefined' && window.__wbCurrentServerId) ? String(window.__wbCurrentServerId) : '';
 }
 "#)]
 extern "C" {
-    fn wb_take_way_out(ways: &str) -> String;
+    fn wb_take_way_out(to: &str, from_area: bool) -> bool;
+    fn wb_current_world_id() -> String;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn wb_take_way_out(_ways: &str) -> String {
+fn wb_take_way_out(_to: &str, _from_area: bool) -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_current_world_id() -> String {
     String::new()
 }
 
@@ -162,14 +170,7 @@ pub fn camera_controls(
     // than once, and late), so you stay where you came in. Your own dragging isn't fought.
     if let Some((key, asked, seen, left_seed)) = sandbox.pending_arrival.clone() {
         let now = time.elapsed_secs_f64();
-        let target = key.split_once('|').and_then(|(slug, side)| {
-            let area = worldbox_core::village::Area::from_slug(slug)?;
-            let side = match side {
-                "town" => worldbox_core::village::WaySide::Town,
-                _ => worldbox_core::village::WaySide::Area,
-            };
-            Some(worldbox_core::village::way_crossing(area, side))
-        });
+        let target = Some(key);
         match (target, seen) {
             (None, _) => sandbox.pending_arrival = None,
             (Some((tx, ty)), None) if sandbox.world.seed != left_seed => {
@@ -646,21 +647,9 @@ pub fn map_pointer_input(
             // 2a. Where the highway or a trail runs off the edge of the map: clicking there goes
             //     through to the world on the other side (an empty one off that edge of town,
             //     or back to town from one).
-            let ways = worldbox_core::village::ways_at(gx, gy);
-            if !ways.is_empty() {
-                let list = ways
-                    .iter()
-                    .map(|(area, side)| {
-                        let side = match side {
-                            worldbox_core::village::WaySide::Town => "town",
-                            worldbox_core::village::WaySide::Area => "area",
-                        };
-                        format!("{}|{}", area.slug(), side)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
-                let meet = wb_take_way_out(&list);
-                if !meet.is_empty() {
+            let here = worldbox_core::village::Spot::from_world_id(&wb_current_world_id());
+            if let Some((to, meet)) = worldbox_core::village::way_out(here, gx, gy) {
+                if wb_take_way_out(to.slug().unwrap_or(""), !here.is_town()) {
                     sandbox.selected_home = None;
                     sandbox.selected_unit = None;
                     sandbox.selected_dragon = None;

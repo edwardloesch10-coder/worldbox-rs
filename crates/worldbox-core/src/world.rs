@@ -2144,7 +2144,7 @@ impl World {
     /// An empty world off one edge of the town map (see [`crate::village::ways`]): the same
     /// kind of land as the town, with nothing built on it and no one in it, and the road or
     /// trail from town coming in from the edge of the map it leads back through.
-    pub fn generate_area(seed: u64, area: crate::village::Area) -> Self {
+    pub fn generate_area(seed: u64, area: crate::village::Spot) -> Self {
         let mut world = Self::generate_with_config(seed, &WorldGenConfig::classic());
         world.units.clear();
         world.kingdoms.clear();
@@ -2161,7 +2161,7 @@ impl World {
     /// The world for a server world id: an empty area for ids naming one
     /// (`<town>__west-highway` and so on), otherwise the Classic Village.
     pub fn generate_for_world_id(world_id: &str, seed: u64) -> Self {
-        match crate::village::Area::from_world_id(world_id) {
+        match crate::village::Spot::area_from_world_id(world_id) {
             Some(area) => Self::generate_area(seed, area),
             None => Self::generate_empty_with_config(seed, &WorldGenConfig::classic()),
         }

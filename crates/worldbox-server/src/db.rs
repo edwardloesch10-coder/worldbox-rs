@@ -1204,7 +1204,7 @@ fn title_case_slug(slug: &str) -> String {
         .join(" ")
 }
 
-fn deterministic_seed(slug: &str) -> i64 {
+pub fn deterministic_seed(slug: &str) -> i64 {
     let mut h: u64 = 14695981039346656037;
     for b in slug.as_bytes() {
         h ^= *b as u64;
