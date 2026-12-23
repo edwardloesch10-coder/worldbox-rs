@@ -943,6 +943,14 @@
       return true;
     };
 
+    // The notebook's map: go straight to a world, as the ways off the map do.
+    window.__wbGoToWorld = (id, label) => {
+      const clean = slugifyServerId(id);
+      if (!clean || clean === window.__wbCurrentServerId) return false;
+      applyServerIdToUrl(clean, label || clean);
+      return true;
+    };
+
     const initialWorldParam = slugifyServerId(new URLSearchParams(location.search).get("world"));
 
     window.__wbOpenWorldCreator = () => {

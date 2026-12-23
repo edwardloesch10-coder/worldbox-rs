@@ -1,9 +1,11 @@
 import { wb_pop_pinch_zoom, wb_pop_world_theme } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline0.js';
-import { wb_current_world_id, wb_take_way_out } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline1.js';
-import { wb_pop_agent_sync_payload, wb_pop_auth_frame, wb_pop_focus_unit, wb_pop_restore_payload, wb_pop_unit_deltas, wb_push_snapshot, wb_send_auth_equip, wb_send_auth_speed, wb_send_auth_toggle_home } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js';
-import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js"
+import { wb_current_world_id, wb_pop_chat_cmd, wb_take_way_out } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline1.js';
+import { wb_quest_target } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js';
+import { wb_pop_agent_sync_payload, wb_pop_auth_frame, wb_pop_focus_unit, wb_pop_restore_payload, wb_pop_unit_deltas, wb_push_snapshot, wb_send_auth_equip, wb_send_auth_speed, wb_send_auth_toggle_home } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js';
+import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js"
 import * as import2 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline0.js"
-import * as import3 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js"
+import * as import3 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js"
+import * as import4 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js"
 
 function __wbg_get_imports() {
     const import0 = {
@@ -1553,7 +1555,7 @@ function __wbg_get_imports() {
             const ret = arg0.visibilityState;
             return (__wbindgen_enum_VisibilityState.indexOf(ret) + 1 || 3) - 1;
         },
-        __wbg_wb_current_world_id_4844ba51503d5beb: function(arg0) {
+        __wbg_wb_current_world_id_b9aa80ccd2b59091: function(arg0) {
             const ret = wb_current_world_id();
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
@@ -1569,6 +1571,13 @@ function __wbg_get_imports() {
         },
         __wbg_wb_pop_auth_frame_9b4426e6ec703733: function(arg0) {
             const ret = wb_pop_auth_frame();
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
+        __wbg_wb_pop_chat_cmd_ae3dac470be88735: function(arg0) {
+            const ret = wb_pop_chat_cmd();
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
@@ -1612,6 +1621,13 @@ function __wbg_get_imports() {
         __wbg_wb_push_snapshot_7e463863914ed8f0: function(arg0, arg1, arg2, arg3, arg4, arg5) {
             wb_push_snapshot(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3), arg4, arg5 !== 0);
         },
+        __wbg_wb_quest_target_c1fb8a360145e967: function(arg0) {
+            const ret = wb_quest_target();
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
         __wbg_wb_send_auth_equip_e9f7623af37efe18: function(arg0, arg1, arg2) {
             wb_send_auth_equip(arg0 >>> 0, getStringFromWasm0(arg1, arg2));
         },
@@ -1621,7 +1637,7 @@ function __wbg_get_imports() {
         __wbg_wb_send_auth_toggle_home_6352251da5d1e732: function(arg0, arg1, arg2, arg3) {
             wb_send_auth_toggle_home(arg0 >>> 0, arg1 !== 0, arg2 >>> 0, arg3 >>> 0);
         },
-        __wbg_wb_take_way_out_bf45a30c9172dfb2: function(arg0, arg1, arg2) {
+        __wbg_wb_take_way_out_e7be6d28c7ab7107: function(arg0, arg1, arg2) {
             const ret = wb_take_way_out(getStringFromWasm0(arg0, arg1), arg2 !== 0);
             return ret;
         },
@@ -1779,9 +1795,10 @@ function __wbg_get_imports() {
     return {
         __proto__: null,
         "./worldbox_game_bg.js": import0,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js": import1,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js": import1,
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline0.js": import2,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js": import3,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js": import3,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js": import4,
     };
 }
 

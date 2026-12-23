@@ -42,6 +42,9 @@
     .zoom { display: inline-flex; gap: 6px; }
     svg { cursor: grab; touch-action: none; }
     svg.dragging, svg.dragging .world { cursor: grabbing; }
+    body.embed header { padding: 6px 10px; border-bottom: 0; }
+    body.embed #title, body.embed .sub, body.embed #back { display: none; }
+    body.embed main { padding: 0 6px 6px; }
     .msg { margin: auto; color: #9aa0ab; font-size: 0.9rem; text-align: center; line-height: 1.6; }
   </style>
 </head>
@@ -61,6 +64,10 @@
   <script>
     (function () {
       const params = new URLSearchParams(location.search);
+      // Inside the game's notebook: no header, and a click moves the game itself.
+      const embed = params.get("embed") === "1";
+      if (embed) document.body.classList.add("embed");
+      const host = (() => { try { return embed && window.parent !== window ? window.parent : null; } catch { return null; } })();
       const api = (params.get("api") || "https://worldbox-server-h2hh.onrender.com").replace(/\/$/, "");
       const keepApi = params.get("api") ? `&api=${params.get("api")}` : "";
       const clean = (raw) =>
@@ -155,7 +162,12 @@
           g.addEventListener("click", () => {
             if (dragged) return;
             if (!isTown) localStorage.setItem(`wb_way_home:${id}`, town);
-            location.href = `./?world=${id}${keepApi}`;
+            if (host && typeof host.__wbGoToWorld === "function") {
+              host.__wbGoToWorld(id, isTown ? town : `${spot.name} (${town})`);
+              if (typeof host.__wbCloseNotebook === "function") host.__wbCloseNotebook();
+              return;
+            }
+            (host || window).location.href = `./?world=${id}${keepApi}`;
           });
         }
 
@@ -212,13 +224,12 @@
         btn("zoom-out", () => zoom(1.4));
         btn("zoom-fit", () => { view = { ...full }; setView(); });
 
-        // Start a little closer in on where you are, if that's an area out at the edge.
-        const me = layout.spots.find((s) => idOf(s) === here);
-        if (me && (me.col || me.row)) {
-          const r = svg.getBoundingClientRect();
+        // Start on where you are and the worlds round it (three across); Fit shows them all.
+        const me = layout.spots.find((s) => idOf(s) === here) || layout.spots.find((s) => !s.slug);
+        if (me) {
           const rx = ox(me.col) + W / 2, ry = oy(me.row) + H / 2;
-          zoom(0.6, null, null);
-          view.x = rx - view.w / 2; view.y = ry - view.h / 2;
+          const w = 3 * W + 2 * G + 40, h = 3 * H + 2 * G + 50;
+          view = { x: rx - w / 2, y: ry - h / 2 - 6, w, h };
           setView();
         }
       }

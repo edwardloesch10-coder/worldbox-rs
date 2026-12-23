@@ -554,6 +554,38 @@ pub fn render_world_selfie_png(
     mode: &str,
     clock_hhmm: &str,
 ) -> Result<Vec<u8>, String> {
+    render_selfie(world, character_name, mode, clock_hhmm)?.0.encode_png()
+}
+
+/// A close-up of one character, cut from their selfie: a square a little taller than they are,
+/// centred on them, for the little picture in the page's bar. `None` when they aren't in the
+/// world.
+pub fn render_portrait_png(world: &World, character_name: &str) -> Result<Option<Vec<u8>>, String> {
+    if !world.units.iter().any(|u| u.name.eq_ignore_ascii_case(character_name.trim())) {
+        return Ok(None);
+    }
+    let (canvas, focus) = render_selfie(world, Some(character_name), "selfie", "")?;
+    let Some((cx, cy, size)) = focus else { return Ok(None) };
+    let size = size.clamp(32, VIEW_H as i32) as usize;
+    let x0 = (cx - size as i32 / 2).clamp(0, (IMG_W - size) as i32) as usize;
+    let y0 = (cy - size as i32 / 2).clamp(0, (VIEW_H - size) as i32) as usize;
+    let mut out = Canvas::new(size, size);
+    for y in 0..size {
+        let from = ((y0 + y) * IMG_W + x0) * 4;
+        let to = y * size * 4;
+        out.rgba[to..to + size * 4].copy_from_slice(&canvas.rgba[from..from + size * 4]);
+    }
+    out.encode_png().map(Some)
+}
+
+/// Draws a selfie and says where in it the character is: (centre x, centre y, a good square
+/// size round them), if they were drawn.
+fn render_selfie(
+    world: &World,
+    character_name: Option<&str>,
+    mode: &str,
+    clock_hhmm: &str,
+) -> Result<(Canvas, Option<(i32, i32, i32)>), String> {
     let target_unit = character_name
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -564,6 +596,8 @@ pub fn render_world_selfie_png(
                 .find(|u| u.name.eq_ignore_ascii_case(name))
         })
         .or_else(|| world.units.first());
+    let target_id = target_unit.map(|u| u.id);
+    let mut focus: Option<(i32, i32, i32)> = None;
 
     let (cam_tx, cam_ty) = target_unit
         .map(|u| (u.x, u.y))
@@ -668,6 +702,9 @@ pub fn render_world_selfie_png(
                 }
                 let sx = rx0 + (u.home_room_x * rw as f32).round() as i32;
                 let sy = ry0 + (u.home_room_y * rh as f32).round() as i32;
+                if Some(u.id) == target_id {
+                    focus = Some((sx, sy - 9, 50));
+                }
                 let (uw, uh) = if let Some(ref av_expr) = u.avatar_art {
                     if let Ok(art) = parse_pixel_art(av_expr, worldbox_core::MAX_AVATAR_ART_DIM) {
                         let aspect = art.width as f32 / art.height.max(1) as f32;
@@ -811,7 +848,7 @@ pub fn render_world_selfie_png(
                     [214, 222, 236, 255],
                 );
             }
-            return canvas.encode_png();
+            return Ok((canvas, focus));
         }
     }
 
@@ -980,6 +1017,9 @@ pub fn render_world_selfie_png(
         let (sx, sy) = to_screen(ux, uy);
         let base_uw = (0.95 * px_per_tile).round() as i32;
         let base_uh = (1.26 * px_per_tile).round() as i32;
+        if Some(u.id) == target_id {
+            focus = Some((sx, sy - base_uh / 4, base_uh * 13 / 10));
+        }
         let (uw, uh) = if let Some(ref av_expr) = u.avatar_art {
             if let Ok(art) = parse_pixel_art(av_expr, worldbox_core::MAX_AVATAR_ART_DIM) {
                 let aspect = art.width as f32 / art.height.max(1) as f32;
@@ -1196,7 +1236,7 @@ pub fn render_world_selfie_png(
     canvas.draw_text(&line1, 14, VIEW_H as i32 + 8, 2, [255, 228, 128, 255]);
     canvas.draw_text(&line2, 14, VIEW_H as i32 + 27, 1, [214, 222, 236, 255]);
 
-    canvas.encode_png()
+    Ok((canvas, focus))
 }
 
 fn glyph_5x7(c: char) -> [u8; 7] {
@@ -1253,6 +1293,22 @@ fn glyph_5x7(c: char) -> [u8; 7] {
 mod tests {
     use super::*;
     use worldbox_core::{Traits, WorldGenConfig};
+
+    #[test]
+    fn portrait_is_a_close_square_of_the_character() {
+        let mut world = World::generate_with_config(42, &WorldGenConfig::classic());
+        let uid = world
+            .spawn_unit(Race::Human, 50.5, 50.5, Traits::default())
+            .expect("spawned unit");
+        let ui = world.units.iter().position(|u| u.id == uid).unwrap();
+        world.units[ui].name = "Bob".to_string();
+        let png = render_portrait_png(&world, "bob").expect("render").expect("Bob is drawn");
+        let dec = png::Decoder::new(std::io::Cursor::new(png));
+        let info = dec.read_info().expect("valid png").info().clone();
+        assert_eq!(info.width, info.height, "square");
+        assert!(info.width >= 32 && info.width < 120, "a close-up, not the whole scene: {}", info.width);
+        assert!(render_portrait_png(&world, "Nobody").expect("render").is_none());
+    }
 
     #[test]
     fn renders_valid_selfie_png_outdoors_and_inside_house() {

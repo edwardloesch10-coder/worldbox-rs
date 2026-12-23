@@ -16,6 +16,12 @@ export function wb_take_way_out(to, from_area) {
   }
   return false;
 }
+export function wb_pop_chat_cmd() {
+  if (typeof window === 'undefined' || !Array.isArray(window.__wbChatQueue) || window.__wbChatQueue.length === 0) {
+    return '';
+  }
+  return String(window.__wbChatQueue.shift() || '');
+}
 export function wb_current_world_id() {
   return (typeof window !== 'undefined' && window.__wbCurrentServerId) ? String(window.__wbCurrentServerId) : '';
 }
@@ -23,6 +29,7 @@ export function wb_current_world_id() {
 extern "C" {
     fn wb_take_way_out(to: &str, from_area: bool) -> bool;
     fn wb_current_world_id() -> String;
+    fn wb_pop_chat_cmd() -> String;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -32,6 +39,11 @@ fn wb_take_way_out(_to: &str, _from_area: bool) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn wb_current_world_id() -> String {
+    String::new()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn wb_pop_chat_cmd() -> String {
     String::new()
 }
 
@@ -164,6 +176,19 @@ pub fn camera_controls(
         sandbox.active_interior_home = current_expanded;
     }
 
+    // The page's bar opens and closes the World Chat window ("open" / "close").
+    loop {
+        let cmd = wb_pop_chat_cmd();
+        match cmd.as_str() {
+            "open" => {
+                sandbox.show_chat = true;
+                sandbox.chat_minimized = false;
+            }
+            "close" => sandbox.show_chat = false,
+            _ => break,
+        }
+    }
+
     // Arriving through a way off the map: once the other world is here (its seed differs from
     // the one you left), centre once on where its road or trail meets the edge, then for a few
     // seconds swallow the automatic re-centring a newly loaded world asks for (it can come more
@@ -227,6 +252,13 @@ pub fn camera_controls(
                 proj.scale = if sandbox.active_interior_home.is_some() { 0.72 } else { 1.48 };
             }
         }
+    }
+
+    // The page's quest Find button: go to the quest's spot, close enough to see it.
+    if let Some(p) = sandbox.pending_focus_tile.take() {
+        cam_tf.translation.x = p.x;
+        cam_tf.translation.y = p.y;
+        proj.scale = proj.scale.min(0.5);
     }
 
     // Locate-on-Map camera focus for any AI agent clicked in the Agent Town drawer

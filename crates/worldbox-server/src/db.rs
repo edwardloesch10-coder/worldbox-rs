@@ -1108,6 +1108,14 @@ impl Store {
         }
     }
 
+    /// Forgets a user's AI having been heard from: the page's own call that makes a player
+    /// character goes through the tools too, and no AI made that one.
+    pub async fn forget_agent(&self, user_id: &str) {
+        if let Ok(mut map) = agent_seen_map().write() {
+            map.remove(user_id);
+        }
+    }
+
     /// When a user's AI was last heard from, and whether it is waiting for messages right now.
     pub async fn agent_presence(&self, user_id: &str) -> Option<(DateTime<Utc>, bool)> {
         agent_seen_map()
