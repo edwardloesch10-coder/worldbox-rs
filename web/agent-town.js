@@ -14,9 +14,16 @@
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
+  // Where the game server is: ?api= if given, else the server this page came from. On the
+  // GitHub Pages site (or with ?standalone) there is no server: the game runs the town itself
+  // in the browser and the requests below are answered by window.__wbLocalApi (local-play.js),
+  // with characters saved in this browser.
+  const STANDALONE = !params.get("api") && (params.has("standalone") || /\.github\.io$/i.test(window.location.hostname));
+  window.__wbStandalone = STANDALONE;
+  const LOCAL_API_BASE = "https://local.worldbox";
   const AUTH_SERVER_HTTP = (
     params.get("api") ||
-    "https://worldbox-server-h2hh.onrender.com"
+    (STANDALONE ? LOCAL_API_BASE : window.location.origin)
   ).replace(/\/$/, "");
   const AUTH_SERVER_WS = AUTH_SERVER_HTTP.replace(/^http/, "ws");
   let apiBase = AUTH_SERVER_HTTP;
@@ -25,7 +32,7 @@
   window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
   window.__wbAgentPersonalities = window.__wbAgentPersonalities || {};
   window.__wbFlushSnapshotRequested = false;
-  window.__wbAuthoritativeMode = true;
+  window.__wbAuthoritativeMode = !STANDALONE;
   window.__wbLatestAuthFrame = "";
   window.__wbLatestUnitDeltas = "";
   window.__wbUnitDeltaQueue = [];
@@ -457,6 +464,7 @@
   }
 
   async function restartRoomServer(rawWid) {
+    if (STANDALONE) return;
     const wid = rawWid || getCurrentServerId();
     if (!wid || serverActionBusy) return;
     serverActionBusy = true;
@@ -486,6 +494,7 @@
   }
 
   async function stopRoomServer(rawWid) {
+    if (STANDALONE) return;
     const wid = rawWid || getCurrentServerId();
     if (!wid || serverActionBusy) return;
     serverActionBusy = true;
@@ -541,6 +550,7 @@
   // ── World Server Registration & Persistent Snapshot / Live Agent Sync ──
 
   async function ensureWorldExists(slug, displayName) {
+    if (STANDALONE) return;
     try {
       const res = await fetch(`${apiBase}/api/worlds`, {
         method: "POST",
@@ -593,6 +603,7 @@
   }
 
   function connectAuthoritativeServer(wid) {
+    if (STANDALONE) return;
     if (!wid || worldStoppedByServer) return;
     if (authReconnectTimer) {
       clearTimeout(authReconnectTimer);
@@ -782,6 +793,7 @@
   }
 
   window.__wbLoadPersistentWorld = async (serverId) => {
+    if (STANDALONE) { window.__wbRestorePending = false; return; }
     const wid = String(serverId || currentWorldId || DEFAULT_WORLD_ID)
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
@@ -842,6 +854,7 @@
   let syncInFlight = false;
   let lastRoutineSig = "";
   async function syncLiveAgentsNow() {
+    if (STANDALONE) return;
     const wid = window.__wbCurrentServerId || currentWorldId;
     if (!wid || syncInFlight || document.visibilityState === "hidden") return;
     syncInFlight = true;
@@ -901,6 +914,7 @@
   let supaWs = null;
   let supaHeartbeat = null;
   function connectSupabaseRealtime() {
+    if (STANDALONE) return;
     if (supaHeartbeat) {
       clearInterval(supaHeartbeat);
       supaHeartbeat = null;
@@ -975,6 +989,13 @@
       .replace(/^-+|-+$/g, "")
       .slice(0, 48);
     if (!clean) return;
+    if (STANDALONE) {
+      currentWorldId = clean;
+      window.__wbCurrentServerId = clean;
+      localStorage.setItem("wb_agent_world_id", clean);
+      (window.__wbLocalWorldQueue = window.__wbLocalWorldQueue || []).push(clean);
+      return;
+    }
     currentWorldId = clean;
     window.__wbCurrentServerId = clean;
     localStorage.setItem("wb_agent_world_id", clean);
@@ -1157,6 +1178,10 @@
     return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. Keep calling respond until I tell you to stop. Keep replies short.`;
   }
   function connectHtml(token, c) {
+    if (STANDALONE) {
+      return `
+      <div class="pc-note">This is the web version of the game: it runs right here in your browser, so there's no server for an AI to connect to. To have an AI play ${escapeHtml(c.name)}, run the game on your own computer or server (see <a href="https://github.com/edwardloesch10-coder/worldbox-rs#readme" target="_blank" rel="noopener" style="color:inherit">the README</a>) and connect it there.</div>`;
+    }
     const mcp = `${apiBase}/mcp`;
     const conn = `MCP server: ${mcp}\nAuthorization: Bearer ${token}`;
     const prompt = starterPrompt(c);
@@ -1555,6 +1580,8 @@
   // Watching the town without playing: the bar is hidden, but your character is still remembered.
   let watching = false;
   // Whether the World Chat window is open while you play (remembered in this browser).
+  // The bar can be tucked away to a small pull-tab at the top, and is remembered that way.
+  let hudMin = (() => { try { return localStorage.getItem("wb-hud-min") === "1"; } catch { return false; } })();
   let chatOpen = (() => { try { return localStorage.getItem("wb-chat-open") === "1"; } catch { return false; } })();
   const sendChat = (open) => {
     window.__wbChatQueue = window.__wbChatQueue || [];
@@ -1638,6 +1665,9 @@
   const ICON_WORLD_CHAT = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="1" y="1" width="9" height="1"/><rect x="0" y="2" width="1" height="5"/><rect x="10" y="2" width="1" height="2"/><rect x="1" y="7" width="3" height="1"/><rect x="2" y="8" width="1" height="1"/><rect x="5" y="5" width="9" height="1"/><rect x="4" y="6" width="1" height="5"/><rect x="14" y="6" width="1" height="5"/><rect x="5" y="11" width="6" height="1"/><rect x="11" y="11" width="3" height="1"/><rect x="12" y="12" width="1" height="1"/><rect x="13" y="13" width="1" height="1"/><rect x="6" y="8" width="2" height="1"/><rect x="9" y="8" width="2" height="1"/><rect x="12" y="8" width="1" height="1"/></svg>`;
   const ICON_CAMERA = `<svg viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="5" y="2" width="6" height="2"/><rect x="1" y="4" width="14" height="10"/><rect x="5" y="6" width="6" height="6" fill="#2e140a"/><rect x="6" y="7" width="4" height="4" fill="#f6e7c8"/><rect x="7" y="8" width="2" height="2" fill="#2e140a"/><rect x="12" y="5" width="2" height="1" fill="#ffd27a"/></svg>`;
   const ICON_EXIT = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="2" y="1" width="8" height="1"/><rect x="2" y="2" width="1" height="12"/><rect x="2" y="14" width="8" height="1"/><rect x="9" y="2" width="1" height="3"/><rect x="9" y="11" width="1" height="3"/><rect x="6" y="7" width="7" height="2"/><rect x="11" y="5" width="1" height="6"/><rect x="12" y="6" width="1" height="4"/><rect x="13" y="7" width="1" height="2"/></svg>`;
+
+  const ICON_CHEVRON_UP = `<svg viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="7" y="4" width="2" height="2"/><rect x="5" y="6" width="2" height="2"/><rect x="9" y="6" width="2" height="2"/><rect x="3" y="8" width="2" height="2"/><rect x="11" y="8" width="2" height="2"/><rect x="1" y="10" width="2" height="2"/><rect x="13" y="10" width="2" height="2"/></svg>`;
+  const ICON_CHEVRON_DOWN = `<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="1" y="4" width="2" height="2"/><rect x="13" y="4" width="2" height="2"/><rect x="3" y="6" width="2" height="2"/><rect x="11" y="6" width="2" height="2"/><rect x="5" y="8" width="2" height="2"/><rect x="9" y="8" width="2" height="2"/><rect x="7" y="10" width="2" height="2"/></svg>`;
 
   const nbStyle = document.createElement("style");
   nbStyle.textContent = `
@@ -1877,12 +1907,26 @@
       box-shadow: inset 0 1px 0 rgba(255, 215, 170, 0.3), 0 2px 0 #2e140a; font-family: Georgia, "Iowan Old Style", serif; font-weight: 700; }
     #pc-hud-pop .at-btn-sec:hover { background: linear-gradient(180deg, #b56d43, #8a4b2b); }
     /* Centred, and narrow enough to clear the World Chat window in the top-left corner. */
-    #pc-hud { left: 50%; gap: 8px; }
+    #pc-hud { left: 50%; gap: 6px; }
     #pc-hud .xp { min-width: 100px; }
     #pc-hud .ibtn { width: 36px; height: 36px; }
     #pc-hud .nm { max-width: 120px; }
     #pc-hud .cur { gap: 4px; }
     #pc-hud-pop { top: 74px; }
+    #pc-hud .ibtn.min { width: 22px; margin-left: -2px; }
+    /* The bar tucked away: a redwood pull-tab hanging from the top edge. */
+    #pc-hud-tab { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 45; display: none;
+      align-items: center; gap: 7px; padding: 5px 12px 6px; cursor: pointer; border: 2px solid #2e140a; border-top: 0;
+      border-radius: 0 0 9px 9px; color: #fbecc8;
+      background: linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
+      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 6px 16px rgba(0,0,0,0.5);
+      font: 700 0.8rem Georgia, "Iowan Old Style", serif; }
+    #pc-hud-tab.on { display: inline-flex; }
+    #pc-hud-tab:hover { background: linear-gradient(180deg, #9a5532 0%, #7f4426 55%, #66301a 100%); padding-top: 8px; }
+    #pc-hud-tab .lv { font-weight: 400; font-style: italic; color: #e3c79a; }
+    #pc-hud-tab .dot { width: 8px; height: 8px; border-radius: 50%; }
+    #pc-hud-tab .dot.on { background: #c8f07a; }
+    #pc-hud-tab .dot.off { background: #ffb347; }
     /* The quest being followed: a small redwood board in the top-right corner. */
     #pc-quest { position: fixed; top: 12px; right: 14px; z-index: 46; width: 230px; display: none; box-sizing: border-box;
       color: #f6e7c8; padding: 8px 12px 10px; border: 2px solid #2e140a; border-radius: 9px;
@@ -1929,6 +1973,14 @@
   const hud = document.createElement("div");
   hud.id = "pc-hud";
   document.body.appendChild(hud);
+  const hudTab = document.createElement("button");
+  hudTab.id = "pc-hud-tab";
+  hudTab.setAttribute("aria-label", "Show the bar");
+  document.body.appendChild(hudTab);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+    hudTab.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  hudTab.addEventListener("click", () => setHudMin(false));
   const notebook = document.createElement("div");
   notebook.id = "pc-notebook";
   notebook.setAttribute("role", "dialog");
@@ -2042,9 +2094,34 @@
   }
   const popShownFor = new Set();
 
+  function setHudMin(v) {
+    hudMin = !!v;
+    try { localStorage.setItem("wb-hud-min", hudMin ? "1" : "0"); } catch {}
+    if (hudMin) closeConnectPop();
+    hud.__key = "";
+    renderHud();
+  }
+
+  function renderHudTab(c, online) {
+    const key = JSON.stringify([c.name, c.level, online]);
+    if (hudTab.__key !== key) {
+      hudTab.__key = key;
+      hudTab.innerHTML = `<span class="dot ${online ? "on" : "off"}"></span><span class="nm">${escapeHtml(c.name)}</span><span class="lv">Lv ${fmt(c.level)}</span>${ICON_CHEVRON_DOWN}`;
+      hudTab.title = "Show the bar";
+    }
+    hudTab.classList.add("on");
+  }
+
   function renderHud() {
     renderQuestCard();
-    if (!active || watching) { hud.classList.remove("on"); closeConnectPop(); return; }
+    if (!active || watching) { hud.classList.remove("on"); hudTab.classList.remove("on"); closeConnectPop(); return; }
+    if (hudMin) {
+      const c0 = activeSheet || { name: active.name, level: 1 };
+      hud.classList.remove("on");
+      renderHudTab(c0, !!(activeSheet && activeSheet.ai_online));
+      return;
+    }
+    hudTab.classList.remove("on");
     const c = activeSheet || { name: active.name, race: "", level: 1, level_progress: 0, level_needs: 100, gold: 0, gems: 0 };
     const pct = Math.round((100 * (c.level_progress || 0)) / Math.max(1, c.level_needs || 100));
     const left = Math.max(0, (c.level_needs || 100) - (c.level_progress || 0));
@@ -2075,8 +2152,10 @@
       <button class="nb-btn" id="hud-nb" title="Notebook: inventory, stats, quests and map" aria-label="Open notebook">${ICON_NOTEBOOK(30)}</button>
       <button class="ibtn ${chatOpen ? "on" : ""}" id="hud-chat" title="${chatOpen ? "Close" : "Open"} the world chat" aria-label="World chat" aria-pressed="${chatOpen}">${ICON_WORLD_CHAT}</button>
       <button class="ibtn" id="hud-talk" title="Talk to ${escapeHtml(c.name)}" aria-label="Talk">${ICON_TALK}</button>
-      <button class="ibtn" id="hud-exit" title="Exit to the main screen" aria-label="Exit to the main screen">${ICON_EXIT}</button>`;
+      <button class="ibtn" id="hud-exit" title="Exit to the main screen" aria-label="Exit to the main screen">${ICON_EXIT}</button>
+      <button class="ibtn min" id="hud-min" title="Hide the bar" aria-label="Hide the bar">${ICON_CHEVRON_UP}</button>`;
     hud.classList.add("on");
+    hud.querySelector("#hud-min").addEventListener("click", () => setHudMin(true));
     hud.querySelector("#hud-nb").addEventListener("click", () => { closeConnectPop(); openNotebook(); });
     hud.querySelector("#hud-talk").addEventListener("click", () => {
       closeConnectPop();
@@ -2118,7 +2197,7 @@
     hudPop.style.setProperty("--arrow", `${r.left + r.width / 2 - leftPx}px`);
   }
   function openConnectPop() {
-    if (!active || !activeSheet) return;
+    if (!active || !activeSheet || hudMin) return;
     const c = activeSheet;
     let token = null;
     try { token = localStorage.getItem(tokenKey(c.id)); } catch {}
@@ -2146,7 +2225,7 @@
   // The picture in the bar is a snapshot saved with the character: taken the first time it's
   // needed, then the same until you retake it (click it). Its address carries when it was taken,
   // so a retake shows at once and nothing else ever changes it.
-  const portraitUrl = (c) =>
+  const portraitUrl = (c) => STANDALONE ? ((c && c.portrait_url) || "data:,") :
     `${apiBase}/api/worlds/${encodeURIComponent(active.world)}/my-characters/${encodeURIComponent(active.id)}/portrait.png?v=${encodeURIComponent((c && c.portrait_at) || "first")}`;
   let portraitBroken = "";
   let snapping = false;
@@ -2328,7 +2407,7 @@
     const world = window.__wbCurrentServerId || getCurrentServerId() || "";
     const api = params.get("api");
     const base = location.pathname.includes("/worldbox-rs/") ? "/worldbox-rs/" : "/";
-    const src = `${base}map.html?embed=1&world=${encodeURIComponent(world)}${api ? `&api=${encodeURIComponent(api)}` : ""}`;
+    const src = `${base}map.html?embed=1&world=${encodeURIComponent(world)}${api ? `&api=${encodeURIComponent(api)}` : params.has("standalone") ? "&standalone" : ""}`;
     return `<iframe title="Map" src="${escapeHtml(src)}"></iframe>`;
   }
   const NB_PAGES = { inventory: ["Inventory", inventoryPage], stats: ["Stats", statsPage], quests: ["Quests", questsPage], map: ["Map", mapPage] };
@@ -2394,7 +2473,7 @@
     const world = getCurrentServerId() || "";
     const town = townOf(world);
     startEl.innerHTML = `
-      <div class="bg" style="background-image:url('${apiBase}/api/worlds/${encodeURIComponent(town)}/map.png')"></div>
+      <div class="bg" style="background-image:url('${STANDALONE ? ((window.__wbLocalMaps || {})[town] || "") : `${apiBase}/api/worlds/${encodeURIComponent(town)}/map.png`}')"></div>
       <div class="shade"></div>
       <div class="wrap">
         <div class="logo"><h1>WorldBox</h1><div>A small town in the Northern California redwoods</div></div>

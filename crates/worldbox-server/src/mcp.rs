@@ -736,7 +736,7 @@ pub fn tool_definitions() -> Value {
                                 "params": {
                                     "type": "object",
                                     "properties": {
-                                        "target_poi": { "type": "string", "description": "home, town_hall, square, forge, barracks, shrine, forest, beach" },
+                                        "target_poi": { "type": "string", "description": "home, town_hall, bank, square, forge, barracks, shrine, forest, beach" },
                                         "message": { "type": "string" },
                                         "topic": { "type": "string" }
                                     }

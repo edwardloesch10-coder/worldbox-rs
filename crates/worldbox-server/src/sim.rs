@@ -663,7 +663,7 @@ impl WorldRuntime {
         *self.dirty.write().await = false;
     }
 
-    /// Moves the town's own 14 residents (`village::residents`) in: each gets a character owned by
+    /// Moves the town's own 15 residents (`village::residents`) in: each gets a character owned by
     /// `RESIDENT_USER_ID` with their look, bio, and Pacific-time day, and goes inside their
     /// assigned building, which they never leave. Existing saved residents are picked up again
     /// rather than duplicated. A resident whose building isn't in this world stays away.

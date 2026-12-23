@@ -68,8 +68,11 @@
       const embed = params.get("embed") === "1";
       if (embed) document.body.classList.add("embed");
       const host = (() => { try { return embed && window.parent !== window ? window.parent : null; } catch { return null; } })();
-      const api = (params.get("api") || "https://worldbox-server-h2hh.onrender.com").replace(/\/$/, "");
-      const keepApi = params.get("api") ? `&api=${params.get("api")}` : "";
+      // The web version has no server: the game in the page draws each world's map picture,
+      // and the grid of worlds comes from ways.json beside this page.
+      const standalone = !params.get("api") && (params.has("standalone") || /\.github\.io$/i.test(location.hostname));
+      const api = (params.get("api") || location.origin).replace(/\/$/, "");
+      const keepApi = params.get("api") ? `&api=${params.get("api")}` : standalone && params.has("standalone") ? "&standalone" : "";
       const clean = (raw) =>
         String(raw || "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
       const main = document.getElementById("main");
@@ -81,7 +84,7 @@
         return;
       }
 
-      fetch(`${api}/api/ways`)
+      fetch(standalone ? "./ways.json" : `${api}/api/ways`)
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
         .then(draw)
         .catch((e) => say(`Couldn't load the map (${e.message}). Is the game server running?`));
@@ -150,7 +153,7 @@
           const isTown = !spot.slug;
           const g = el("g", { class: `world${id === here ? " here" : ""}${isTown ? " town" : ""}` }, svg);
           const img = el("image", { x, y, width: W, height: H }, g);
-          images.push({ img, id });
+          images.push({ img, id, col: spot.col, row: spot.row });
           el("rect", { class: "frame", x, y, width: W, height: H, rx: 1.5 }, g);
           const label = el("text", { class: "label", x: x + 3, y: y - 5 }, g);
           label.textContent = isTown ? `${town} (town)` : spot.name;
@@ -171,7 +174,21 @@
           });
         }
 
-        const refresh = () => {
+        const refresh = async () => {
+          if (standalone) {
+            // Only the world you're in changes; draw it first, then the rest one at a time.
+            if (!host || typeof host.__wbLocalMap !== "function") return;
+            if (host.__wbLocalMaps) delete host.__wbLocalMaps[here];
+            const me = images.find((i) => i.id === here) || { col: 0, row: 0 };
+            const far = (i) => (i.id === here ? -1 : Math.max(Math.abs(i.col - me.col), Math.abs(i.row - me.row)));
+            const order = [...images].sort((a, b) => far(a) - far(b));
+            for (const { img, id } of order) {
+              if (id !== here && img.getAttribute("href")) continue;
+              const url = await host.__wbLocalMap(id);
+              if (url) img.setAttribute("href", url);
+            }
+            return;
+          }
           const t = Math.floor(Date.now() / 15000);
           for (const { img, id } of images) {
             img.setAttribute("href", `${api}/api/worlds/${encodeURIComponent(id)}/map.png?t=${t}`);

@@ -905,7 +905,8 @@
         // Keep ?api= (a local or other game server) in the address, with the world, so a
         // reload comes back to the same world on the same server.
         const api = new URLSearchParams(location.search).get("api");
-        const query = api ? `?world=${clean}&api=${api}` : "";
+        const standalone = new URLSearchParams(location.search).has("standalone");
+        const query = api ? `?world=${clean}&api=${api}` : standalone ? `?world=${clean}&standalone` : "";
         history.replaceState({ worldId: clean }, "", `${basePathPrefix}${clean}${query}`);
       } catch {}
       localStorage.setItem("wb_agent_world_id", clean);
@@ -1066,8 +1067,10 @@
     function onWasmReady() {
       loader.classList.add("fade-out");
       setTimeout(() => loader.remove(), 320);
-      if (initialWorldParam) {
-        applyServerIdToUrl(initialWorldParam, initialWorldParam);
+      // The web version (no server) opens straight into the town.
+      const firstWorld = initialWorldParam || (window.__wbStandalone ? "norcal-town" : "");
+      if (firstWorld) {
+        applyServerIdToUrl(firstWorld, firstWorld);
         canvas.focus();
       } else {
         window.__wbOpenWorldCreator();
@@ -1147,6 +1150,7 @@
 
     boot();
   </script>
+  <script src="./local-play.js?v=__BUILD_SHA__" defer></script>
   <script src="./agent-town.js?v=__BUILD_SHA__" defer></script>
 </body>
 </html>

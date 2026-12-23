@@ -1,8 +1,10 @@
 mod ambient;
 mod buildings;
 mod chat;
+mod critters;
 mod dragons;
 mod input;
+mod local;
 mod persist;
 mod pixel_art;
 mod quest;
@@ -181,6 +183,7 @@ fn main() {
         .init_resource::<SandboxRes>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<persist::PersistRes>()
+        .init_resource::<local::LocalTown>()
         .init_resource::<buildings::CustomStructurePool>()
         .init_resource::<buildings::WorldItemPool>()
         .init_resource::<buildings::WorldFxPool>()
@@ -204,6 +207,7 @@ fn main() {
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
                 quest::setup_quest_marker,
+                critters::setup_critters,
             )
                 .chain(),
         )
@@ -219,7 +223,10 @@ fn main() {
                     persist::poll_live_agent_sync,
                     input::camera_controls,
                     input::map_pointer_input,
+                    local::local_commands,
                     step_simulation,
+                    local::local_step,
+                    local::local_publish,
                     persist::drive_world_autosave,
                     chat::drive_civilian_chat,
                 )
@@ -239,6 +246,8 @@ fn main() {
                     ambient::animate_world_ambience,
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
+                    critters::spawn_critters,
+                    critters::animate_critters,
                     render::draw_effects_and_gizmos,
                     quest::sync_quest_marker,
                 )

@@ -1,4 +1,4 @@
-//! Classic Village generator: a small inland Northern California town of 18 buildings, each a
+//! Classic Village generator: a small inland Northern California town of 19 buildings, each a
 //! 48x48 exterior with a clickable cutaway interior. Downtown (Redwood Coffee, General
 //! Store, Library & Studio, Victorian Inn) is in local vernacular styles: false-front clapboard
 //! storefronts, a white Carpenter Gothic library with a Mendocino-style redwood water tank and a
@@ -1991,9 +1991,9 @@ struct Lot {
     interior: fn() -> String,
 }
 
-/// The town plan (18 buildings), matching Edward's `norcal-town` layout on the 240x150 map,
+/// The town plan (19 buildings), matching Edward's `norcal-town` layout on the 240x150 map,
 /// relative to the centre of the town square (`(vx, vy)` in [`seed_classic_village`]).
-const TOWN_PLAN: [Lot; 18] = [
+const TOWN_PLAN: [Lot; 19] = [
     Lot { name: "Loggers Bar", dx: -27, dy: -36, footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
     Lot { name: "Gun Shop", dx: 10, dy: -36, footprint: 3, exterior: te::gun_shop_exterior, interior: te::gun_shop_interior },
     Lot { name: "Car Dealership", dx: 40, dy: -36, footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
@@ -2001,6 +2001,7 @@ const TOWN_PLAN: [Lot; 18] = [
     Lot { name: "Library & Studio", dx: 14, dy: -24, footprint: 3, exterior: library_studio_exterior, interior: library_studio_interior },
     Lot { name: "Redwood Coffee", dx: -9, dy: -13, footprint: 3, exterior: cafe_exterior, interior: cafe_interior },
     Lot { name: "General Store", dx: 9, dy: -13, footprint: 3, exterior: general_store_exterior, interior: general_store_interior },
+    Lot { name: "Pioneer Bank", dx: 24, dy: -13, footprint: 3, exterior: te::bank_exterior, interior: te::bank_interior },
     Lot { name: "Community Church", dx: -34, dy: -18, footprint: 3, exterior: te::church_exterior, interior: te::church_interior },
     Lot { name: "Victorian Inn", dx: -27, dy: 0, footprint: 3, exterior: village_inn_exterior, interior: village_inn_interior },
     Lot { name: "Town Park", dx: 0, dy: 3, footprint: 4, exterior: te::town_park_exterior, interior: te::town_park_interior },
@@ -2019,14 +2020,14 @@ const HIGHWAY_DY: isize = -32;
 const MAIN_STREET_DX: isize = -1;
 
 /// Redwoods planted inside the town, relative to the centre of the square.
-const TOWN_TREES: [(isize, isize); 36] = [
+const TOWN_TREES: [(isize, isize); 34] = [
     (-12, -2), (12, -2), (-12, 9), (12, 9),
     (-25, -9), (-22, -8), (-24, -6),
     (22, 10), (24, 13), (20, 15),
     (-30, 12), (-27, 10), (-9, 14), (-11, 17),
     (-64, 26), (-62, 23), (-66, 30),
     (29, 25), (32, 27), (44, 19),
-    (22, -24), (24, -21), (20, -19), (21, -15), (24, -13),
+    (22, -24), (24, -21), (20, -19),
     (-40, -27), (-38, -24), (-42, -23),
     (44, -12), (47, -9), (45, -6), (50, -14),
     (-46, 6), (-43, 8), (-48, 10),
@@ -2035,7 +2036,7 @@ const TOWN_TREES: [(isize, isize); 36] = [
 
 /// Seeds the Classic Village (a small inland Northern California town on the 240x150 map):
 /// - Clears a broad meadow for the town out of the redwoods, ragged at the edges
-/// - Places 18 buildings, each with a 48x48 exterior and our 1280x800 5-room interior
+/// - Places 19 buildings, each with a 48x48 exterior and our 1280x800 5-room interior
 /// - Lays the asphalt highway + dealership forecourt, dirt square/Main Street/winding lanes, and garden
 /// - Dresses the town with 15 decor types, interior redwoods, and meadow wildflowers/boulders/shrubs
 /// - Stocks all 16 interactive 16x16 starter items cleanly on Ground floor cells
@@ -2054,7 +2055,7 @@ pub fn seed_classic_village(world: &mut World) {
         }
     }
 
-    // 2. Put up the 18 buildings.
+    // 2. Put up the 19 buildings.
     let mut placed: Vec<(&'static str, usize, usize)> = Vec::new();
     for lot in &TOWN_PLAN {
         let x = (vx + lot.dx).clamp(4, WORLD_W as isize - 5) as usize;
@@ -2161,6 +2162,8 @@ pub fn seed_classic_village(world: &mut World) {
     // Downtown walks: from the shop doors to the square or to Main Street, and the inn's.
     paint_walk(world, dirt, &[at(-10, -12), at(-10, -11)]);
     paint_walk(world, dirt, &[at(8, -12), at(8, -11)]);
+    // The bank's front walk, down to the lane from the water tower.
+    paint_walk(world, dirt, &[at(23, -12), at(23, -9)]);
     paint_walk(world, dirt, &[at(-16, -24), at(-16, -22), at(-3, -22)]);
     paint_walk(world, dirt, &[at(13, -23), at(13, -22), at(1, -22)]);
     paint_walk(world, dirt, &[at(-28, 1), at(-28, 2), at(-18, 2)]);
@@ -2222,7 +2225,7 @@ pub fn seed_classic_village(world: &mut World) {
 
     world.events.clear();
     world.push_event(
-        "* Town founded — Main Street runs down from the highway to the town square and its park, with the Town Hall, the inn and the church round it and the gun shop out on the highway; the lane south of the square winds west past the houses to the old trailer and east to the school and the ball field!"
+        "* Town founded — Main Street runs down from the highway to the town square and its park, with the Town Hall, the inn and the church round it, the Pioneer Bank by the General Store, and the gun shop out on the highway; the lane south of the square winds west past the houses to the old trailer and east to the school and the ball field!"
             .to_string(),
     );
 }

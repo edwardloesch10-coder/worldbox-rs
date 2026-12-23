@@ -482,7 +482,7 @@ mod tests {
             let (x, y) = crossing(edge, along);
             assert!(laid(&w, x, y), "the way to {} must reach the edge", to.name());
         }
-        assert_eq!(w.custom_structures.len(), 18, "no signs: the road itself is the way");
+        assert_eq!(w.custom_structures.len(), 19, "no signs: the road itself is the way");
     }
 
     #[test]

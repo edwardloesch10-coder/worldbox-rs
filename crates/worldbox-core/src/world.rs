@@ -11044,16 +11044,17 @@ mod tests {
     }
 
     #[test]
-    fn classic_village_seeds_eighteen_enterable_buildings_without_overlap_or_npcs() {
+    fn classic_village_seeds_nineteen_enterable_buildings_without_overlap_or_npcs() {
         let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
         // Zero NPCs — 100% AI-agent controlled
         assert!(world.units.is_empty());
         assert!(world.kingdoms.is_empty());
 
-        // Every building in the 18-building Northern California town plan is present, enterable, with a walkable floor
+        // Every building in the 19-building Northern California town plan is present, enterable, with a walkable floor
         let expected = [
             "Loggers Bar",
             "Gun Shop",
+            "Pioneer Bank",
             "Car Dealership",
             "Antique Shop",
             "Library & Studio",
@@ -11208,6 +11209,7 @@ mod tests {
             ("water tower", "Water Tower"),
             ("town_hall", "Town Hall"),
             ("gun_shop", "Gun Shop"),
+            ("bank", "Pioneer Bank"),
             ("mansion", "Lurve Mansion"),
         ] {
             let p = crate::agent::resolve_poi(&world, poi, sq);

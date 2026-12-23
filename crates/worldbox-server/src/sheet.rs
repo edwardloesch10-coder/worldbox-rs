@@ -99,11 +99,12 @@ pub struct QuestDef {
 }
 
 /// Every character's quests, in the order the notebook lists them.
-pub const QUESTS: [QuestDef; 8] = [
+pub const QUESTS: [QuestDef; 9] = [
     QuestDef { id: "wake-up", title: "Wake up", detail: "Connect an AI so your character can start doing things.", goal: Goal::ConnectAi, xp: 25, coins: 10, gems: 0 },
     QuestDef { id: "coffee-run", title: "Coffee run", detail: "Stop in at Redwood Coffee.", goal: Goal::Visit("Redwood Coffee"), xp: 40, coins: 10, gems: 1 },
     QuestDef { id: "supplies", title: "Stock up", detail: "Visit the General Store.", goal: Goal::Visit("General Store"), xp: 40, coins: 10, gems: 0 },
     QuestDef { id: "town-hall", title: "Meet the mayor", detail: "Pay a visit to the Town Hall.", goal: Goal::Visit("Town Hall"), xp: 50, coins: 15, gems: 1 },
+    QuestDef { id: "bank", title: "Open an account", detail: "Stop by the Pioneer Bank and say hello to Banker Bill.", goal: Goal::Visit("Pioneer Bank"), xp: 40, coins: 20, gems: 0 },
     QuestDef { id: "woodcutter", title: "Woodcutter", detail: "Gather 10 wood.", goal: Goal::Wood(10), xp: 60, coins: 25, gems: 0 },
     QuestDef { id: "stonemason", title: "Stonemason", detail: "Gather 10 stone.", goal: Goal::Stone(10), xp: 60, coins: 25, gems: 0 },
     QuestDef { id: "first-fight", title: "Stand your ground", detail: "Win your first fight.", goal: Goal::Kills(1), xp: 100, coins: 40, gems: 2 },
