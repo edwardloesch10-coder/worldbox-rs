@@ -390,6 +390,10 @@ pub fn seed_area(world: &mut World, spot: Spot) {
     clear_trees_around_roads_and_shops(world);
     plant_town_redwoods(world, vx, vy);
     scatter_meadow_decor(world, vx, vy);
+    let crater = spot.slug() == Some(super::crater::CRATER_AREA_SLUG);
+    if crater {
+        super::crater::dig_crater(world);
+    }
 
     world.events.clear();
     let exits = ways
@@ -402,6 +406,11 @@ pub fn seed_area(world: &mut World, spot: Spot) {
         spot.name(),
         exits,
     ));
+    if crater {
+        world.push_event(
+            "* A great crater gapes in the dry ground here, older than anyone can say. Its walls step down into a shaft that runs straight to the centre of the earth, where the core glows far below, and up out of it the ancient Nephilim crawl.".to_string(),
+        );
+    }
 }
 
 #[cfg(test)]

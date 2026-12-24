@@ -233,6 +233,24 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
             ]
         }
         TileKind::Hills => [138, 132, 118],
+        TileKind::CraterRim => [164, 142, 110],
+        TileKind::CraterFloor => {
+            // Darker the deeper it goes.
+            let d = worldbox_core::village::crater::crater_depth(gx as f32 + 0.5, gy as f32 + 0.5);
+            let k = ((d - 0.4) / 0.6).clamp(0.0, 1.0);
+            [(70.0 + 70.0 * k) as u8, (54.0 + 64.0 * k) as u8, (46.0 + 50.0 * k) as u8]
+        }
+        TileKind::Abyss => {
+            // Black all the way down, but for the earth's glowing core at the bottom.
+            let d = worldbox_core::village::crater::crater_depth(gx as f32 + 0.5, gy as f32 + 0.5);
+            if d < 0.07 {
+                [236, 128, 44]
+            } else if d < 0.13 {
+                [120, 36, 20]
+            } else {
+                [12, 6, 10]
+            }
+        }
         TileKind::Mountain => [98, 96, 102],
         TileKind::Lava => [236, 86, 28],
         TileKind::Farmland => [186, 152, 74],

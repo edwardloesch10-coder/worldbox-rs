@@ -5,6 +5,7 @@ mod critters;
 mod dragons;
 mod input;
 mod local;
+mod nephilim;
 mod persist;
 mod pixel_art;
 mod quest;
@@ -208,6 +209,7 @@ fn main() {
                 chat::spawn_floating_bubble,
                 quest::setup_quest_marker,
                 critters::setup_critters,
+                nephilim::setup_nephilim,
             )
                 .chain(),
         )
@@ -248,6 +250,8 @@ fn main() {
                     dragons::sync_dragon_sprites,
                     critters::spawn_critters,
                     critters::animate_critters,
+                    nephilim::sync_crater,
+                    nephilim::animate_nephilim,
                     render::draw_effects_and_gizmos,
                     quest::sync_quest_marker,
                 )

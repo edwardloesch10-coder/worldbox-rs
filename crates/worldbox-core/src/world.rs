@@ -85,6 +85,13 @@ pub enum TileKind {
     Flagpole = 36,
     /// Straw scarecrow.
     Scarecrow = 37,
+    // The great crater in Dry Gulch (village/crater.rs); the game paints the crater over these.
+    /// The raised, rocky lip round the crater.
+    CraterRim = 38,
+    /// The crater's walls and its cracked floor.
+    CraterFloor = 39,
+    /// The black pit at the crater's heart. Nobody walks here.
+    Abyss = 40,
 }
 
 impl TileKind {
@@ -127,6 +134,9 @@ impl TileKind {
             Self::Woodpile => "Woodpile",
             Self::Flagpole => "Flagpole",
             Self::Scarecrow => "Scarecrow",
+            Self::CraterRim => "Crater Rim",
+            Self::CraterFloor => "Crater Floor",
+            Self::Abyss => "The Abyss",
         }
     }
 
@@ -160,7 +170,7 @@ impl TileKind {
     ];
 
     pub fn is_walkable(self) -> bool {
-        !matches!(self, Self::DeepOcean | Self::Mountain | Self::Lava)
+        !matches!(self, Self::DeepOcean | Self::Mountain | Self::Lava | Self::Abyss)
     }
 
     /// Dry land tile that characters can walk on without needing a boat.
