@@ -645,7 +645,7 @@ fn render_selfie(
     if let Some((hx, hy)) = open_home {
         if let Some(cs) = world.custom_house_at(hx, hy) {
             canvas.fill_rect(0, 0, IMG_W as i32, VIEW_H as i32, [14, 12, 18, 255]);
-            let (rx0, ry0, rw, rh) = if cs.creator.eq_ignore_ascii_case("Village") {
+            let (rx0, ry0, rw, rh) = if cs.has_detailed_rooms() {
                 if let Some((iw, ih, px, _)) = worldbox_core::render_village_interior(&cs.name) {
                     let dw = IMG_W as i32;
                     let dh = (IMG_W * ih / iw.max(1)).min(VIEW_H) as i32;

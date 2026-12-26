@@ -6,10 +6,21 @@
 //! The ground here only says what is where (rim, floor, pit), so walking and the map are right;
 //! the game paints the crater itself as one picture over it from [`crater_depth`].
 
+use super::ways::Spot;
 use crate::world::{TileKind, World, WORLD_H, WORLD_W};
 
 /// The area world the crater is in.
 pub const CRATER_AREA_SLUG: &str = "dry-gulch";
+
+/// The only area with a way into it.
+const GATE_SLUG: &str = "cattle-ranch";
+
+/// Is there no way between these two neighbours, because one is the crater's and the other isn't
+/// its one way in?
+pub fn shut(a: Spot, b: Spot) -> bool {
+    let closed = |x: Spot, y: Spot| x.slug() == Some(CRATER_AREA_SLUG) && y.slug() != Some(GATE_SLUG);
+    closed(a, b) || closed(b, a)
+}
 
 /// Centre of the crater (tiles) and its radius to the crest of the rim.
 pub const CRATER_X: f32 = 176.0;
@@ -102,7 +113,6 @@ pub fn dig_crater(world: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::village::Spot;
 
     #[test]
     fn dry_gulch_has_the_crater_and_its_trails_still_reach_the_middle() {
@@ -112,8 +122,10 @@ mod tests {
         assert!(count(TileKind::Abyss) > 250, "a shaft");
         assert!(count(TileKind::CraterFloor) > 1000, "a floor");
         assert!(count(TileKind::CraterRim) > 100, "a rim");
-        // The trails in from the west and north aren't cut by it.
-        assert!(count(TileKind::Path) > 150, "trails");
+        // The one trail in, from Cattle Ranch to the west, isn't cut by it.
+        assert!(count(TileKind::Path) > 100, "the trail");
+        let ways: Vec<_> = crate::village::ways_from(spot).iter().map(|w| w.2.name()).collect();
+        assert_eq!(ways, ["Cattle Ranch"]);
         let (cx, cy) = (CRATER_X as usize, CRATER_Y as usize);
         assert_eq!(world.tile(cx, cy), TileKind::Abyss);
         assert!(!TileKind::Abyss.is_walkable());

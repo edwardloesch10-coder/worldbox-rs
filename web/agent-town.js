@@ -2339,9 +2339,11 @@
   }
 
   async function refreshActive() {
-    if (!active) return;
+    const asked = active;
+    if (!asked) return;
     try {
-      const res = await fetch(sheetUrl(active));
+      const res = await fetch(sheetUrl(asked));
+      if (active !== asked) return;
       if (res.status === 404) { setActive(null); return; }
       if (!res.ok) return;
       const c = (await res.json()).character;
@@ -2728,6 +2730,36 @@
     }));
   }
 
+  // On a game run on your own computer there is always someone ready to play: whoever you last
+  // played, else one already in the town, else Rowan, made the first time.
+  async function readyCharacter() {
+    if (!/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(apiBase)) return;
+    const town = townOf(getCurrentServerId());
+    const res = await fetch(townPcApi());
+    if (!res.ok) return;
+    const list = (await res.json()).characters || [];
+    if (active && active.world === town && list.some((c) => c.id === active.id)) return;
+    const mine = (c) => { try { return !!localStorage.getItem(tokenKey(c.id)); } catch { return false; } };
+    let pick = list.find(mine) || list[0];
+    if (!pick) {
+      const made = await fetch(townPcApi(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Rowan",
+          race: "Human",
+          bio: "New in town, good with their hands, and fond of long walks under the redwoods.",
+          personality: "Friendly, curious and calm. Asks good questions.",
+        }),
+      });
+      if (!made.ok) return;
+      const data = await made.json();
+      try { localStorage.setItem(tokenKey(data.character.id), data.token); } catch {}
+      pick = data.character;
+    }
+    setActive(pick, town);
+  }
+
   // Show the start screen as soon as we know which world we're in.
   if (!params.has("nochooser")) {
     const waitForWorld = setInterval(() => {
@@ -2735,7 +2767,10 @@
       const creating = creator && !creator.classList.contains("hidden");
       if (creating || !getCurrentServerId()) return;
       clearInterval(waitForWorld);
-      showStartMenu();
+      const patience = new Promise((done) => setTimeout(done, 8000));
+      Promise.race([readyCharacter().catch(() => {}), patience]).then(() => {
+        if (!startEl.classList.contains("open")) showStartMenu();
+      });
     }, 200);
   }
   renderHud();

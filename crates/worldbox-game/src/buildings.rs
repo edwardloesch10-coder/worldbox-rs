@@ -4,6 +4,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use worldbox_core::village::logging_town::COMPANY as LOGGING_COMPANY;
 use worldbox_core::{BuildingKind, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
@@ -157,7 +158,7 @@ pub fn active_expanded_home(sandbox: &SandboxRes) -> Option<(usize, usize)> {
 #[inline]
 pub fn expanded_room_size(world: &worldbox_core::World, hx: usize, hy: usize) -> Vec2 {
     if let Some(cs) = world.custom_house_at(hx, hy) {
-        if cs.creator.eq_ignore_ascii_case("Village")
+        if cs.has_detailed_rooms()
             && worldbox_core::village_interior_plane(&cs.name).is_some()
         {
             return Vec2::new(INTERIOR_ROOM_W, INTERIOR_ROOM_H);
@@ -1081,6 +1082,10 @@ pub fn sync_custom_structures(
         let (center, target_size) = custom_structure_world_bounds(cs, is_open);
         let target_z = if is_open {
             2.55
+        } else if cs.creator == LOGGING_COMPANY {
+            // The logging town's ruins stand among the trees and the giants, in front of what is
+            // north of them and behind what is south.
+            2.0 + ((cs.y + 1) as f32 / WORLD_H as f32) * 0.5
         } else {
             1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5
         };
@@ -1203,13 +1208,15 @@ pub fn sync_custom_structures(
                     let char_count = cs.name.chars().count().clamp(2, 22) as f32;
                     let pill_w = (char_count * 3.8 + 8.0).max(24.0);
                     let label_y = target_size.y * 0.5 + 6.5;
+                    // Over the giants' heads as well, in the logging town.
+                    let lift = if cs.creator == LOGGING_COMPANY { 0.48 } else { 0.05 };
                     parent.spawn((
                         Sprite {
                             color: Color::srgba(0.11, 0.12, 0.15, 0.80),
                             custom_size: Some(Vec2::new(pill_w, 8.5)),
                             ..default()
                         },
-                        Transform::from_xyz(0.0, label_y, 0.05),
+                        Transform::from_xyz(0.0, label_y, lift),
                     ));
                     parent.spawn((
                         Text2d::new(cs.name.clone()),
@@ -1218,7 +1225,7 @@ pub fn sync_custom_structures(
                             ..default()
                         },
                         TextColor(Color::srgb(0.99, 0.90, 0.65)),
-                        Transform::from_xyz(0.0, label_y + 0.2, 0.06).with_scale(Vec3::splat(0.42)),
+                        Transform::from_xyz(0.0, label_y + 0.2, lift + 0.01).with_scale(Vec3::splat(0.42)),
                     ));
                 }
             })
@@ -1307,7 +1314,7 @@ pub fn sync_expanded_interior(
 
     let room_size = expanded_room_size(&sandbox.world, hx, hy);
     let room_img: Handle<Image> = if let Some(cs) = sandbox.world.custom_house_at(hx, hy) {
-        if cs.creator.eq_ignore_ascii_case("Village") {
+        if cs.has_detailed_rooms() {
             let key = cs.name.trim().to_ascii_lowercase();
             if let Some(h) = res.village_cache.get(&key) {
                 let handle = h.clone();
@@ -1844,6 +1851,8 @@ pub struct TreeSway {
 pub struct TreeVisualPool {
     pub map: HashMap<(usize, usize), Entity>,
     pub last_terrain_revision: u64,
+    /// The trees shown are the Nephilim Forest, which stand differently.
+    pub deep_woods: bool,
 }
 
 pub fn setup_tree_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -1865,10 +1874,20 @@ pub fn sync_tree_sprites(
     mut pool: ResMut<TreeVisualPool>,
 ) {
     let world = &sandbox.world;
-    if !pool.map.is_empty() && pool.last_terrain_revision == sandbox.terrain_revision {
+    let deep_woods = crate::nephilim::in_deep_woods().is_some();
+    if !pool.map.is_empty()
+        && pool.last_terrain_revision == sandbox.terrain_revision
+        && pool.deep_woods == deep_woods
+    {
         return;
     }
     pool.last_terrain_revision = sandbox.terrain_revision;
+    if pool.deep_woods != deep_woods {
+        pool.deep_woods = deep_woods;
+        for (_, e) in pool.map.drain() {
+            commands.entity(e).despawn_recursive();
+        }
+    }
 
     // Collect strictly non-overlapping tree anchor tiles (well clear of the town & buildings)
     let desired: HashSet<(usize, usize)> = world.tree_anchor_positions().into_iter().collect();
@@ -1898,16 +1917,30 @@ pub fn sync_tree_sprites(
         // Gentle sub-pixel jitter (<= 0.5 world units) so trees stay organic yet never overlap
         let jitter_x = (((hash >> 4) % 3) as f32 - 1.0) * 0.5;
         let jitter_y = (((hash >> 8) % 3) as f32 - 1.0) * 0.5;
+        // In the deep woods they stand as they grew, not in rows: every other row set over by half
+        // a gap, each tree well off its spot, big and small together, so the crowns close over.
+        // By a glade or a way they keep nearer their own tile.
+        let (mut off, mut size) = (Vec2::new(jitter_x, jitter_y), 1.0);
+        if deep_woods {
+            let part = |shift: u32| (hash.wrapping_mul(0x9E37_79B1) >> shift & 0xFF) as f32 / 255.0 - 0.5;
+            let inside = (gy.saturating_sub(2)..=(gy + 2).min(WORLD_H - 1)).all(|y| {
+                (gx.saturating_sub(2)..=(gx + 2).min(WORLD_W - 1)).all(|x| world.tile(x, y) == worldbox_core::TileKind::Forest)
+            });
+            let loose = if inside { 1.0 } else { 0.4 };
+            let over = if (gy / 2) % 2 == 0 { 5.0 } else { -5.0 };
+            off = Vec2::new(over + part(6) * 9.0, part(14) * 11.0) * loose;
+            size = 1.12 + part(20) * 0.36;
+        }
         let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
-        let center = base + Vec2::new(jitter_x, TREE_H * 0.43 + jitter_y);
+        let center = base + Vec2::new(off.x, TREE_H * size * 0.43 + off.y);
         // Same Y-sort Z band as human units so characters walk naturally in front of & behind trees
-        let z = 2.0 + (gy as f32 / WORLD_H as f32) * 0.5;
+        let z = 2.0 + ((gy as f32 - off.y / 10.0) / WORLD_H as f32) * 0.5;
         let phase = ((hash & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
         let e = commands
             .spawn((
                 Sprite {
                     image: bank.variants[variant].clone(),
-                    custom_size: Some(Vec2::new(TREE_W, TREE_H)),
+                    custom_size: Some(Vec2::new(TREE_W, TREE_H) * size),
                     ..default()
                 },
                 Transform::from_xyz(center.x, center.y, z),

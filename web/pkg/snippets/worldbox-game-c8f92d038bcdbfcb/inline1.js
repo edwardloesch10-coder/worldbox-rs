@@ -14,3 +14,9 @@ export function wb_pop_chat_cmd() {
 export function wb_current_world_id() {
   return (typeof window !== 'undefined' && window.__wbCurrentServerId) ? String(window.__wbCurrentServerId) : '';
 }
+export function wb_pop_touch_event() {
+  if (typeof window === 'undefined' || !Array.isArray(window.__wbTouchEvents) || window.__wbTouchEvents.length === 0) {
+    return '';
+  }
+  return String(window.__wbTouchEvents.shift() || '');
+}

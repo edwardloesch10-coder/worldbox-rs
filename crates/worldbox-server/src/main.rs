@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::db::{normalize_world_id, Store, DEFAULT_WORLD_ID};
 use crate::mcp::{handle_mcp_request, JsonRpcRequest, JsonRpcResponse};
-use crate::sim::{BroadcastMessage, WorldManager, WorldStartError, MAX_OPEN_WORLDS};
+use crate::sim::{max_open_worlds, BroadcastMessage, WorldManager, WorldStartError};
 
 const DEFAULT_SUPABASE_URL: &str = "https://xkbhexrteplnywparwys.supabase.co";
 
@@ -76,6 +76,19 @@ async fn main() {
     let store = Store::connect_or_memory(database_url.as_deref()).await;
     let worlds = WorldManager::start_all(store.clone()).await;
 
+    // A game kept in memory is saved to its file (if it has one) as it goes, and on shutdown.
+    if let Some(path) = db::save_file() {
+        let store = store.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                if let Err(e) = store.save_to(&path).await {
+                    eprintln!("Couldn't save the game to {}: {}", path.display(), e);
+                }
+            }
+        });
+    }
+
     let shutdown_worlds = Arc::clone(&worlds);
     let state = AppState {
         root: root.clone(),
@@ -111,6 +124,11 @@ async fn main() {
             shutdown_signal().await;
             println!("Shutdown signal received — flushing all authoritative world snapshots...");
             shutdown_worlds.flush_all().await;
+            if let Some(path) = db::save_file() {
+                if let Err(e) = store.save_to(&path).await {
+                    eprintln!("Couldn't save the game to {}: {}", path.display(), e);
+                }
+            }
         })
         .await
         .unwrap_or_else(|e| eprintln!("Server error: {}", e));
@@ -235,7 +253,7 @@ async fn health_handler(State(state): State<AppState>) -> Json<Value> {
         "status": "ok",
         "storage": state.store.backend_name(),
         "default_world_id": DEFAULT_WORLD_ID,
-        "max_open_worlds": MAX_OPEN_WORLDS,
+        "max_open_worlds": max_open_worlds(),
         "active_worlds": counts.len(),
         "open_worlds": open_worlds,
         "stopped_worlds": stopped_worlds,
@@ -556,7 +574,7 @@ async fn create_world_handler(
         "world_id": rt.world_id,
         "running": true,
         "evicted": evicted,
-        "max_open_worlds": MAX_OPEN_WORLDS,
+        "max_open_worlds": max_open_worlds(),
         "open_worlds": open_worlds,
         "portal_url": format!("{}://{}/{}", scheme, host, rt.world_id),
         "watch_url": format!("{}://{}/?world={}", scheme, host, rt.world_id)
@@ -575,7 +593,7 @@ async fn world_status_handler(
         "world_id": wid,
         "running": running,
         "stopped": stopped,
-        "max_open_worlds": MAX_OPEN_WORLDS,
+        "max_open_worlds": max_open_worlds(),
         "open_worlds": open_worlds,
     }))
 }
@@ -595,7 +613,7 @@ async fn restart_world_handler(
         "world_id": rt.world_id,
         "running": true,
         "evicted": evicted,
-        "max_open_worlds": MAX_OPEN_WORLDS,
+        "max_open_worlds": max_open_worlds(),
         "open_worlds": open_worlds,
     })))
 }
@@ -612,7 +630,7 @@ async fn stop_world_handler(
         "world_id": wid,
         "was_running": was_running,
         "running": false,
-        "max_open_worlds": MAX_OPEN_WORLDS,
+        "max_open_worlds": max_open_worlds(),
         "open_worlds": open_worlds,
     }))
 }
@@ -1050,10 +1068,18 @@ fn fresh_maps() -> &'static std::sync::Mutex<std::collections::HashMap<String, V
 
 /// The grid of worlds round a town and the ways between them, for the map page.
 async fn ways_handler() -> Json<Value> {
+    use worldbox_core::village::crater::CRATER_AREA_SLUG;
+    use worldbox_core::village::deep_woods::{in_forest, FOREST_NAME};
+    use worldbox_core::village::logging_town::LOGGING_AREA_SLUG;
     use worldbox_core::village::{highway_row, links, Spot};
     let spots: Vec<Value> = Spot::all()
         .into_iter()
-        .map(|s| json!({ "col": s.col, "row": s.row, "slug": s.slug(), "name": s.name() }))
+        .map(|s| json!({ "col": s.col, "row": s.row, "slug": s.slug(), "name": s.name(),
+            "forest": in_forest(s).then_some(FOREST_NAME),
+            "way_in": if in_forest(s) { Some("go to East Highway and take the road east") }
+                else if s.slug() == Some(CRATER_AREA_SLUG) { Some("go to Cattle Ranch and take the trail east") }
+                else if s.slug() == Some(LOGGING_AREA_SLUG) { Some("go to Oak Savanna and take the trail south") }
+                else { None } }))
         .collect();
     let ways: Vec<Value> = links()
         .into_iter()
@@ -2466,7 +2492,7 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
     let init_msg = json!({
         "type": "snapshot",
         "data": snap,
-        "max_open_worlds": MAX_OPEN_WORLDS,
+        "max_open_worlds": max_open_worlds(),
         "open_worlds": open_worlds,
     })
     .to_string();
@@ -3240,6 +3266,7 @@ async fn post_talk_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::MAX_OPEN_WORLDS;
     use crate::mcp::handle_mcp_request;
 
     #[tokio::test]

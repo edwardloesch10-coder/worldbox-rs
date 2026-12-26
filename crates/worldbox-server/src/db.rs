@@ -119,7 +119,10 @@ fn agent_seen_map() -> &'static std::sync::RwLock<HashMap<String, (DateTime<Utc>
 /// Most lines kept per character.
 pub const MAX_TALK_PER_CHARACTER: usize = 200;
 
-#[derive(Default)]
+/// Everything the game keeps when there is no Postgres. With `WORLDBOX_SAVE_FILE` set it is also
+/// written to that file, so a game on someone's own computer picks up where it left off.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct MemState {
     worlds: HashMap<String, WorldRecord>,
     tokens: HashMap<String, String>, // token_hash -> user_id
@@ -136,6 +139,32 @@ pub(crate) struct MemState {
 pub enum Store {
     Postgres(PgPool),
     Memory(Arc<RwLock<MemState>>),
+}
+
+/// Where the in-memory game is saved, if anywhere (`WORLDBOX_SAVE_FILE`).
+pub fn save_file() -> Option<std::path::PathBuf> {
+    std::env::var("WORLDBOX_SAVE_FILE").ok().filter(|p| !p.trim().is_empty()).map(Into::into)
+}
+
+/// The saved game, if there is one. One that can't be read is set aside, never written over.
+fn load_save(path: Option<&std::path::Path>) -> Option<MemState> {
+    let path = path?;
+    let bytes = std::fs::read(path).ok()?;
+    match serde_json::from_slice(&bytes) {
+        Ok(mem) => {
+            println!("Picked up the saved game in {}", path.display());
+            Some(mem)
+        }
+        Err(e) => {
+            let aside = path.with_extension(format!("unreadable-{}", Utc::now().timestamp()));
+            eprintln!("Couldn't read the saved game ({}); moving it to {}", e, aside.display());
+            if let Err(e) = std::fs::rename(path, &aside) {
+                eprintln!("Couldn't move it ({}); stopping so it isn't written over", e);
+                std::process::exit(1);
+            }
+            None
+        }
+    }
 }
 
 pub fn hash_token(raw: &str) -> String {
@@ -170,22 +199,31 @@ impl Store {
             println!("DATABASE_URL not set; running with in-memory store (set DATABASE_URL for Supabase Postgres)");
         }
 
-        let mut mem = MemState::default();
-        mem.next_event_id = 1;
-        mem.worlds.insert(
-            DEFAULT_WORLD_ID.to_string(),
-            WorldRecord {
-                id: DEFAULT_WORLD_ID.to_string(),
-                name: "Agent City".to_string(),
-                seed: 2026,
-                timezone: "UTC".to_string(),
-                status: "active".to_string(),
-                map_metadata: json!({
-                    "pois": ["town_hall", "forge", "square", "barracks", "forest", "home"]
-                }),
-            },
-        );
+        let mut mem = load_save(save_file().as_deref()).unwrap_or_default();
+        mem.next_event_id = mem.next_event_id.max(1);
+        mem.worlds.entry(DEFAULT_WORLD_ID.to_string()).or_insert_with(|| WorldRecord {
+            id: DEFAULT_WORLD_ID.to_string(),
+            name: "Agent City".to_string(),
+            seed: 2026,
+            timezone: "UTC".to_string(),
+            status: "active".to_string(),
+            map_metadata: json!({
+                "pois": ["town_hall", "forge", "square", "barracks", "forest", "home"]
+            }),
+        });
         Self::Memory(Arc::new(RwLock::new(mem)))
+    }
+
+    /// Writes the in-memory game to `path`, whole or not at all.
+    pub async fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
+        let Self::Memory(mem) = self else { return Ok(()) };
+        let bytes = serde_json::to_vec(&*mem.read().await).map_err(|e| e.to_string())?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let part = path.with_extension("part");
+        std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&part, path).map_err(|e| e.to_string())
     }
 
     pub fn backend_name(&self) -> &'static str {
@@ -1219,4 +1257,29 @@ pub fn deterministic_seed(slug: &str) -> i64 {
         h = h.wrapping_mul(1099511628211);
     }
     ((h % 900_000) + 1000) as i64
+}
+
+#[cfg(test)]
+mod save_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_saved_game_comes_back_and_a_broken_one_is_set_aside() {
+        let dir = std::env::temp_dir().join(format!("wb-save-{}", Uuid::new_v4()));
+        let path = dir.join("game.json");
+        let store = Store::connect_or_memory(None).await;
+        store.ensure_world("my-town", None).await.unwrap();
+        let token = store.issue_token("player-1", "t").await.unwrap();
+        store.save_to(&path).await.unwrap();
+
+        let back = Store::Memory(Arc::new(RwLock::new(load_save(Some(&path)).expect("the save"))));
+        assert!(back.list_worlds().await.unwrap().iter().any(|w| w.id == "my-town"));
+        assert_eq!(back.resolve_token(&token).await.as_deref(), Some("player-1"));
+
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(load_save(Some(&path)).is_none());
+        assert!(!path.exists(), "moved, not left to be written over");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

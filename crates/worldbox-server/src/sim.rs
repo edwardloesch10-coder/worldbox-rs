@@ -107,6 +107,19 @@ pub enum BroadcastMessage {
 /// Any additional rooms remain fully stopped until explicitly restarted via the UI or API.
 pub const MAX_OPEN_WORLDS: usize = 3;
 
+/// The cap in force: [`MAX_OPEN_WORLDS`], unless `MAX_OPEN_WORLDS` is set in the environment (a
+/// game on someone's own computer can afford more, so walking the map doesn't shut the town).
+pub fn max_open_worlds() -> usize {
+    static CAP: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CAP.get_or_init(|| {
+        std::env::var("MAX_OPEN_WORLDS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(MAX_OPEN_WORLDS)
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorldStoppedInfo {
     pub world_id: String,
@@ -268,7 +281,7 @@ impl WorldManager {
             let _ = rt.tx.send(BroadcastMessage::WorldStopped {
                 world_id: id.clone(),
                 reason: reason.to_string(),
-                max_open: MAX_OPEN_WORLDS,
+                max_open: max_open_worlds(),
                 open_worlds: remaining_open,
             });
             rt.flush_snapshot(false).await;
@@ -286,7 +299,7 @@ impl WorldManager {
         loop {
             let victim: Option<String> = {
                 let map = self.worlds.read().await;
-                if map.len() < MAX_OPEN_WORLDS {
+                if map.len() < max_open_worlds() {
                     None
                 } else {
                     map.iter()
@@ -306,7 +319,7 @@ impl WorldManager {
             };
             self.stop_world_locked(
                 &victim_id,
-                "Stopped to keep at most 3 active room servers during development",
+                &format!("Stopped to keep at most {} active room servers during development", max_open_worlds()),
             )
             .await;
             last_evicted = Some(victim_id);
@@ -342,18 +355,18 @@ impl WorldManager {
                 world_id: id,
                 reason: "This room server is currently stopped. Click Restart Server to start it again."
                     .to_string(),
-                max_open: MAX_OPEN_WORLDS,
+                max_open: max_open_worlds(),
                 open_worlds,
             }));
         }
-        if open_worlds.len() >= MAX_OPEN_WORLDS {
+        if open_worlds.len() >= max_open_worlds() {
             return Err(WorldStartError::Stopped(WorldStoppedInfo {
                 world_id: id,
                 reason: format!(
                     "Max {} active room servers are already running (dev limit). Click Restart Server to start this room and stop the oldest room.",
-                    MAX_OPEN_WORLDS
+                    max_open_worlds()
                 ),
-                max_open: MAX_OPEN_WORLDS,
+                max_open: max_open_worlds(),
                 open_worlds,
             }));
         }

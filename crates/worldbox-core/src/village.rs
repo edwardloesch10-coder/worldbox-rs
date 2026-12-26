@@ -8,6 +8,9 @@
 //! Yellow Cottage, Ranch House). Stocked with crisp 16x16 interactive items on walkable Ground cells.
 
 pub mod crater;
+pub mod deep_woods;
+mod logging_art;
+pub mod logging_town;
 pub mod decor;
 mod resident_art;
 pub mod residents;

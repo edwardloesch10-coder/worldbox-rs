@@ -51,7 +51,7 @@
 <body>
   <header>
     <h1 id="title">Map</h1>
-    <span class="sub" id="sub">The town and the worlds round it, each joined to its neighbours where their roads meet. Click one to go there; scroll to zoom, drag to move.</span>
+    <span class="sub" id="sub">The town and the worlds round it, joined where their roads meet. Click one to go there; scroll to zoom, drag to move.</span>
     <span class="spacer"></span>
     <span class="zoom">
       <a class="btn" id="zoom-out" href="#" title="Zoom out">−</a>
@@ -127,7 +127,7 @@
         const ox = (col) => col * (W + G), oy = (row) => row * (H + G);
 
         document.getElementById("title").textContent = `Map of ${town}`;
-        document.getElementById("sub").textContent = `${layout.spots.length} worlds, each joined to its neighbours where their roads meet. Click one to go there; scroll to zoom, drag to move.`;
+        document.getElementById("sub").textContent = `${layout.spots.length} worlds, joined where their roads meet. Click one to go there; scroll to zoom, drag to move.`;
         document.title = `Map — ${town}`;
         document.getElementById("back").href = `./?world=${here}${keepApi}`;
 
@@ -165,12 +165,36 @@
             road(`M ${x} ${oy(ar) + H - 1} V ${oy(br) + 1}`, w.road);
           }
         }
-        // The highway goes on past the last worlds at both ends.
+        // The highway goes on past the last world in the west; in the east it ends in the forest.
         const hy = layout.highway_row + 1;
         road(`M ${ox(-R) + 1} ${hy} H ${ox(-R) - 46}`, true);
-        road(`M ${ox(R) + W - 1} ${hy} H ${ox(R) + W + 46}`, true);
         el("text", { class: "label end", x: ox(-R) - 8, y: hy - 6, "text-anchor": "end" }, svg).textContent = "← to the coast";
-        el("text", { class: "label end", x: ox(R) + W + 8, y: hy - 6 }, svg).textContent = "to Tahoe →";
+
+        // The Nephilim Forest: a dark ground behind its worlds, and its name over the top.
+        const forest = layout.spots.filter((s) => s.forest);
+        const iAmInForest = forest.some((s) => idOf(s) === here);
+        if (forest.length) {
+          const cols = forest.map((s) => s.col), rows = forest.map((s) => s.row);
+          const m = 10, x0 = ox(Math.min(...cols)) - m, y0 = oy(Math.min(...rows)) - m - 6;
+          const bg = el("rect", {
+            x: x0, y: y0, rx: 5, fill: "#16301f", stroke: "#6fae7c", "stroke-width": 1.4,
+            width: ox(Math.max(...cols)) + W + m - x0, height: oy(Math.max(...rows)) + H + m - y0,
+          });
+          svg.insertBefore(bg, svg.firstChild);
+        }
+
+        // A line at the foot of the map for a few seconds.
+        const note = document.createElement("div");
+        note.setAttribute("role", "status");
+        note.style.cssText = "position:fixed;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(560px,90vw);padding:10px 16px;border-radius:8px;background:#16301f;border:1px solid #6fae7c;color:#eaf5e6;font:600 14px system-ui,sans-serif;text-align:center;display:none;z-index:20;pointer-events:none";
+        main.appendChild(note);
+        let noteTimer = 0;
+        const say = (text) => {
+          note.textContent = text;
+          note.style.display = "block";
+          clearTimeout(noteTimer);
+          noteTimer = setTimeout(() => { note.style.display = "none"; }, 6000);
+        };
 
         const images = [];
         let dragged = false;
@@ -178,19 +202,27 @@
           const id = idOf(spot);
           const x = ox(spot.col), y = oy(spot.row);
           const isTown = !spot.slug;
+          // Places with one way in are walked into, not jumped to (but for the forest, once inside).
+          const walkIn = spot.way_in && id !== here && !(spot.forest && iAmInForest);
           const g = el("g", { class: `world${id === here ? " here" : ""}${isTown ? " town" : ""}` }, svg);
           const img = el("image", { x, y, width: W, height: H }, g);
           images.push({ img, id, col: spot.col, row: spot.row });
           el("rect", { class: "frame", x, y, width: W, height: H, rx: 1.5 }, g);
           const label = el("text", { class: "label", x: x + 3, y: y - 5 }, g);
-          label.textContent = isTown ? `${town} (town)` : spot.name;
+          label.textContent = isTown ? `${town} (town)` : spot.forest ? `${spot.name} · ${spot.forest}` : spot.name;
           if (id === here) {
             const t = el("tspan", { class: "note", dx: 6 }, label);
             t.textContent = "you are here";
           }
-          el("title", {}, g).textContent = `Go to ${isTown ? "the town" : spot.name}`;
+          el("title", {}, g).textContent = walkIn
+            ? `${spot.name}${spot.forest ? `, in the ${spot.forest}` : ""}. Only one way in: ${spot.way_in}.`
+            : `Go to ${isTown ? "the town" : spot.name}`;
           g.addEventListener("click", () => {
             if (dragged) return;
+            if (walkIn) {
+              say(`There is only one way into ${spot.forest ? `the ${spot.forest}` : spot.name}: ${spot.way_in}.`);
+              return;
+            }
             if (!isTown) localStorage.setItem(`wb_way_home:${id}`, town);
             if (host && typeof host.__wbGoToWorld === "function") {
               host.__wbGoToWorld(id, isTown ? town : `${spot.name} (${town})`);

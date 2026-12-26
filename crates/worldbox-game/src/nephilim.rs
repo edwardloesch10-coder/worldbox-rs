@@ -6,6 +6,15 @@
 //! pit at the heart, which breathes a dull red glow. Out of the pit come the Nephilim: giants
 //! three times a person's height. Each rises out of the dark, crawls up the crater wall on all
 //! fours, stands at the rim and lumbers about the gulch for a while, then goes back and down.
+//!
+//! They walk the Nephilim Forest as well (four areas; core village/deep_woods.rs), among redwoods packed so thick that
+//! only their heads and shoulders show, except where they stop in the glades. There is no pit
+//! there: the same few are always about.
+//!
+//! And they have moved into the abandoned logging town in Walnut Grove (core
+//! village/logging_town.rs), more of them than anywhere: some on foot in the lanes, some prowling
+//! on all fours between the ruins and the stumps.
+//!
 //! Like the critters they are scenery, drawn by each viewer's page.
 
 use bevy::asset::RenderAssetUsages;
@@ -15,6 +24,9 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use worldbox_core::village::crater::{
     crater_depth, CRATER_R, CRATER_X, CRATER_Y, EJECTA_OUTER, FLOOR_EDGE, PIT_EDGE, RIM_CREST, RIM_OUTER,
 };
+use worldbox_core::village::deep_woods::{glade_depth, glades, in_forest, Glade};
+use worldbox_core::village::logging_town::{by_a_building, is_logging_town};
+use worldbox_core::village::Spot;
 use worldbox_core::{TileKind, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
@@ -62,8 +74,15 @@ const HALF: f32 = 44.0;
 const GIANT_SCALE: f32 = 1.2;
 /// How many walk the gulch at once.
 const MOST: usize = 4;
+/// How much bigger the ones in the deep woods are, to stand over the old trees there.
+const WOODS_GROWTH: f32 = 1.25;
+/// How many live in the deep woods.
+const IN_WOODS: usize = 9;
+/// How many have moved into the logging town, and how many of those go about on all fours.
+const IN_CAMP: usize = 15;
+const PROWLERS: usize = 6;
 
-fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
+pub(crate) fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
     Vec2::new(
         (tx / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W,
         (0.5 - ty / WORLD_H as f32) * WORLD_SPRITE_H,
@@ -72,7 +91,7 @@ fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
 
 // ── A little noise ─────────────────────────────────────────────────────────────
 
-fn hash(x: i32, y: i32, salt: u32) -> f32 {
+pub(crate) fn hash(x: i32, y: i32, salt: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8DA6_B343) ^ (y as u32).wrapping_mul(0xD816_3841) ^ salt.wrapping_mul(0xCB1A_B31F);
     h ^= h >> 13;
     h = h.wrapping_mul(0x85EB_CA6B);
@@ -92,7 +111,7 @@ fn vnoise(x: f32, y: f32, salt: u32) -> f32 {
     a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy
 }
 
-fn fbm(x: f32, y: f32, salt: u32) -> f32 {
+pub(crate) fn fbm(x: f32, y: f32, salt: u32) -> f32 {
     vnoise(x, y, salt) * 0.55 + vnoise(x * 2.1, y * 2.1, salt + 1) * 0.3 + vnoise(x * 4.3, y * 4.3, salt + 2) * 0.15
 }
 
@@ -246,7 +265,7 @@ fn shaded(c: [f32; 3], u: f32, v: f32, d: f32, grain: f32) -> [u8; 4] {
     rgba([c[0] * stepped * dim, c[1] * stepped * dim, c[2] * stepped * dim])
 }
 
-fn image_of(images: &mut Assets<Image>, w: usize, h: usize, raw: Vec<u8>) -> Handle<Image> {
+pub(crate) fn image_of(images: &mut Assets<Image>, w: usize, h: usize, raw: Vec<u8>) -> Handle<Image> {
     let mut img = Image::new(
         Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
         TextureDimension::D2,
@@ -306,24 +325,24 @@ enum Pose {
 /// A small canvas the giants are drawn on with round brushes, one part at a time: each part
 /// gets light on its upper-left edges, shade on its lower-right, and a dark outline over
 /// whatever is behind it, so arms, legs and head read apart from the body.
-struct Sheet {
-    w: usize,
-    h: usize,
+pub(crate) struct Sheet {
+    pub(crate) w: usize,
+    pub(crate) h: usize,
     px: Vec<Option<[u8; 3]>>,
 }
 
-const OUTLINE: [u8; 3] = [30, 20, 18];
+pub(crate) const OUTLINE: [u8; 3] = [30, 20, 18];
 
 impl Sheet {
-    fn new(w: usize, h: usize) -> Self {
+    pub(crate) fn new(w: usize, h: usize) -> Self {
         Self { w, h, px: vec![None; w * h] }
     }
-    fn dot(&mut self, x: i32, y: i32, c: [u8; 3]) {
+    pub(crate) fn dot(&mut self, x: i32, y: i32, c: [u8; 3]) {
         if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
             self.px[y as usize * self.w + x as usize] = Some(c);
         }
     }
-    fn blob(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: [u8; 3]) {
+    pub(crate) fn blob(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: [u8; 3]) {
         for y in (cy - ry).floor() as i32..=(cy + ry).ceil() as i32 {
             for x in (cx - rx).floor() as i32..=(cx + rx).ceil() as i32 {
                 let (dx, dy) = ((x as f32 + 0.5 - cx) / rx, (y as f32 + 0.5 - cy) / ry);
@@ -334,7 +353,7 @@ impl Sheet {
         }
     }
     /// A limb through the points, r thick at the start and r2 at the end.
-    fn limb(&mut self, pts: &[Vec2], r: f32, r2: f32, c: [u8; 3]) {
+    pub(crate) fn limb(&mut self, pts: &[Vec2], r: f32, r2: f32, c: [u8; 3]) {
         let total: f32 = pts.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>().max(0.01);
         let mut done = 0.0;
         for w in pts.windows(2) {
@@ -351,7 +370,7 @@ impl Sheet {
             done += len;
         }
     }
-    fn get(&self, x: i32, y: i32) -> Option<[u8; 3]> {
+    pub(crate) fn get(&self, x: i32, y: i32) -> Option<[u8; 3]> {
         if x < 0 || y < 0 || x as usize >= self.w || y as usize >= self.h {
             None
         } else {
@@ -359,7 +378,7 @@ impl Sheet {
         }
     }
     /// Draws one part on a layer of its own and lays it on, lit, shaded and outlined.
-    fn part(&mut self, draw: impl FnOnce(&mut Sheet)) {
+    pub(crate) fn part(&mut self, draw: impl FnOnce(&mut Sheet)) {
         let mut l = Sheet::new(self.w, self.h);
         draw(&mut l);
         for y in 0..self.h as i32 {
@@ -385,7 +404,7 @@ impl Sheet {
             }
         }
     }
-    fn finish(&self) -> Vec<u8> {
+    pub(crate) fn finish(&self) -> Vec<u8> {
         let mut raw = vec![0u8; self.w * self.h * 4];
         for (i, p) in self.px.iter().enumerate() {
             if let Some(c) = p {
@@ -564,12 +583,17 @@ pub fn setup_nephilim(mut commands: Commands, mut images: ResMut<Assets<Image>>)
         .collect();
     commands.insert_resource(NephilimBank { poses });
     commands.insert_resource(CraterScene::default());
+    commands.insert_resource(crate::camp::CampScene::default());
 }
 
 #[derive(Resource, Default)]
 pub struct CraterScene {
     seed: u64,
     revision: u64,
+    /// The part of the Nephilim Forest showing, if it is one.
+    woods: Option<&'static str>,
+    /// Whether it is the logging town.
+    camp: bool,
     entities: Vec<Entity>,
     /// Seconds until the next one comes up.
     next_in: f32,
@@ -602,6 +626,8 @@ pub struct Giant {
     rng: u64,
     facing_left: bool,
     step: f32,
+    /// Goes about on all fours.
+    prowls: bool,
 }
 
 fn next(rng: &mut u64) -> u64 {
@@ -617,6 +643,12 @@ fn unit(rng: &mut u64) -> f32 {
     (next(rng) >> 40) as f32 / (1u64 << 24) as f32
 }
 
+/// The part of the Nephilim Forest showing (its slug), if the world showing is one.
+pub fn in_deep_woods() -> Option<&'static str> {
+    let here = crate::input::wb_current_world_id();
+    Spot::area_from_world_id(&here).filter(|&s| in_forest(s)).and_then(|s| s.slug())
+}
+
 fn has_crater(world: &worldbox_core::World) -> bool {
     world.tile(CRATER_X as usize, CRATER_Y as usize) == TileKind::Abyss
 }
@@ -630,20 +662,55 @@ pub fn sync_crater(
     giants: Query<Entity, With<Giant>>,
 ) {
     let world = &sandbox.world;
-    if scene.seed == world.seed && scene.revision == sandbox.terrain_revision {
+    let woods = in_deep_woods();
+    let camp = is_logging_town(world);
+    if scene.seed == world.seed && scene.woods == woods && scene.camp == camp && scene.revision == sandbox.terrain_revision {
         return;
     }
-    let same_world = scene.seed == world.seed;
+    let same_world = scene.seed == world.seed && scene.woods == woods && scene.camp == camp;
     scene.revision = sandbox.terrain_revision;
-    if same_world && (has_crater(world) == !scene.entities.is_empty()) {
+    if same_world && ((woods.is_some() || camp || has_crater(world)) == !scene.entities.is_empty()) {
         return;
     }
     scene.seed = world.seed;
+    scene.woods = woods;
+    scene.camp = camp;
     for e in scene.entities.drain(..) {
         commands.entity(e).despawn_recursive();
     }
     for e in &giants {
         commands.entity(e).despawn_recursive();
+    }
+    if let Some(slug) = woods {
+        let glades = glades(slug);
+        scene.rng = world.seed ^ 0x0DD5_F00D_4321_8765 | 1;
+        for k in 0..IN_WOODS {
+            let mut rng = next(&mut scene.rng) | 1;
+            // Two in the big glade, one in each of the others, the rest deep in the trees.
+            let p = match k {
+                0 => Vec2::new(glades[0].0 - 4.0, glades[0].1),
+                1 => Vec2::new(glades[0].0 + 5.0, glades[0].1 - 3.0),
+                2..=5 => Vec2::new(glades[k - 1].0, glades[k - 1].1),
+                _ => woods_goal(world, &glades, [Vec2::new(70.0, 70.0), Vec2::new(135.0, 100.0), Vec2::new(165.0, 65.0)][k - 6], 12.0, &mut rng),
+            };
+            let e = spawn_giant(&mut commands, p, Doing::Resting(1.0 + k as f32 * 1.3), false, rng);
+            scene.entities.push(e);
+        }
+        return;
+    }
+    if camp {
+        scene.rng = world.seed ^ 0x0DEA_DFA1_1BAD_1066 | 1;
+        let mut taken: Vec<Vec2> = Vec::new();
+        for k in 0..IN_CAMP {
+            let mut rng = next(&mut scene.rng) | 1;
+            let from = HAUNTS[k % HAUNTS.len()];
+            let p = camp_goal(world, Vec2::new(from.0, from.1), 7.0, &taken, false, &mut rng);
+            taken.push(p);
+            let rest = 0.5 + (k * 5 % IN_CAMP) as f32 * 0.6;
+            let e = spawn_giant(&mut commands, p, Doing::Resting(rest), k * PROWLERS % IN_CAMP < PROWLERS, rng);
+            scene.entities.push(e);
+        }
+        return;
     }
     if !has_crater(world) {
         return;
@@ -675,18 +742,18 @@ pub fn sync_crater(
         let r = CRATER_R * (1.3 + unit(&mut rng) * 0.9) + k as f32 * 4.0;
         let p = Vec2::new(CRATER_X + a.cos() * r, CRATER_Y + a.sin() * r * 0.8);
         let p = Vec2::new(p.x.clamp(6.0, WORLD_W as f32 - 6.0), p.y.clamp(10.0, WORLD_H as f32 - 3.0));
-        let e = spawn_giant(&mut commands, p, Doing::Resting(2.0 + k as f32 * 3.0), rng);
+        let e = spawn_giant(&mut commands, p, Doing::Resting(2.0 + k as f32 * 3.0), false, rng);
         scene.entities.push(e);
     }
 }
 
-fn spawn_giant(commands: &mut Commands, pos: Vec2, doing: Doing, mut rng: u64) -> Entity {
+fn spawn_giant(commands: &mut Commands, pos: Vec2, doing: Doing, prowls: bool, mut rng: u64) -> Entity {
     let stay = 50.0 + unit(&mut rng) * 70.0;
     commands
         .spawn((
             Sprite::default(),
             Transform::from_xyz(0.0, 0.0, 2.0),
-            Giant { pos, goal: pos, doing, stay, rng, facing_left: unit(&mut rng) < 0.5, step: 0.0 },
+            Giant { pos, goal: pos, doing, stay, rng, facing_left: unit(&mut rng) < 0.5, step: 0.0, prowls },
         ))
         .id()
 }
@@ -707,6 +774,71 @@ fn wander_goal(world: &worldbox_core::World, g: &mut Giant) -> Vec2 {
     // Head back toward the crater.
     let to = Vec2::new(CRATER_X, CRATER_Y) - g.pos;
     g.pos + to.normalize_or_zero() * 10.0
+}
+
+/// Somewhere in the deep woods within `reach` of `from`: now and then a glade, if one is near.
+fn woods_goal(world: &worldbox_core::World, glades: &[Glade], from: Vec2, reach: f32, rng: &mut u64) -> Vec2 {
+    let to_glade = unit(rng) < 0.4;
+    for _ in 0..40 {
+        let a = unit(rng) * std::f32::consts::TAU;
+        let r = 6.0 + unit(rng) * reach;
+        let p = from + Vec2::new(a.cos(), a.sin() * 0.8) * r;
+        let on_map = p.x > 6.0 && p.y > 10.0 && p.x < WORLD_W as f32 - 6.0 && p.y < WORLD_H as f32 - 3.0;
+        if !on_map || (to_glade && glade_depth(glades, p.x, p.y) > 0.8) {
+            continue;
+        }
+        // They don't stop on the road.
+        let t = world.tile(p.x as usize, p.y as usize);
+        if t.is_land_walkable() && t != TileKind::Road {
+            return p;
+        }
+    }
+    // No glade near (or cornered): head for the big one.
+    let to = Vec2::new(glades[0].0, glades[0].1) - from;
+    from + to.normalize_or_zero() * to.length().min(12.0)
+}
+
+/// Where the ones in the logging town like to be: the lanes, the doors, the yard, the stumps.
+const HAUNTS: [(f32, f32); 15] = [
+    (118.0, 81.0),
+    (145.0, 79.0),
+    (100.0, 77.0),
+    (112.0, 93.0),
+    (160.0, 73.0),
+    (131.0, 63.0),
+    (138.0, 100.0),
+    (78.0, 74.0),
+    (110.0, 58.0),
+    (168.0, 90.0),
+    (98.0, 97.0),
+    (150.0, 58.0),
+    (122.0, 111.0),
+    (72.0, 92.0),
+    (150.0, 88.0),
+];
+
+/// Somewhere in the logging town within `reach` of `from`, away from the others in `taken`, that
+/// can be walked to (`walk`) without going through a building.
+fn camp_goal(world: &worldbox_core::World, from: Vec2, reach: f32, taken: &[Vec2], walk: bool, rng: &mut u64) -> Vec2 {
+    let clear = |p: Vec2| !by_a_building(world, p.x, p.y, 1.1);
+    for n in 0..60 {
+        // Now and then across town to one of their haunts.
+        let p = if walk && n < 8 && unit(rng) < 0.3 {
+            let h = HAUNTS[(next(rng) % HAUNTS.len() as u64) as usize];
+            Vec2::new(h.0, h.1) + Vec2::new(unit(rng) - 0.5, unit(rng) - 0.5) * 5.0
+        } else {
+            let a = unit(rng) * std::f32::consts::TAU;
+            from + Vec2::new(a.cos(), a.sin() * 0.8) * (if walk { 5.0 } else { 0.0 } + unit(rng) * reach)
+        };
+        if p.x < 62.0 || p.x > 180.0 || p.y < 50.0 || p.y > 116.0 || taken.iter().any(|t| t.distance(p) < 5.5) {
+            continue;
+        }
+        let steps = if walk { (p.distance(from) / 0.7).ceil() as i32 } else { 0 };
+        if clear(p) && (0..steps).all(|i| clear(from.lerp(p, i as f32 / steps as f32)) || i < 2) {
+            return p;
+        }
+    }
+    from
 }
 
 /// Where on the rim a giant at `p` comes out or goes back in.
@@ -731,7 +863,12 @@ pub fn animate_nephilim(
     mut report_in: Local<f32>,
 ) {
     let world = &sandbox.world;
-    if scene.entities.is_empty() || !has_crater(world) {
+    let woods = scene.woods.is_some();
+    let camp = scene.camp;
+    // Places with no pit, where they live rather than come and go.
+    let settled = woods || camp;
+    let woods_glades = glades(scene.woods.unwrap_or_default());
+    if scene.entities.is_empty() || !(settled || has_crater(world)) {
         return;
     }
     let dt = time.delta_secs().min(0.1);
@@ -739,14 +876,13 @@ pub fn animate_nephilim(
     for mut s in &mut glow {
         s.color = Color::srgba(1.0, 1.0, 1.0, 0.42 + 0.22 * (t * 0.9).sin() * (t * 0.37).cos().abs());
     }
-    // A room of their own: hide them while a building's inside is open (there are none here,
-    // but the world might change under us).
+    // Out of sight while a building's inside fills the view.
     let indoors = sandbox.selected_home.is_some();
 
     // Another one comes up now and then.
     let out = giants.iter().count();
     scene.next_in -= dt;
-    if scene.next_in <= 0.0 {
+    if !settled && scene.next_in <= 0.0 {
         scene.next_in = 14.0 + unit(&mut scene.rng) * 22.0;
         if out < MOST {
             let mut rng = next(&mut scene.rng) | 1;
@@ -758,11 +894,13 @@ pub fn animate_nephilim(
                 r += 0.25;
             }
             let p = Vec2::new(CRATER_X, CRATER_Y) + dir * r;
-            let e = spawn_giant(&mut commands, p, Doing::Rising(0.0), rng);
+            let e = spawn_giant(&mut commands, p, Doing::Rising(0.0), false, rng);
             scene.entities.push(e);
         }
     }
 
+    let everyone: Vec<Vec2> =
+        if camp { giants.iter().flat_map(|(_, g, ..)| [g.pos, g.goal]).collect() } else { Vec::new() };
     let mut report = Vec::new();
     for (e, mut g, mut tf, mut sprite, mut vis) in &mut giants {
         let centre = Vec2::new(CRATER_X, CRATER_Y);
@@ -806,7 +944,18 @@ pub fn animate_nephilim(
                 let left = left - dt;
                 g.stay -= dt;
                 if left <= 0.0 {
-                    if g.stay <= 0.0 {
+                    if camp {
+                        let (from, mut rng) = (g.pos, g.rng);
+                        let others: Vec<Vec2> = everyone.iter().copied().filter(|p| p.distance(from) > 0.01).collect();
+                        g.goal = camp_goal(world, from, 20.0, &others, true, &mut rng);
+                        g.rng = rng;
+                        g.doing = Doing::Walking;
+                    } else if woods {
+                        let (from, mut rng) = (g.pos, g.rng);
+                        g.goal = woods_goal(world, &woods_glades, from, 26.0, &mut rng);
+                        g.rng = rng;
+                        g.doing = Doing::Walking;
+                    } else if g.stay <= 0.0 {
                         g.goal = rim_point(g.pos);
                         g.doing = Doing::Walking;
                         g.stay = -1.0;
@@ -820,8 +969,9 @@ pub fn animate_nephilim(
             }
             Doing::Walking => {
                 g.stay -= dt;
-                if go(&mut g, 0.95) {
-                    if g.stay < 0.0 && crater_depth(g.pos.x, g.pos.y) < RIM_OUTER + 0.05 {
+                let speed = if g.prowls { 1.5 } else { 0.95 };
+                if go(&mut g, speed) {
+                    if !settled && g.stay < 0.0 && crater_depth(g.pos.x, g.pos.y) < RIM_OUTER + 0.05 {
                         // At the rim, going home: down on all fours, back to the pit.
                         let dir = (g.pos - centre).normalize_or(Vec2::X);
                         let mut r = 1.0;
@@ -853,7 +1003,8 @@ pub fn animate_nephilim(
         }
 
         // Which picture, and how much of it shows above the ground.
-        let crawl = matches!(g.doing, Doing::Rising(_) | Doing::Climbing | Doing::Descending | Doing::Sinking(_));
+        let crawl =
+            g.prowls || matches!(g.doing, Doing::Rising(_) | Doing::Climbing | Doing::Descending | Doing::Sinking(_));
         let moving = matches!(g.doing, Doing::Climbing | Doing::Walking | Doing::Descending);
         let stride = ((g.step / if crawl { 1.6 } else { 2.2 }) as i32) & 1;
         let pose = match (crawl, moving, stride) {
@@ -881,8 +1032,9 @@ pub fn animate_nephilim(
         let at = tile_to_world(g.pos.x, g.pos.y);
         let bob = if moving && !crawl { ((g.step * 1.4).sin().abs()) * 1.2 } else { 0.0 };
         let hgt = sprite.custom_size.unwrap().y * if crawl { 1.0 } else { 0.85 + 0.15 * lift };
-        tf.translation = Vec3::new(at.x, at.y + hgt * 0.5 + bob, 2.0 + g.pos.y / WORLD_H as f32 * 0.5);
-        tf.scale = Vec3::new(1.0, if crawl { 1.0 } else { 0.85 + 0.15 * lift }, 1.0);
+        let grown = if woods { WOODS_GROWTH } else { 1.0 };
+        tf.translation = Vec3::new(at.x, at.y + hgt * grown * 0.5 + bob, 2.0 + g.pos.y / WORLD_H as f32 * 0.5);
+        tf.scale = Vec3::new(grown, grown * if crawl { 1.0 } else { 0.85 + 0.15 * lift }, 1.0);
         *vis = if indoors { Visibility::Hidden } else { Visibility::Visible };
         report.push(format!("{:?}@{:.0},{:.0}", g.doing, g.pos.x, g.pos.y));
     }

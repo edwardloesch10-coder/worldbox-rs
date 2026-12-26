@@ -1015,7 +1015,9 @@ pub fn sync_building_ambience(
         let z_base = 1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5 + 0.04;
 
         let entries = pool.map.entry(cs.id).or_insert_with(|| {
-            let specs = effects_for_building(&cs.name, !cs.interior_art.is_empty());
+            // Nobody keeps a lamp lit or a fire going in the abandoned logging town.
+            let dead = cs.creator == worldbox_core::village::logging_town::COMPANY;
+            let specs = if dead { Vec::new() } else { effects_for_building(&cs.name, !cs.interior_art.is_empty()) };
             specs
                 .into_iter()
                 .map(|kind| {

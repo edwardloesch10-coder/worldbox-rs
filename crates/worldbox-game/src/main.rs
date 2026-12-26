@@ -5,6 +5,7 @@ mod critters;
 mod dragons;
 mod input;
 mod local;
+mod camp;
 mod nephilim;
 mod persist;
 mod pixel_art;
@@ -252,8 +253,8 @@ fn main() {
                     dragons::sync_dragon_sprites,
                     critters::spawn_critters,
                     critters::animate_critters,
-                    nephilim::sync_crater,
-                    nephilim::animate_nephilim,
+                    (nephilim::sync_crater, camp::sync_camp).chain(),
+                    (nephilim::animate_nephilim, camp::drift_mist).chain(),
                     render::draw_effects_and_gizmos,
                     quest::sync_quest_marker,
                 )

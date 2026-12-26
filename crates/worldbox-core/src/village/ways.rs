@@ -4,7 +4,8 @@
 //! Clicking where one leaves the map takes you through to the world on the other side: an empty
 //! version of this one, with the same kind of land and nothing built on it.
 //!
-//! The highway runs east–west right across the middle row of the grid. Every other way is a dirt
+//! The highway runs east–west along the middle row of the grid, from the coast to the Nephilim
+//! Forest ([`super::deep_woods`]), whose only way in it is. Every other way is a dirt
 //! trail. The empty worlds are ordinary worlds on the server, with ids made from the town's id
 //! and the area's slug joined by `__` (`village-t592__west-highway`); [`Spot::area_from_world_id`]
 //! reads them back.
@@ -13,7 +14,11 @@ use super::{
     clear_town_meadow, clear_trees_around_roads_and_shops, paint_lane, plant_town_redwoods,
     scatter_meadow_decor, HIGHWAY_DY,
 };
+use super::deep_woods::{self, grow_deep_woods, in_forest, FOREST_NAME};
 use crate::world::{TileKind, World, WORLD_H, WORLD_W};
+
+/// How far into the forest the highway goes before it gives out into a trail (tiles).
+const ROAD_INTO_FOREST: usize = 60;
 
 /// Joins a town's world id to an area's slug to make the area's world id.
 pub const WORLD_ID_JOIN: &str = "__";
@@ -183,8 +188,9 @@ impl Spot {
         Spot::area_from_world_id(world_id).unwrap_or(Spot::TOWN)
     }
 
+    /// Does the highway run through this world? It gives out where it comes into the forest.
     fn is_highway(self) -> bool {
-        self.row == 0
+        self.row == 0 && (!in_forest(self) || self == Spot::from_slug("summit-pass").unwrap_or(self))
     }
 }
 
@@ -239,8 +245,14 @@ fn scatter(col: i32, row: i32, salt: u32) -> u32 {
     h
 }
 
+/// Is there no way between these two neighbours? (The Nephilim Forest, Dry Gulch and the
+/// logging town in Walnut Grove have one way in each.)
+fn shut(a: Spot, b: Spot) -> bool {
+    deep_woods::shut(a, b) || super::crater::shut(a, b) || super::logging_town::shut(a, b)
+}
+
 /// Every way on the grid: one between each pair of neighbours (the highway along the middle row,
-/// trails elsewhere), plus the second way out of town to the east, the trail past the stadium.
+/// trails elsewhere) except round the Nephilim Forest and Dry Gulch, which have a single way in each, plus the second way out of town to the east, the trail past the stadium.
 pub fn links() -> Vec<Link> {
     let (vx, _) = square();
     let mut out = Vec::new();
@@ -250,7 +262,7 @@ pub fn links() -> Vec<Link> {
             if col < GRID_RADIUS {
                 let b = Spot::new(col + 1, row);
                 if row == 0 {
-                    out.push(Link { a, b, along: highway_row(), road: true });
+                    out.push(Link { a, b, along: highway_row(), road: !(in_forest(a) && in_forest(b)) });
                     if a.is_town() {
                         out.push(Link { a, b, along: 103, road: false });
                     }
@@ -272,6 +284,7 @@ pub fn links() -> Vec<Link> {
             }
         }
     }
+    out.retain(|l| !shut(l.a, l.b));
     out
 }
 
@@ -344,15 +357,19 @@ pub(super) fn lay_ways_out_of_town(world: &mut World) {
 }
 
 /// Makes the empty world for the area at `spot`: the same land as the town's (a meadow ragged
-/// at the edges in the redwoods, groves, wildflowers, boulders), with nothing built on it and no
-/// one in it. Every way out of it runs off its edges, and the trails all meet: in the middle of
+/// at the edges in the redwoods, groves, wildflowers, boulders), with nothing built on it (but the
+/// abandoned logging town in Walnut Grove) and no one in it. Every way out of it runs off its edges, and the trails all meet: in the middle of
 /// the meadow, or on the highway along the middle row.
 pub fn seed_area(world: &mut World, spot: Spot) {
     let (vx, vy) = square();
     clear_town_meadow(world, vx, vy);
     let hw = highway_row() as isize;
 
-    if spot.is_highway() {
+    let forest = in_forest(spot);
+    if spot.is_highway() && forest {
+        // The end of the highway: it comes in from the west and gives out among the trees.
+        lay_to_edge(world, Edge::West, highway_row(), ROAD_INTO_FOREST, TileKind::Road);
+    } else if spot.is_highway() {
         // The highway runs right across this world, edge to edge (and on off the map's ends).
         lay_to_edge(world, Edge::West, highway_row(), WORLD_W, TileKind::Road);
     }
@@ -370,7 +387,9 @@ pub fn seed_area(world: &mut World, spot: Spot) {
             Edge::West => (11, a),
             Edge::East => (WORLD_W as isize - 12, a),
         };
-        let end = if spot.is_highway() {
+        let end = if spot.is_highway() && forest {
+            (ROAD_INTO_FOREST as isize - 1, hw)
+        } else if spot.is_highway() {
             // Onto the highway, beside the road on whichever side the trail comes from.
             let side_y = if start.1 < hw { hw - 1 } else { hw + 2 };
             let x = match edge {
@@ -394,6 +413,13 @@ pub fn seed_area(world: &mut World, spot: Spot) {
     if crater {
         super::crater::dig_crater(world);
     }
+    if forest {
+        grow_deep_woods(world, spot.slug().unwrap_or_default());
+    }
+    let logging = spot.slug() == Some(super::logging_town::LOGGING_AREA_SLUG);
+    if logging {
+        super::logging_town::build_logging_town(world);
+    }
 
     world.events.clear();
     let exits = ways
@@ -402,10 +428,32 @@ pub fn seed_area(world: &mut World, spot: Spot) {
         .collect::<Vec<_>>()
         .join(", ");
     world.push_event(format!(
-        "* {} — open country, with nothing built on it yet. Ways out: {}.",
+        "* {} — {}. Ways out: {}.",
         spot.name(),
+        if forest {
+            format!("deep in the {FOREST_NAME}, with nothing built on it yet")
+        } else if logging {
+            "an abandoned logging town in a field of stumps".to_string()
+        } else {
+            "open country, with nothing built on it yet".to_string()
+        },
         exits,
     ));
+    if !forest && ways.iter().any(|w| in_forest(w.2)) {
+        world.push_event(format!(
+            "* The highway east of here goes into the {FOREST_NAME}. It is the only way in, and the only way out."
+        ));
+    }
+    if forest {
+        world.push_event(
+            "* The redwoods stand so thick here that little light reaches the ground. The ancient Nephilim walk among them, head and shoulders above the trees.".to_string(),
+        );
+    }
+    if logging {
+        world.push_event(
+            "* The Deadfall Lumber Co. cut the whole grove down, and then one night everyone was gone. The saws have rusted where they stopped. The ancient Nephilim have moved in: they prowl the lanes, sleep in the bunkhouses, and watch from the dark behind the broken walls.".to_string(),
+        );
+    }
     if crater {
         world.push_event(
             "* A great crater gapes in the dry ground here, older than anyone can say. Its walls step down into a shaft that runs straight to the centre of the earth, where the core glows far below, and up out of it the ancient Nephilim crawl.".to_string(),
@@ -469,7 +517,7 @@ mod tests {
             for (dc, dr) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let there = Spot::new(here.col + dc, here.row + dr);
                 let joined = ways_from(here).iter().any(|w| w.2 == there);
-                assert_eq!(joined, there.in_grid(), "{:?} -> {:?}", here, there);
+                assert_eq!(joined, there.in_grid() && !shut(here, there), "{:?} -> {:?}", here, there);
             }
             for (edge, along, to, _) in ways_from(here) {
                 let (x, y) = crossing(edge, along);
@@ -500,7 +548,8 @@ mod tests {
             for spot in Spot::areas() {
                 let w = World::generate_area(seed, spot);
                 assert!(w.units.is_empty(), "{:?}: no one lives out here", spot);
-                assert!(w.custom_structures.is_empty(), "{:?}: nothing built", spot);
+                let logging = spot.slug() == Some(crate::village::logging_town::LOGGING_AREA_SLUG);
+                assert!(logging != w.custom_structures.is_empty(), "{:?}: nothing built but the logging town", spot);
                 let ways = ways_from(spot);
                 let (x0, y0) = crossing(ways[0].0, ways[0].1);
                 let seen = reach(&w, x0, y0);
@@ -517,7 +566,7 @@ mod tests {
                 }
                 let plains = w.tiles.iter().filter(|&&t| t == TileKind::Plains).count();
                 let forest = w.tiles.iter().filter(|&&t| t == TileKind::Forest).count();
-                assert!(plains > WORLD_W * WORLD_H / 5, "{:?}: meadow too small ({})", spot, plains);
+                assert!(in_forest(spot) || plains > WORLD_W * WORLD_H / 5, "{:?}: meadow too small ({})", spot, plains);
                 assert!(forest > WORLD_W * WORLD_H / 10, "{:?}: woods too thin ({})", spot, forest);
             }
         }

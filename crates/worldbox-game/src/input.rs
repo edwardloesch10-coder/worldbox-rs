@@ -72,7 +72,7 @@ export function wb_pop_touch_event() {
 "#)]
 extern "C" {
     fn wb_take_way_out(to: &str, from_area: bool) -> bool;
-    fn wb_current_world_id() -> String;
+    pub fn wb_current_world_id() -> String;
     fn wb_pop_chat_cmd() -> String;
     fn wb_pop_touch_event() -> String;
 }
@@ -83,7 +83,7 @@ fn wb_take_way_out(_to: &str, _from_area: bool) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn wb_current_world_id() -> String {
+pub fn wb_current_world_id() -> String {
     String::new()
 }
 

@@ -1040,6 +1040,14 @@ pub struct CustomStructure {
     pub interior_art: String,
 }
 
+impl CustomStructure {
+    /// Is this one of the town's buildings, or one of the logging town's ruins? Those have big
+    /// rooms drawn by `village_interiors`; everyone else's show their own `interior_art`.
+    pub fn has_detailed_rooms(&self) -> bool {
+        self.creator.eq_ignore_ascii_case("Village") || self.creator == crate::village::logging_town::COMPANY
+    }
+}
+
 pub const MAX_WORLD_ITEMS: usize = 256;
 
 /// An item dropped/placed outdoors on the map OR placed inside an enterable house's cutaway room.
@@ -3849,7 +3857,7 @@ impl World {
     /// only the dominant interior floor (and bottom-center doorway/mat) is `Ground`.
     pub fn interior_plane(&self, hx: usize, hy: usize) -> Option<PlaneGrid> {
         let cs = self.custom_house_at(hx, hy)?;
-        if cs.creator.eq_ignore_ascii_case("Village") {
+        if cs.has_detailed_rooms() {
             if let Some(plane) = crate::village_interiors::village_interior_plane(&cs.name) {
                 return Some(plane.clone());
             }
@@ -4986,7 +4994,7 @@ impl World {
     /// Returns building-specific 5-room waypoints for Classic Village interiors, or `HOME_SPOTS` fallback.
     pub fn home_spots_for(&self, hx: usize, hy: usize) -> &'static [(f32, f32, &'static str)] {
         if let Some(cs) = self.custom_house_at(hx, hy) {
-            if cs.creator.eq_ignore_ascii_case("Village") {
+            if cs.has_detailed_rooms() {
                 let spots = crate::village_interiors::village_interior_spots(&cs.name);
                 if !spots.is_empty() {
                     return spots;

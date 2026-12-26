@@ -16,6 +16,7 @@ mod furniture;
 mod rooms_civic;
 mod rooms_downtown;
 mod rooms_homes;
+mod rooms_ruins;
 
 pub use canvas::{INTERIOR_H, INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W};
 
@@ -42,6 +43,16 @@ fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
         "ranch house" => rooms_homes::build_ranch_house(render_pixels),
         "old trailer" => rooms_homes::build_old_trailer(render_pixels),
         "boatwright shop" => rooms_homes::build_boatwright_shop(render_pixels),
+        // The abandoned logging town in Walnut Grove.
+        "deadfall sawmill" => rooms_ruins::build_sawmill(render_pixels),
+        "sawdust burner" => rooms_ruins::build_burner(render_pixels),
+        "company store" => rooms_ruins::build_store(render_pixels),
+        "foreman's office" => rooms_ruins::build_office(render_pixels),
+        "leaning water tower" => rooms_ruins::build_tower(render_pixels),
+        "bunkhouse no. 1" => rooms_ruins::build_bunkhouse(render_pixels),
+        "bunkhouse no. 2" => rooms_ruins::build_burned_bunkhouse(render_pixels),
+        "cookhouse" => rooms_ruins::build_cookhouse(render_pixels),
+        "engine shed" => rooms_ruins::build_engine_shed(render_pixels),
         _ => return None,
     };
     Some(room)
@@ -71,6 +82,15 @@ fn canonical_key(name: &str) -> &'static str {
         "ranch house" => "ranch house",
         "old trailer" => "old trailer",
         "boatwright shop" => "boatwright shop",
+        "deadfall sawmill" => "deadfall sawmill",
+        "sawdust burner" => "sawdust burner",
+        "company store" => "company store",
+        "foreman's office" => "foreman's office",
+        "leaning water tower" => "leaning water tower",
+        "bunkhouse no. 1" => "bunkhouse no. 1",
+        "bunkhouse no. 2" => "bunkhouse no. 2",
+        "cookhouse" => "cookhouse",
+        "engine shed" => "engine shed",
         _ => "",
     }
 }
@@ -90,7 +110,7 @@ pub fn render_village_interior(name: &str) -> Option<(usize, usize, Vec<[u8; 4]>
 pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
     static PLANES: OnceLock<HashMap<&'static str, PlaneGrid>> = OnceLock::new();
     let map = PLANES.get_or_init(|| {
-        const KEYS: [&str; 21] = [
+        const KEYS: [&str; 30] = [
             "redwood coffee",
             "general store",
             "loggers bar",
@@ -112,6 +132,15 @@ pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
             "ranch house",
             "old trailer",
             "boatwright shop",
+            "deadfall sawmill",
+            "sawdust burner",
+            "company store",
+            "foreman's office",
+            "leaning water tower",
+            "bunkhouse no. 1",
+            "bunkhouse no. 2",
+            "cookhouse",
+            "engine shed",
         ];
         let mut m = HashMap::with_capacity(KEYS.len());
         for k in KEYS {
@@ -153,6 +182,15 @@ pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)]
         "ranch house" => &rooms_homes::RANCH_SPOTS,
         "old trailer" => &rooms_homes::TRAILER_SPOTS,
         "boatwright shop" => &rooms_homes::BOATWRIGHT_SPOTS,
+        "deadfall sawmill" => &rooms_ruins::SAWMILL_SPOTS,
+        "sawdust burner" => &rooms_ruins::BURNER_SPOTS,
+        "company store" => &rooms_ruins::STORE_SPOTS,
+        "foreman's office" => &rooms_ruins::OFFICE_SPOTS,
+        "leaning water tower" => &rooms_ruins::TOWER_SPOTS,
+        "bunkhouse no. 1" => &rooms_ruins::BUNKHOUSE_SPOTS,
+        "bunkhouse no. 2" => &rooms_ruins::BURNED_SPOTS,
+        "cookhouse" => &rooms_ruins::COOKHOUSE_SPOTS,
+        "engine shed" => &rooms_ruins::ENGINE_SHED_SPOTS,
         _ => &[],
     }
 }
@@ -164,7 +202,7 @@ mod tests {
     use std::collections::VecDeque;
 
     #[test]
-    fn all_nineteen_village_interiors_are_hires_multi_room_and_fully_reachable() {
+    fn all_village_and_ruin_interiors_are_hires_multi_room_and_fully_reachable() {
         let buildings = [
             "Loggers Bar",
             "Gun Shop",
@@ -185,6 +223,15 @@ mod tests {
             "Yellow Cottage",
             "Ranch House",
             "Old Trailer",
+            "Deadfall Sawmill",
+            "Sawdust Burner",
+            "Company Store",
+            "Foreman's Office",
+            "Leaning Water Tower",
+            "Bunkhouse No. 1",
+            "Bunkhouse No. 2",
+            "Cookhouse",
+            "Engine Shed",
         ];
 
         for name in buildings {
@@ -192,6 +239,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing interior for {}", name));
             assert_eq!((w, h), (1280, 800), "{} texture dims", name);
             assert_eq!(px.len(), 1280 * 800, "{} pixel buffer size", name);
+            if let Ok(dir) = std::env::var("ART_OUT") {
+                std::fs::write(format!("{dir}/room-{name}.rgba"), px.concat()).unwrap();
+            }
             assert_eq!((plane.width, plane.height), (80, 50), "{} plane dims", name);
 
             let cached = village_interior_plane(name).expect("cached plane");
