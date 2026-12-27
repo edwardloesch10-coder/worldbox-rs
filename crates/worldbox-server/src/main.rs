@@ -1068,14 +1068,22 @@ fn fresh_maps() -> &'static std::sync::Mutex<std::collections::HashMap<String, V
 
 /// The grid of worlds round a town and the ways between them, for the map page.
 async fn ways_handler() -> Json<Value> {
+    use worldbox_core::village::coast;
     use worldbox_core::village::crater::CRATER_AREA_SLUG;
     use worldbox_core::village::deep_woods::{in_forest, FOREST_NAME};
     use worldbox_core::village::logging_town::LOGGING_AREA_SLUG;
+    use worldbox_core::village::ski_resort::{part_of, RESORT_NAME};
+    use worldbox_core::village::summer_camp::{CAMP_AREA_SLUG, CAMP_NAME};
     use worldbox_core::village::{highway_row, links, Spot};
+    // The rows the sea comes up to at the west and the east edge of a world on the coast.
+    let sea = |part: usize| [part, part + 1].map(|p| coast::shore((p * worldbox_core::WORLD_W) as f32).water.round());
     let spots: Vec<Value> = Spot::all()
         .into_iter()
         .map(|s| json!({ "col": s.col, "row": s.row, "slug": s.slug(), "name": s.name(),
             "forest": in_forest(s).then_some(FOREST_NAME),
+            "resort": part_of(s).map(|_| RESORT_NAME),
+            "camp": (s.slug() == Some(CAMP_AREA_SLUG)).then_some(CAMP_NAME),
+            "sea": coast::part_of(s).map(sea),
             "way_in": if in_forest(s) { Some("go to East Highway and take the road east") }
                 else if s.slug() == Some(CRATER_AREA_SLUG) { Some("go to Cattle Ranch and take the trail east") }
                 else if s.slug() == Some(LOGGING_AREA_SLUG) { Some("go to Oak Savanna and take the trail south") }
@@ -1096,8 +1104,8 @@ async fn ways_handler() -> Json<Value> {
     Json(json!({
         "tiles_w": worldbox_core::WORLD_W,
         "tiles_h": worldbox_core::WORLD_H,
-        "radius": worldbox_core::village::ways::GRID_RADIUS,
         "highway_row": highway_row(),
+        "ocean": coast::OCEAN_NAME,
         "spots": spots,
         "ways": ways,
     }))

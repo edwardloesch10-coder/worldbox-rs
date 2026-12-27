@@ -854,6 +854,142 @@ fn bill(step: Step) -> Pic {
     p
 }
 
+/// How one of the casino town's people wears their hair or hat.
+#[derive(Clone, Copy)]
+enum Top {
+    Short(Rgba),
+    Long(Rgba),
+    /// Piled up high.
+    Updo(Rgba),
+    Bald,
+    /// A tall white chef's hat.
+    Toque(Rgba),
+    /// A slicked-back wave.
+    Wave(Rgba),
+}
+
+/// How many kinds of people work in the casino town, and which is which.
+pub const STAFF: usize = 9;
+pub const DEALER: usize = 0;
+pub const DEALER_TWO: usize = 1;
+pub const WAITRESS: usize = 2;
+pub const SECURITY: usize = 3;
+pub const SINGER: usize = 4;
+pub const CHEF: usize = 5;
+/// The two in the floor show.
+pub const DANCER: usize = 6;
+pub const DANCER_TWO: usize = 7;
+/// Runs the pawn shop, or an engine: whatever wants strong arms.
+pub const BROKER: usize = 8;
+
+/// One of the people who work in the casino town: 24x32 pixels.
+pub fn staff(kind: usize, step: Step) -> Vec<[u8; 4]> {
+    let pale = (rgb(244, 208, 178), rgb(214, 170, 140));
+    let tan = (rgb(214, 160, 116), rgb(180, 126, 88));
+    let brown = (rgb(150, 100, 70), rgb(118, 76, 52));
+    let dark = (rgb(104, 68, 50), rgb(80, 50, 38));
+    let (black, white, gold) = (rgb(38, 36, 44), rgb(246, 244, 238), rgb(240, 194, 78));
+    let red = rgb(206, 48, 60);
+    let long = Sleeves::Long;
+    let ((skin, shade), build, top, sleeves, legs, shoes, hair) = match kind % STAFF {
+        DEALER => (tan, Build::Adult, white, long, Legs::Pants(black), black, Top::Short(rgb(60, 40, 32))),
+        DEALER_TWO => (dark, Build::Adult, white, long, Legs::Pants(black), black, Top::Updo(rgb(34, 28, 30))),
+        WAITRESS => (pale, Build::Adult, black, Sleeves::Short(2), Legs::Skirt(black, 3, rgb(120, 92, 88)), red, Top::Updo(rgb(186, 84, 46))),
+        SECURITY => (brown, Build::Big, black, long, Legs::Pants(black), rgb(24, 22, 26), Top::Bald),
+        SINGER => (pale, Build::Adult, gold, long, Legs::Pants(white), white, Top::Wave(rgb(44, 34, 40))),
+        CHEF => (brown, Build::Big, white, long, Legs::Pants(rgb(108, 112, 124)), black, Top::Toque(white)),
+        DANCER => (dark, Build::Adult, red, Sleeves::Bare, Legs::Skirt(red, 5, dark.0), gold, Top::Long(rgb(36, 28, 30))),
+        DANCER_TWO => (brown, Build::Adult, gold, Sleeves::Bare, Legs::Skirt(gold, 5, brown.0), gold, Top::Updo(rgb(54, 34, 28))),
+        _ => (pale, Build::Big, black, Sleeves::Bare, Legs::Pants(rgb(62, 74, 104)), black, Top::Bald),
+    };
+    let mut p = Pic::new();
+    let g = geo(build);
+    let (hx, hy) = (g.hx, g.hy);
+    let hands = body(&mut p, &g, step, &Outfit { skin, shade, top, sleeves, legs, shoes });
+    let mouth = rgb(158, 70, 72);
+    p.dots(&[(hx + 3, hy + 6), (hx + 4, hy + 6)], mouth);
+    match hair {
+        Top::Short(c) | Top::Wave(c) => {
+            p.row(hx + 1, hx + 6, hy - 1, c);
+            p.row(hx, hx + 7, hy, c);
+            p.row(hx, hx + 7, hy + 1, c);
+            p.dots(&[(hx, hy + 2), (hx + 7, hy + 2), (hx, hy + 3), (hx + 7, hy + 3)], c);
+            if matches!(hair, Top::Wave(_)) {
+                p.row(hx + 1, hx + 7, hy - 2, c);
+                p.row(hx + 3, hx + 7, hy - 3, c);
+                p.dots(&[(hx, hy + 4), (hx + 7, hy + 4)], c);
+            }
+        }
+        Top::Long(c) => {
+            p.row(hx + 1, hx + 6, hy - 1, c);
+            p.row(hx - 1, hx + 8, hy, c);
+            p.row(hx - 1, hx + 8, hy + 1, c);
+            for y in hy + 2..hy + 9 {
+                p.dots(&[(hx - 1, y), (hx + 8, y)], c);
+            }
+            p.dots(&[(hx, hy + 2), (hx + 7, hy + 2)], c);
+        }
+        Top::Updo(c) => {
+            p.rect(hx + 2, hy - 4, 4, 2, c);
+            p.row(hx + 1, hx + 6, hy - 2, c);
+            p.row(hx, hx + 7, hy - 1, c);
+            p.row(hx, hx + 7, hy, c);
+            p.dots(&[(hx, hy + 1), (hx + 1, hy + 1), (hx + 7, hy + 1), (hx, hy + 2), (hx + 7, hy + 2)], c);
+        }
+        Top::Bald => p.dots(&[(hx + 2, hy + 1), (hx + 3, hy + 1)], rgb(255, 232, 210)),
+        Top::Toque(c) => {
+            p.row(hx + 1, hx + 6, hy - 1, c);
+            p.row(hx, hx + 7, hy, c);
+            p.row(hx, hx + 7, hy + 1, c);
+            p.rect(hx - 1, hy - 4, 10, 3, c);
+        }
+    }
+    // What gives each of them away.
+    match kind % STAFF {
+        DEALER | DEALER_TWO => {
+            // A red waistcoat and a bow tie.
+            p.rect(g.tx0, g.ty0 + 1, 3, 7, red);
+            p.rect(g.tx1 - 2, g.ty0 + 1, 3, 7, red);
+            p.rect(g.tx0 + 3, g.ty0 + 5, 4, 3, red);
+            p.dots(&[(10, g.ty0), (11, g.ty0 + 1), (12, g.ty0 + 1), (13, g.ty0)], black);
+        }
+        WAITRESS => {
+            p.rect(10, g.ty0 + 3, 4, 5, white);
+            let (x, y) = hands.r;
+            p.rect(x - 2, y - 2, 6, 1, rgb(196, 200, 206));
+            p.rect(x - 1, y - 4, 1, 2, gold);
+            p.rect(x + 1, y - 4, 1, 2, red);
+        }
+        SECURITY => {
+            p.row(hx + 1, hx + 6, hy + 4, black);
+            p.dots(&[(hx + 2, hy + 5), (hx + 5, hy + 5)], black);
+            p.rect(11, g.ty0, 2, 3, white);
+            p.rect(11, g.ty0 + 1, 1, 5, red);
+            p.set(hx + 8, hy + 5, white);
+        }
+        SINGER => {
+            p.dots(&[(8, 15), (10, 17), (9, 19), (14, 15), (13, 18), (15, 19), (11, 16), (12, 14)], white);
+            p.rect(11, g.ty0, 2, 2, rgb(255, 120, 160));
+            let (x, y) = hands.r;
+            p.rect(x, y - 2, 1, 3, black);
+            p.set(x, y - 3, rgb(210, 214, 220));
+        }
+        CHEF => p.dots(&[(10, 15), (13, 15), (10, 17), (13, 17), (10, 19), (13, 19)], rgb(150, 152, 160)),
+        DANCER | DANCER_TWO => {
+            let glint = if kind % STAFF == DANCER { rgb(255, 140, 140) } else { rgb(255, 240, 180) };
+            p.dots(&[(8, 15), (11, 17), (14, 16), (9, 19), (13, 20), (10, 22), (15, 23), (12, 24), (8, 24)], glint);
+            p.rect(9, g.ty0, 6, 1, skin);
+        }
+        _ => {
+            p.rect(hx + 1, hy + 6, 6, 3, rgb(140, 84, 44));
+            p.row(hx + 3, hx + 4, hy + 6, mouth);
+            p.dots(&[(g.al, 15), (g.al + 1, 17), (g.ar, 16)], rgb(70, 110, 150));
+        }
+    }
+    p.outline();
+    p.px
+}
+
 /// A resident's sprite, by index into [`RESIDENTS`].
 pub(crate) fn sprite(idx: usize, step: Step) -> Pic {
     match RESIDENTS[idx].name {
@@ -979,6 +1115,20 @@ mod tests {
     }
 
     /// Writes every resident's three frames side by side, 8x, to `$WB_ART_DIR/residents.ppm`.
+    #[test]
+    fn everyone_on_the_staff_is_somebody_different() {
+        let all: Vec<_> = (0..STAFF).map(|k| staff(k, Step::Stand)).collect();
+        for (k, p) in all.iter().enumerate() {
+            assert_eq!(p.len(), (W * H) as usize);
+            assert!(p.iter().filter(|c| c[3] > 0).count() > 200, "staff {k}");
+            assert!(all[..k].iter().all(|q| q != p), "staff {k} has a double");
+            assert_ne!(*p, staff(k, Step::Left), "staff {k} can walk");
+            if let Ok(dir) = std::env::var("ART_OUT") {
+                std::fs::write(format!("{dir}/staff-{k:02}.rgba"), p.concat()).unwrap();
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn preview_resident_art() {

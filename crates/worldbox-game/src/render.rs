@@ -333,8 +333,16 @@ pub fn update_world_texture(
     sandbox: Res<SandboxRes>,
     mut canvas: ResMut<WorldCanvasRes>,
     mut images: ResMut<Assets<Image>>,
+    coast: Res<crate::coast::CoastScene>,
+    camp: Res<crate::summer_camp::SummerScene>,
 ) {
     let world = &sandbox.world;
+    // The sea along the coast and the summer camp's lake are drawn over the map's own water, so
+    // that needn't move.
+    let covered = crate::coast::sea_is_ours(&coast) || crate::summer_camp::lake_is_ours(&camp);
+    let still = |tile: TileKind, fire: u8| {
+        fire == 0 && covered && matches!(tile, TileKind::DeepOcean | TileKind::ShallowWater)
+    };
     let anim_tick = (time.elapsed_secs() * 5.0) as usize;
     let anim_changed = anim_tick != canvas.last_anim_tick;
 
@@ -374,7 +382,7 @@ pub fn update_world_texture(
                         let tile = world.tiles[idx];
                         let building = world.buildings[idx];
                         let fire = world.fire[idx];
-                        if is_animated_tile(tile, building, fire) {
+                        if is_animated_tile(tile, building, fire) && !still(tile, fire) {
                             saw_animated_tile = true;
                             if anim_changed {
                                 any_dirty = true;
@@ -422,7 +430,7 @@ pub fn update_world_texture(
                         idx,
                     );
                     let fire = world.fire[idx];
-                    let animated = is_animated_tile(sig.tile, sig.building, fire);
+                    let animated = is_animated_tile(sig.tile, sig.building, fire) && !still(sig.tile, fire);
                     if animated {
                         saw_animated_tile = true;
                     }

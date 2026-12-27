@@ -1,6 +1,7 @@
 //! Pure-Rust zero-cost pixel-art selfie & world snapshot PNG renderer.
 //! Renders directly from the in-memory `World` arrays in ~5-15ms with zero browser/GPU overhead.
 
+use worldbox_core::village::{coast, ski_resort, summer_camp};
 use worldbox_core::{
     parse_pixel_art, Race, TileKind, Unit, World, MAX_ITEM_ART_DIM, MAX_STRUCT_ART_DIM, WORLD_H,
     WORLD_W,
@@ -10,6 +11,36 @@ pub const IMG_W: usize = 640;
 pub const IMG_H: usize = 480;
 const CAPTION_H: usize = 44;
 const VIEW_H: usize = IMG_H - CAPTION_H;
+
+/// The places whose ground has colours of its own: the ski resort, the coast and the summer camp.
+struct Ground {
+    peak: Option<(usize, usize)>,
+    stretch: Option<usize>,
+    camp: bool,
+}
+
+impl Ground {
+    fn of(world: &World) -> Self {
+        Ground {
+            peak: ski_resort::quarter_of(world),
+            stretch: coast::stretch_of(world),
+            camp: summer_camp::is_camp(world),
+        }
+    }
+
+    fn colour(&self, tile: TileKind, x: usize, y: usize) -> Option<[u8; 4]> {
+        let [r, g, b] = if let Some(which) = self.peak {
+            ski_resort::map_colour(which, tile, x, y)?
+        } else if let Some(part) = self.stretch {
+            coast::map_colour(part, tile, x, y)?
+        } else if self.camp {
+            summer_camp::map_colour(tile, x, y)?
+        } else {
+            return None;
+        };
+        Some([r, g, b, 255])
+    }
+}
 
 struct Canvas {
     w: usize,
@@ -263,6 +294,7 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
         TileKind::Glowstone => [238, 206, 98],
         TileKind::Netherrack => [132, 54, 54],
         TileKind::Ice => [172, 224, 244],
+        TileKind::Snow => [234, 242, 250],
         TileKind::TNT => [212, 62, 52],
         _ => [94, 166, 72],
     };
@@ -876,10 +908,12 @@ fn render_selfie(
     let gx1 = ((view_x0 + tiles_w).ceil() as usize + 1).min(WORLD_W);
     let gy1 = ((view_y0 + tiles_h).ceil() as usize + 1).min(WORLD_H);
     let tile_px_i = px_per_tile.ceil() as i32 + 1;
+    let ground = Ground::of(world);
     for gy in gy0..gy1 {
         for gx in gx0..gx1 {
             let (sx, sy) = to_screen(gx as f32, gy as f32);
-            let col = tile_color(world.tile(gx, gy), gx, gy);
+            let t = world.tile(gx, gy);
+            let col = ground.colour(t, gx, gy).unwrap_or_else(|| tile_color(t, gx, gy));
             canvas.fill_rect(sx, sy, tile_px_i, tile_px_i, col);
         }
     }
@@ -1363,11 +1397,14 @@ pub const MAP_PX_PER_TILE: usize = 3;
 /// outdoors as a dot. Used by the map page of the town and the worlds off its edges.
 pub fn render_world_map_png(world: &World) -> Result<Vec<u8>, String> {
     let k = MAP_PX_PER_TILE as i32;
+    let ground = Ground::of(world);
     let mut canvas = Canvas::new(WORLD_W * MAP_PX_PER_TILE, WORLD_H * MAP_PX_PER_TILE);
     for gy in 0..WORLD_H {
         for gx in 0..WORLD_W {
             let t = world.tile(gx, gy);
-            let c = if t == TileKind::Forest {
+            let c = if let Some(c) = ground.colour(t, gx, gy) {
+                c
+            } else if t == TileKind::Forest {
                 // Redwood canopy, a touch lighter and darker from tree to tree
                 let h = ((gx.wrapping_mul(2_654_435_761)) ^ (gy.wrapping_mul(40_503))) % 3;
                 [[40u8, 88, 52, 255], [46, 98, 58, 255], [36, 80, 48, 255]][h]

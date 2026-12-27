@@ -1776,12 +1776,20 @@ pub fn sync_zoom_label(
                     .filter(|u| u.inside_home == Some((hx, hy)))
                     .map(|u| u.name.as_str())
                     .collect();
-                let who = if inside_names.is_empty() {
+                // The casino town's rooms are never empty: the staff in them are casino.rs's.
+                let staff = sandbox
+                    .world
+                    .custom_house_at(hx, hy)
+                    .map_or(0, |cs| worldbox_core::village_interiors::casino_people(&cs.name).len());
+                let who = if inside_names.is_empty() && staff > 0 {
+                    format!("{staff} staff")
+                } else if inside_names.is_empty() {
                     "Empty".to_string()
                 } else {
                     inside_names.join(", ")
                 };
-                **btxt = format!("{} — {}", label, who);
+                // A plain hyphen: the game's font has no dash.
+                **btxt = format!("{} - {}", label, who);
             }
         } else {
             *vis = Visibility::Hidden;

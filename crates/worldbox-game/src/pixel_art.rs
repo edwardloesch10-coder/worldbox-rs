@@ -542,6 +542,12 @@ fn draw_terrain_16x16(
             }
         }
         TileKind::Abyss => fill_textured(px, [12, 8, 12], 1),
+        TileKind::Snow => {
+            fill_textured(px, [232, 241, 250], 2);
+            if h % 4 == 0 {
+                rect(px, (h >> 4) % 11, (h >> 8) % 14, 4, 1, [208, 222, 240]);
+            }
+        }
         _ => {}
     }
 }

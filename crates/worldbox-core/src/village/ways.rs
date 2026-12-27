@@ -1,12 +1,12 @@
-//! Ways off the map, Stardew-style. The town sits in the middle of a seven-by-seven grid of
+//! Ways off the map, Stardew-style. The town is the north-west corner of a seven-by-seven grid of
 //! worlds; every world is joined to each of its neighbours by a road or trail that runs right off
 //! the shared edge, at the same row or column on both sides, so you come out where you went in.
 //! Clicking where one leaves the map takes you through to the world on the other side: an empty
 //! version of this one, with the same kind of land and nothing built on it.
 //!
-//! The highway runs east–west along the middle row of the grid, from the coast to the Nephilim
-//! Forest ([`super::deep_woods`]), whose only way in it is. Every other way is a dirt
-//! trail. The empty worlds are ordinary worlds on the server, with ids made from the town's id
+//! The highway runs east–west along the top row of the grid: from the town east to East
+//! Highway, the only way into the Nephilim Forest ([`super::deep_woods`]), which has swallowed the
+//! next stretch, and on again from Westgate Junction on the far side. Every other way is a dirt trail. The empty worlds are ordinary worlds on the server, with ids made from the town's id
 //! and the area's slug joined by `__` (`village-t592__west-highway`); [`Spot::area_from_world_id`]
 //! reads them back.
 
@@ -23,8 +23,12 @@ const ROAD_INTO_FOREST: usize = 60;
 /// Joins a town's world id to an area's slug to make the area's world id.
 pub const WORLD_ID_JOIN: &str = "__";
 
-/// How far the grid reaches from the town each way (3: a seven-by-seven grid).
-pub const GRID_RADIUS: i32 = 3;
+/// How many worlds across and down the grid is. The town, at (0, 0), is its north-west corner:
+/// columns and rows both run from 0 to `GRID_SIZE - 1`.
+pub const GRID_SIZE: i32 = 7;
+
+/// How far short of the edge the highway stops where the forest on the other side shuts it (tiles).
+const ROAD_CUT_SHORT: usize = 40;
 
 /// How far in from the edge (in tiles) a click on a way off the map counts, and how far either
 /// side of the road or trail.
@@ -32,57 +36,63 @@ const CLICK_DEPTH: usize = 8;
 const CLICK_SPREAD: usize = 4;
 
 /// The areas round the town: (column, row, slug, name), the town being (0, 0), east and south
-/// positive. The five first made keep their slugs, so worlds already visited stay where they are.
+/// positive.
 const AREAS: [(i32, i32, &str, &str); 48] = [
-    (-2, -2, "bald-peak", "Bald Peak"),
-    (-1, -2, "cedar-hollow", "Cedar Hollow"),
-    (0, -2, "lookout-peak", "Lookout Peak"),
-    (1, -2, "pine-flats", "Pine Flats"),
-    (2, -2, "eagle-crag", "Eagle Crag"),
-    (-2, -1, "mill-creek", "Mill Creek"),
-    (-1, -1, "fern-canyon", "Fern Canyon"),
-    (0, -1, "north-ridge", "North Ridge"),
-    (1, -1, "old-orchard", "Old Orchard"),
-    (2, -1, "quarry-hill", "Quarry Hill"),
-    (-2, 0, "valley-crossing", "Valley Crossing"),
-    (-1, 0, "west-highway", "West Highway"),
+    // Row 0: the top row, with the town at its left-hand end.
     (1, 0, "east-highway", "East Highway"),
     (2, 0, "summit-pass", "Summit Pass"),
-    (-2, 1, "willow-marsh", "Willow Marsh"),
-    (-1, 1, "hop-fields", "Hop Fields"),
+    (3, 0, "high-pass", "High Pass"),
+    (4, 0, "westgate-junction", "Westgate Junction"),
+    (5, 0, "valley-crossing", "Valley Crossing"),
+    (6, 0, "west-highway", "West Highway"),
+    // Row 1.
     (0, 1, "south-woods", "South Woods"),
     (1, 1, "east-meadow", "East Meadow"),
-    (2, 1, "sunny-bluffs", "Sunny Bluffs"),
-    (-2, 2, "deer-creek", "Deer Creek"),
-    (-1, 2, "old-mine", "Old Mine"),
+    (2, 1, "quarry-hill", "Quarry Hill"),
+    (3, 1, "silver-creek", "Silver Creek"),
+    (4, 1, "pond-meadow", "Pond Meadow"),
+    (5, 1, "willow-marsh", "Willow Marsh"),
+    (6, 1, "hop-fields", "Hop Fields"),
+    // Row 2.
     (0, 2, "redwood-grove", "Redwood Grove"),
     (1, 2, "oak-savanna", "Oak Savanna"),
     (2, 2, "lost-valley", "Lost Valley"),
-    // The outer ring.
-    (-3, -3, "snowcap-ridge", "Snowcap Ridge"),
-    (-2, -3, "granite-falls", "Granite Falls"),
-    (-1, -3, "timberline", "Timberline"),
-    (0, -3, "wolf-ridge", "Wolf Ridge"),
-    (1, -3, "bear-meadow", "Bear Meadow"),
-    (2, -3, "hawk-ridge", "Hawk Ridge"),
-    (3, -3, "frost-hollow", "Frost Hollow"),
-    (-3, -2, "misty-hollow", "Misty Hollow"),
-    (3, -2, "spruce-basin", "Spruce Basin"),
-    (-3, -1, "elk-prairie", "Elk Prairie"),
-    (3, -1, "silver-creek", "Silver Creek"),
-    (-3, 0, "westgate-junction", "Westgate Junction"),
-    (3, 0, "high-pass", "High Pass"),
-    (-3, 1, "pond-meadow", "Pond Meadow"),
-    (3, 1, "juniper-flats", "Juniper Flats"),
-    (-3, 2, "heron-slough", "Heron Slough"),
     (3, 2, "red-rock-canyon", "Red Rock Canyon"),
-    (-3, 3, "tule-flats", "Tule Flats"),
-    (-2, 3, "rice-fields", "Rice Fields"),
-    (-1, 3, "gold-bar", "Gold Bar"),
+    (4, 2, "heron-slough", "Heron Slough"),
+    (5, 2, "deer-creek", "Deer Creek"),
+    (6, 2, "old-mine", "Old Mine"),
+    // Row 3.
     (0, 3, "river-bend", "River Bend"),
     (1, 3, "walnut-grove", "Walnut Grove"),
     (2, 3, "cattle-ranch", "Cattle Ranch"),
     (3, 3, "dry-gulch", "Dry Gulch"),
+    (4, 3, "tule-flats", "Tule Flats"),
+    (5, 3, "rice-fields", "Rice Fields"),
+    (6, 3, "gold-bar", "Gold Bar"),
+    // Row 4.
+    (0, 4, "wolf-ridge", "Wolf Ridge"),
+    (1, 4, "bear-meadow", "Bear Meadow"),
+    (2, 4, "hawk-ridge", "Hawk Ridge"),
+    (3, 4, "frost-hollow", "Frost Hollow"),
+    (4, 4, "snowcap-ridge", "Snowcap Ridge"),
+    (5, 4, "granite-falls", "Granite Falls"),
+    (6, 4, "timberline", "Timberline"),
+    // Row 5.
+    (0, 5, "lookout-peak", "Lookout Peak"),
+    (1, 5, "pine-flats", "Pine Flats"),
+    (2, 5, "eagle-crag", "Eagle Crag"),
+    (3, 5, "spruce-basin", "Spruce Basin"),
+    (4, 5, "misty-hollow", "Misty Hollow"),
+    (5, 5, "bald-peak", "Bald Peak"),
+    (6, 5, "cedar-hollow", "Cedar Hollow"),
+    // Row 6: the bottom row.
+    (0, 6, "north-ridge", "North Ridge"),
+    (1, 6, "old-orchard", "Old Orchard"),
+    (2, 6, "sunny-bluffs", "Sunny Bluffs"),
+    (3, 6, "juniper-flats", "Juniper Flats"),
+    (4, 6, "elk-prairie", "Elk Prairie"),
+    (5, 6, "mill-creek", "Mill Creek"),
+    (6, 6, "fern-canyon", "Fern Canyon"),
 ];
 
 /// A world on the grid: the town at (0, 0), or one of the areas round it.
@@ -126,7 +136,7 @@ fn square() -> (isize, isize) {
     ((WORLD_W / 2) as isize, (WORLD_H / 2) as isize + 1)
 }
 
-/// The highway's first row (it is two wide): the same in town and all along the middle row.
+/// The highway's first row (it is two wide): the same in town and all along the top row.
 pub fn highway_row() -> usize {
     (square().1 + HIGHWAY_DY) as usize
 }
@@ -143,7 +153,17 @@ impl Spot {
     }
 
     pub fn in_grid(self) -> bool {
-        self.col.abs() <= GRID_RADIUS && self.row.abs() <= GRID_RADIUS
+        (0..GRID_SIZE).contains(&self.col) && (0..GRID_SIZE).contains(&self.row)
+    }
+
+    /// The place next to this one across an edge (it may be off the grid).
+    fn next(self, edge: Edge) -> Spot {
+        match edge {
+            Edge::North => Spot::new(self.col, self.row - 1),
+            Edge::South => Spot::new(self.col, self.row + 1),
+            Edge::East => Spot::new(self.col + 1, self.row),
+            Edge::West => Spot::new(self.col - 1, self.row),
+        }
     }
 
     /// Every world on the grid, the town first.
@@ -186,6 +206,19 @@ impl Spot {
     /// Where a world id sits on the grid: an area's, or else the town.
     pub fn from_world_id(world_id: &str) -> Spot {
         Spot::area_from_world_id(world_id).unwrap_or(Spot::TOWN)
+    }
+
+    /// Where this world was when the town sat in the middle of the grid. The trails are scattered
+    /// by it, so moving the town to the corner left every area's own land and trails as they were.
+    fn first_place(self) -> (i32, i32) {
+        // Two pairs changed places in the move, to keep the forest in one piece.
+        let (col, row) = match (self.col, self.row) {
+            (c @ (2 | 3), 1) => (c, 6),
+            (c @ (2 | 3), 6) => (c, 1),
+            other => other,
+        };
+        let half = GRID_SIZE / 2;
+        (if col > half { col - GRID_SIZE } else { col }, if row > half { row - GRID_SIZE } else { row })
     }
 
     /// Does the highway run through this world? It gives out where it comes into the forest.
@@ -234,7 +267,8 @@ impl Link {
 }
 
 /// A steady scatter for where a trail crosses an edge, so each pair of worlds has its own.
-fn scatter(col: i32, row: i32, salt: u32) -> u32 {
+fn scatter(spot: Spot, salt: u32) -> u32 {
+    let (col, row) = spot.first_place();
     let mut h = (col as u32 & 0xff)
         .wrapping_mul(0x9e37_79b1)
         ^ (row as u32 & 0xff).wrapping_mul(0x85eb_ca6b)
@@ -251,35 +285,30 @@ fn shut(a: Spot, b: Spot) -> bool {
     deep_woods::shut(a, b) || super::crater::shut(a, b) || super::logging_town::shut(a, b)
 }
 
-/// Every way on the grid: one between each pair of neighbours (the highway along the middle row,
-/// trails elsewhere) except round the Nephilim Forest and Dry Gulch, which have a single way in each, plus the second way out of town to the east, the trail past the stadium.
+/// Every way on the grid: one between each pair of neighbours (the highway along the top row,
+/// trails elsewhere), except round the places with a single way in (see [`shut`]),
+/// plus the second way out of town to the east, the trail past the stadium.
 pub fn links() -> Vec<Link> {
     let (vx, _) = square();
     let mut out = Vec::new();
-    for row in -GRID_RADIUS..=GRID_RADIUS {
-        for col in -GRID_RADIUS..=GRID_RADIUS {
+    for row in 0..GRID_SIZE {
+        for col in 0..GRID_SIZE {
             let a = Spot::new(col, row);
-            if col < GRID_RADIUS {
-                let b = Spot::new(col + 1, row);
-                if row == 0 {
-                    out.push(Link { a, b, along: highway_row(), road: !(in_forest(a) && in_forest(b)) });
-                    if a.is_town() {
-                        out.push(Link { a, b, along: 103, road: false });
-                    }
+            let b = Spot::new(col + 1, row);
+            if b.in_grid() {
+                out.push(if row == 0 {
+                    Link { a, b, along: highway_row(), road: !(in_forest(a) && in_forest(b)) }
                 } else {
-                    let along = 30 + (scatter(col, row, 1) % 90) as usize;
-                    out.push(Link { a, b, along, road: false });
+                    Link { a, b, along: 30 + (scatter(a, 1) % 90) as usize, road: false }
+                });
+                if a.is_town() {
+                    out.push(Link { a, b, along: 103, road: false });
                 }
             }
-            if row < GRID_RADIUS {
-                let b = Spot::new(col, row + 1);
-                let along = if a == Spot::new(0, -1) {
-                    (vx + 9) as usize
-                } else if a.is_town() {
-                    (vx - 61) as usize
-                } else {
-                    40 + (scatter(col, row, 2) % 160) as usize
-                };
+            let b = Spot::new(col, row + 1);
+            if b.in_grid() {
+                let along =
+                    if a.is_town() { (vx - 61) as usize } else { 40 + (scatter(a, 2) % 160) as usize };
                 out.push(Link { a, b, along, road: false });
             }
         }
@@ -354,12 +383,15 @@ pub(super) fn lay_ways_out_of_town(world: &mut World) {
         let (depth, kind) = if road { (4, TileKind::Road) } else { (12, TileKind::Path) };
         lay_to_edge(world, edge, along, depth, kind);
     }
+    // The highway goes on west past the end of the map.
+    lay_to_edge(world, Edge::West, highway_row(), 4, TileKind::Road);
 }
 
 /// Makes the empty world for the area at `spot`: the same land as the town's (a meadow ragged
 /// at the edges in the redwoods, groves, wildflowers, boulders), with nothing built on it (but the
-/// abandoned logging town in Walnut Grove) and no one in it. Every way out of it runs off its edges, and the trails all meet: in the middle of
-/// the meadow, or on the highway along the middle row.
+/// abandoned logging town in Walnut Grove, the casino town in River Bend, the ski resort on Cold
+/// Crown, the abandoned summer camp in Frost Hollow and the lighthouse on the coast) and no one in it. Every way out of it runs off its edges, and the trails all meet: in the middle of
+/// the meadow, or on the highway along the top row.
 pub fn seed_area(world: &mut World, spot: Spot) {
     let (vx, vy) = square();
     clear_town_meadow(world, vx, vy);
@@ -370,11 +402,18 @@ pub fn seed_area(world: &mut World, spot: Spot) {
         // The end of the highway: it comes in from the west and gives out among the trees.
         lay_to_edge(world, Edge::West, highway_row(), ROAD_INTO_FOREST, TileKind::Road);
     } else if spot.is_highway() {
-        // The highway runs right across this world, edge to edge (and on off the map's ends).
-        lay_to_edge(world, Edge::West, highway_row(), WORLD_W, TileKind::Road);
+        // The highway runs right across this world, edge to edge (and on off the map's eastern
+        // end), but for where the forest to the west has swallowed it.
+        let west = spot.next(Edge::West);
+        let cut = if west.in_grid() && shut(west, spot) { ROAD_CUT_SHORT } else { 0 };
+        lay_to_edge(world, Edge::East, highway_row(), WORLD_W - cut, TileKind::Road);
     }
     let ways = ways_from(spot);
-    for (n, &(edge, along, _, road)) in ways.iter().enumerate() {
+    let casino = spot.slug() == Some(super::casino_town::CASINO_AREA_SLUG);
+    let resort = super::ski_resort::part_of(spot);
+    let coast = super::coast::part_of(spot);
+    let camp = spot.slug() == Some(super::summer_camp::CAMP_AREA_SLUG);
+    for &(edge, along, _, road) in &ways {
         if road {
             continue;
         }
@@ -398,11 +437,31 @@ pub fn seed_area(world: &mut World, spot: Spot) {
                 _ => start.0 + if start.0 < vx { 14 } else { -14 },
             };
             (x, side_y)
+        } else if casino {
+            super::casino_town::trail_end(edge)
+        } else if let Some(which) = resort {
+            super::ski_resort::trail_end(which, edge)
+        } else if let Some(part) = coast {
+            super::coast::hub(part)
         } else {
             (vx, vy)
         };
-        let wob = |salt: u32| (scatter(spot.col, spot.row, 10 + n as u32 * 2 + salt) % 17) as isize - 8;
-        let mid = ((start.0 + end.0) / 2 + wob(0), (start.1 + end.1) / 2 + wob(1));
+        if camp {
+            paint_lane(world, TileKind::Path, &super::summer_camp::trail(edge, start), 1.3);
+            continue;
+        }
+        // The bend goes by the side the trail leaves on, so it is the same whatever is off the grid.
+        let n = [Edge::North, Edge::West, Edge::East, Edge::South]
+            .into_iter()
+            .take_while(|&e| e != edge)
+            .filter(|&e| !shut(spot, spot.next(e)))
+            .count() as u32;
+        let wob = |salt: u32| (scatter(spot, 10 + n * 2 + salt) % 17) as isize - 8;
+        let mid = match coast {
+            // Not over the cliffs.
+            Some(part) => super::coast::bend(part, start, end, (wob(0), wob(1))),
+            None => ((start.0 + end.0) / 2 + wob(0), (start.1 + end.1) / 2 + wob(1)),
+        };
         paint_lane(world, TileKind::Path, &[start, mid, end], 1.3);
     }
 
@@ -420,6 +479,18 @@ pub fn seed_area(world: &mut World, spot: Spot) {
     if logging {
         super::logging_town::build_logging_town(world);
     }
+    if casino {
+        super::casino_town::build_casino_town(world);
+    }
+    if let Some(which) = resort {
+        super::ski_resort::build_resort(world, which);
+    }
+    if let Some(part) = coast {
+        super::coast::build_coast(world, part);
+    }
+    if camp {
+        super::summer_camp::build_camp(world);
+    }
 
     world.events.clear();
     let exits = ways
@@ -434,6 +505,14 @@ pub fn seed_area(world: &mut World, spot: Spot) {
             format!("deep in the {FOREST_NAME}, with nothing built on it yet")
         } else if logging {
             "an abandoned logging town in a field of stumps".to_string()
+        } else if casino {
+            format!("where the lights of {} never go out", super::casino_town::TOWN_NAME)
+        } else if resort.is_some() {
+            format!("on the snows of {}, an abandoned ski resort", super::ski_resort::RESORT_NAME)
+        } else if coast.is_some() {
+            format!("on the coast, looking out over the {}", super::coast::OCEAN_NAME)
+        } else if camp {
+            format!("home of {}, an abandoned summer camp", super::summer_camp::CAMP_NAME)
         } else {
             "open country, with nothing built on it yet".to_string()
         },
@@ -453,6 +532,20 @@ pub fn seed_area(world: &mut World, spot: Spot) {
         world.push_event(
             "* The Deadfall Lumber Co. cut the whole grove down, and then one night everyone was gone. The saws have rusted where they stopped. The ancient Nephilim have moved in: they prowl the lanes, sleep in the bunkhouses, and watch from the dark behind the broken walls.".to_string(),
         );
+    }
+    if casino {
+        world.push_event(
+            "* Welcome to Lucky Bend! The Golden Bear pays out around the clock, the cards are warm at the High Roller, the Starlight has two shows nightly, and the Lucky Otter rides at her dock where the river bends. The house always wins, but the buffet is good.".to_string(),
+        );
+    }
+    if let Some(which) = resort {
+        world.push_event(super::ski_resort::event(which).to_string());
+    }
+    if let Some(part) = coast {
+        world.push_event(super::coast::event(part).to_string());
+    }
+    if camp {
+        world.push_event(super::summer_camp::EVENT.to_string());
     }
     if crater {
         world.push_event(
@@ -496,13 +589,13 @@ mod tests {
 
     #[test]
     fn world_ids_name_their_areas() {
-        assert_eq!(Spot::area_from_world_id("village-t592__west-highway"), Some(Spot::new(-1, 0)));
-        assert_eq!(Spot::area_from_world_id("my_town__north-ridge"), Some(Spot::new(0, -1)));
+        assert_eq!(Spot::area_from_world_id("village-t592__west-highway"), Some(Spot::new(6, 0)));
+        assert_eq!(Spot::area_from_world_id("my_town__north-ridge"), Some(Spot::new(0, 6)));
         assert_eq!(Spot::area_from_world_id("my_town__east-meadow"), Some(Spot::new(1, 1)));
         assert_eq!(Spot::area_from_world_id("village-t592"), None);
         assert_eq!(Spot::area_from_world_id("village-t592__nowhere"), None);
         assert_eq!(Spot::from_world_id("village-t592"), Spot::TOWN);
-        let n = (2 * GRID_RADIUS + 1) as usize;
+        let n = GRID_SIZE as usize;
         assert_eq!(Spot::all().len(), n * n);
         assert!(Spot::all().iter().all(|s| s.in_grid()));
         let mut slugs: Vec<_> = Spot::areas().map(|s| s.slug().unwrap()).collect();
@@ -533,6 +626,52 @@ mod tests {
     }
 
     #[test]
+    fn the_town_is_the_north_west_corner_and_everywhere_can_be_walked_to() {
+        assert!(Spot::all().iter().all(|s| s.col >= Spot::TOWN.col && s.row >= Spot::TOWN.row));
+        let out: Vec<_> = ways_from(Spot::TOWN).iter().map(|w| (w.0, w.2.name())).collect();
+        assert_eq!(out, [(Edge::East, "East Highway"), (Edge::East, "East Highway"), (Edge::South, "South Woods")]);
+        let mut seen = vec![Spot::TOWN];
+        let mut next = 0;
+        while next < seen.len() {
+            for (_, _, to, _) in ways_from(seen[next]) {
+                if !seen.contains(&to) {
+                    seen.push(to);
+                }
+            }
+            next += 1;
+        }
+        assert_eq!(seen.len(), Spot::all().len());
+        // The move left the trails where they were: the logging town is laid out round this one.
+        let walnut = Spot::from_slug("walnut-grove").unwrap();
+        assert_eq!(ways_from(walnut)[0].1, 93);
+    }
+
+    #[test]
+    fn no_road_or_trail_runs_to_an_edge_that_leads_nowhere() {
+        for spot in Spot::all() {
+            let w = if spot.is_town() {
+                World::generate_empty_with_config(42, &crate::world::WorldGenConfig::classic())
+            } else {
+                World::generate_area(7, spot)
+            };
+            let ways = ways_from(spot);
+            for (edge, len) in
+                [(Edge::North, WORLD_W), (Edge::South, WORLD_W), (Edge::West, WORLD_H), (Edge::East, WORLD_H)]
+            {
+                // The highway runs on past both ends of the map.
+                let off_the_map = (edge == Edge::West && spot.is_town())
+                    || (edge == Edge::East && spot.slug() == Some("west-highway"));
+                for along in 0..len {
+                    let (x, y) = crossing(edge, along);
+                    let expected = ways.iter().any(|w| w.0 == edge && (w.1..=w.1 + 1).contains(&along))
+                        || off_the_map && (highway_row()..=highway_row() + 1).contains(&along);
+                    assert_eq!(laid(&w, x, y), expected, "{} {:?} edge at {along}", spot.name(), edge);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn town_roads_run_off_the_map_at_every_way() {
         let w = World::generate_empty_with_config(42, &crate::world::WorldGenConfig::classic());
         for (edge, along, to, _) in ways_from(Spot::TOWN) {
@@ -549,7 +688,16 @@ mod tests {
                 let w = World::generate_area(seed, spot);
                 assert!(w.units.is_empty(), "{:?}: no one lives out here", spot);
                 let logging = spot.slug() == Some(crate::village::logging_town::LOGGING_AREA_SLUG);
-                assert!(logging != w.custom_structures.is_empty(), "{:?}: nothing built but the logging town", spot);
+                let casino = spot.slug() == Some(crate::village::casino_town::CASINO_AREA_SLUG);
+                let resort = crate::village::ski_resort::part_of(spot).is_some();
+                let camp = spot.slug() == Some(crate::village::summer_camp::CAMP_AREA_SLUG);
+                let coast = crate::village::coast::part_of(spot);
+                let lighthouse = coast == Some(crate::village::coast::NORTH_RIDGE);
+                assert!(
+                    (logging || casino || resort || camp || lighthouse) != w.custom_structures.is_empty(),
+                    "{:?}: nothing built but the two towns, the resort, the camp and the lighthouse",
+                    spot
+                );
                 let ways = ways_from(spot);
                 let (x0, y0) = crossing(ways[0].0, ways[0].1);
                 let seen = reach(&w, x0, y0);
@@ -566,8 +714,10 @@ mod tests {
                 }
                 let plains = w.tiles.iter().filter(|&&t| t == TileKind::Plains).count();
                 let forest = w.tiles.iter().filter(|&&t| t == TileKind::Forest).count();
-                assert!(in_forest(spot) || plains > WORLD_W * WORLD_H / 5, "{:?}: meadow too small ({})", spot, plains);
-                assert!(forest > WORLD_W * WORLD_H / 10, "{:?}: woods too thin ({})", spot, forest);
+                // The coast is as much sea and sand as meadow, and has fewer trees the nearer the sea.
+                let (meadow, woods) = if coast.is_some() { (WORLD_W * WORLD_H / 15, 0) } else { (WORLD_W * WORLD_H / 5, WORLD_W * WORLD_H / 10) };
+                assert!(in_forest(spot) || resort || plains > meadow, "{:?}: meadow too small ({})", spot, plains);
+                assert!(forest >= woods, "{:?}: woods too thin ({})", spot, forest);
             }
         }
     }

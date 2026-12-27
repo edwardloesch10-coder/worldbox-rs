@@ -536,11 +536,7 @@ pub fn animate_tree_sway(
     let t = time.elapsed_secs();
     let hide = active_expanded_home(&sandbox).is_some();
     for (sway, mut tf, mut vis) in &mut trees {
-        *vis = if hide {
-            Visibility::Hidden
-        } else {
-            Visibility::Inherited
-        };
+        vis.set_if_neq(if hide { Visibility::Hidden } else { Visibility::Inherited });
         if hide {
             continue;
         }
@@ -1015,9 +1011,10 @@ pub fn sync_building_ambience(
         let z_base = 1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5 + 0.04;
 
         let entries = pool.map.entry(cs.id).or_insert_with(|| {
-            // Nobody keeps a lamp lit or a fire going in the abandoned logging town.
-            let dead = cs.creator == worldbox_core::village::logging_town::COMPANY;
-            let specs = if dead { Vec::new() } else { effects_for_building(&cs.name, !cs.interior_art.is_empty()) };
+            // Nobody keeps a lamp lit or a fire going in the places that are abandoned, and the others
+            // with a scene of their own have their lights in it.
+            let own = crate::buildings::has_a_scene(&cs.creator);
+            let specs = if own { Vec::new() } else { effects_for_building(&cs.name, !cs.interior_art.is_empty()) };
             specs
                 .into_iter()
                 .map(|kind| {

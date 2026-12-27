@@ -102,6 +102,8 @@ pub(super) struct HiResRoom {
     pub px: Vec<[u8; 4]>,
     pub cells: Vec<CellState>,
     pub render_pixels: bool,
+    /// Where the slot machines stand, for their lights to flash.
+    pub slots: Vec<(isize, isize)>,
 }
 
 impl HiResRoom {
@@ -114,6 +116,7 @@ impl HiResRoom {
             },
             cells: vec![CellState::Occupied; INTERIOR_TILES_W * INTERIOR_TILES_H],
             render_pixels,
+            slots: Vec::new(),
         }
     }
 

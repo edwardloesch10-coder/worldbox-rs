@@ -92,6 +92,8 @@ pub enum TileKind {
     CraterFloor = 39,
     /// The black pit at the crater's heart. Nobody walks here.
     Abyss = 40,
+    /// Deep snow, on the mountain Cold Crown stands on (village/ski_resort.rs).
+    Snow = 41,
 }
 
 impl TileKind {
@@ -137,6 +139,7 @@ impl TileKind {
             Self::CraterRim => "Crater Rim",
             Self::CraterFloor => "Crater Floor",
             Self::Abyss => "The Abyss",
+            Self::Snow => "Snow",
         }
     }
 
@@ -1041,10 +1044,16 @@ pub struct CustomStructure {
 }
 
 impl CustomStructure {
-    /// Is this one of the town's buildings, or one of the logging town's ruins? Those have big
-    /// rooms drawn by `village_interiors`; everyone else's show their own `interior_art`.
+    /// Is this one of the town's buildings, or the logging town's, the casino town's, the ski
+    /// resort's, the summer camp's or the lighthouse keeper's? Those have big rooms drawn by
+    /// `village_interiors`; everyone else's show their own `interior_art`.
     pub fn has_detailed_rooms(&self) -> bool {
-        self.creator.eq_ignore_ascii_case("Village") || self.creator == crate::village::logging_town::COMPANY
+        self.creator.eq_ignore_ascii_case("Village")
+            || self.creator == crate::village::logging_town::COMPANY
+            || self.creator == crate::village::casino_town::OWNER
+            || self.creator == crate::village::ski_resort::COMPANY
+            || self.creator == crate::village::summer_camp::CAMP_NAME
+            || self.creator == crate::village::coast::KEEPERS
     }
 }
 
@@ -11153,7 +11162,7 @@ mod tests {
         );
 
         // Both asphalt highway and dirt paths exist; the highway runs right off both edges of
-        // the map (the ways to the West and East Highway worlds)
+        // the map (east to East Highway, west out of the country)
         let has_road = world.tiles.iter().any(|&t| t == TileKind::Road);
         let has_path = world.tiles.iter().any(|&t| t == TileKind::Path);
         assert!(has_road, "town must have asphalt highway");

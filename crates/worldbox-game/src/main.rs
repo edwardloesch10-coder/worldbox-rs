@@ -1,11 +1,17 @@
 mod ambient;
 mod buildings;
 mod chat;
+mod coast;
+mod coast_life;
 mod critters;
 mod dragons;
 mod input;
 mod local;
 mod camp;
+mod camp_left;
+mod summer_camp;
+mod casino;
+mod ski;
 mod nephilim;
 mod persist;
 mod pixel_art;
@@ -183,6 +189,8 @@ fn main() {
                 .set(ImagePlugin::default_nearest()),
         )
         .init_resource::<SandboxRes>()
+        .init_resource::<coast::CoastScene>()
+        .init_resource::<summer_camp::SummerScene>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<persist::PersistRes>()
         .init_resource::<local::LocalTown>()
@@ -253,8 +261,28 @@ fn main() {
                     dragons::sync_dragon_sprites,
                     critters::spawn_critters,
                     critters::animate_critters,
-                    (nephilim::sync_crater, camp::sync_camp).chain(),
-                    (nephilim::animate_nephilim, camp::drift_mist).chain(),
+                    (
+                        nephilim::sync_crater,
+                        camp::sync_camp,
+                        casino::sync_casino,
+                        ski::sync_ski,
+                        ski::paint_mountain,
+                        coast::sync_coast,
+                        coast::paint_coast,
+                        summer_camp::sync_summer,
+                        summer_camp::paint_summer,
+                    )
+                        .chain(),
+                    (
+                        nephilim::animate_nephilim,
+                        camp::drift_mist,
+                        casino::animate_casino,
+                        ski::animate_ski,
+                        coast::move_the_sea,
+                        coast_life::live_on_the_coast,
+                        summer_camp::stir_the_camp,
+                    )
+                        .chain(),
                     render::draw_effects_and_gizmos,
                     quest::sync_quest_marker,
                 )

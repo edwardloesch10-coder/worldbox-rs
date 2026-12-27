@@ -4,11 +4,17 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::village::logging_town::COMPANY as LOGGING_COMPANY;
+use worldbox_core::village::{casino_town, coast, logging_town, ski_resort, summer_camp};
 use worldbox_core::{BuildingKind, WORLD_H, WORLD_W};
 
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::SandboxRes;
+
+/// Does whoever put a building up have a scene of their own, with its own lights and smoke? Such
+/// buildings stand among the things in it, so they are sorted with them.
+pub fn has_a_scene(creator: &str) -> bool {
+    [logging_town::COMPANY, casino_town::OWNER, ski_resort::COMPANY, coast::KEEPERS, summer_camp::CAMP_NAME].contains(&creator)
+}
 
 #[derive(Resource)]
 pub struct BuildingSpriteBank {
@@ -1082,9 +1088,9 @@ pub fn sync_custom_structures(
         let (center, target_size) = custom_structure_world_bounds(cs, is_open);
         let target_z = if is_open {
             2.55
-        } else if cs.creator == LOGGING_COMPANY {
-            // The logging town's ruins stand among the trees and the giants, in front of what is
-            // north of them and behind what is south.
+        } else if has_a_scene(&cs.creator) {
+            // These stand among the trees, the palms and the giants, in front of what is north of
+            // them and behind what is south.
             2.0 + ((cs.y + 1) as f32 / WORLD_H as f32) * 0.5
         } else {
             1.65 + (cs.y as f32 / WORLD_H as f32) * 0.5
@@ -1209,7 +1215,7 @@ pub fn sync_custom_structures(
                     let pill_w = (char_count * 3.8 + 8.0).max(24.0);
                     let label_y = target_size.y * 0.5 + 6.5;
                     // Over the giants' heads as well, in the logging town.
-                    let lift = if cs.creator == LOGGING_COMPANY { 0.48 } else { 0.05 };
+                    let lift = if has_a_scene(&cs.creator) { 0.48 } else { 0.05 };
                     parent.spawn((
                         Sprite {
                             color: Color::srgba(0.11, 0.12, 0.15, 0.80),
@@ -1834,10 +1840,25 @@ pub fn sync_world_fx(
     }
 }
 
-/// Towering Northern California coast redwood sprite bank (3 shared variants -> 21x56 world units).
+/// Towering Northern California coast redwoods (3 shared variants -> 21x56 world units), and firs
+/// under snow for the ski resort's mountain. Each kind is one picture with all its trees side by
+/// side, and where each of them is in it, so a whole forest is drawn in one go.
 #[derive(Resource)]
 pub struct TreeSpriteBank {
-    pub variants: Vec<Handle<Image>>,
+    pub redwoods: (Handle<Image>, Vec<Rect>),
+    pub firs: (Handle<Image>, Vec<Rect>),
+}
+
+/// How a place's trees stand.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub enum Stand {
+    /// Evenly, as round the town.
+    #[default]
+    Rows,
+    /// As they grew: in the Nephilim Forest, round the summer camp and along the coast.
+    Wild,
+    /// The ski resort's firs.
+    Firs,
 }
 
 #[derive(Component)]
@@ -1851,18 +1872,40 @@ pub struct TreeSway {
 pub struct TreeVisualPool {
     pub map: HashMap<(usize, usize), Entity>,
     pub last_terrain_revision: u64,
-    /// The trees shown are the Nephilim Forest, which stand differently.
-    pub deep_woods: bool,
+    /// How the trees shown stand.
+    pub stand: Stand,
+}
+
+/// Sets pictures side by side in one, a little apart, and says where each of them is.
+fn side_by_side(images: &mut Assets<Image>, pictures: &[(usize, usize, Vec<u8>)]) -> (Handle<Image>, Vec<Rect>) {
+    let (w, h) = (pictures.iter().map(|p| p.0 + 2).sum::<usize>(), pictures.iter().map(|p| p.1).max().unwrap_or(1));
+    let (mut raw, mut at, mut x) = (vec![0u8; w * h * 4], Vec::new(), 0);
+    for (pw, ph, pixels) in pictures {
+        for (row, line) in pixels.chunks_exact(pw * 4).enumerate() {
+            let i = (row * w + x) * 4;
+            raw[i..i + pw * 4].copy_from_slice(line);
+        }
+        at.push(Rect::new(x as f32, 0.0, (x + pw) as f32, *ph as f32));
+        x += pw + 2;
+    }
+    (crate::nephilim::image_of(images, w, h, raw), at)
 }
 
 pub fn setup_tree_sprites(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let variants = (0..worldbox_core::redwood::REDWOOD_VARIANTS)
+    let redwoods: Vec<_> = (0..worldbox_core::redwood::REDWOOD_VARIANTS)
         .map(|v| {
             let (w, h, px) = worldbox_core::redwood::redwood_rgba(v);
-            make_rgba_image(&mut images, w, h, px)
+            (w, h, px.into_iter().flatten().collect())
         })
         .collect();
-    commands.insert_resource(TreeSpriteBank { variants });
+    let firs: Vec<_> = (0..crate::ski::FIRS)
+        .map(|v| {
+            let s = crate::ski::draw_fir(v);
+            (s.w, s.h, s.finish())
+        })
+        .collect();
+    let (redwoods, firs) = (side_by_side(&mut images, &redwoods), side_by_side(&mut images, &firs));
+    commands.insert_resource(TreeSpriteBank { redwoods, firs });
 }
 
 /// Renders towering coast redwoods (21x56 world units) across `TileKind::Forest` tiles
@@ -1874,16 +1917,19 @@ pub fn sync_tree_sprites(
     mut pool: ResMut<TreeVisualPool>,
 ) {
     let world = &sandbox.world;
-    let deep_woods = crate::nephilim::in_deep_woods().is_some();
-    if !pool.map.is_empty()
-        && pool.last_terrain_revision == sandbox.terrain_revision
-        && pool.deep_woods == deep_woods
-    {
+    let stand = if ski_resort::quarter_of(world).is_some() {
+        Stand::Firs
+    } else if crate::nephilim::in_deep_woods().is_some() || summer_camp::is_camp(world) || coast::stretch_of(world).is_some() {
+        Stand::Wild
+    } else {
+        Stand::Rows
+    };
+    if !pool.map.is_empty() && pool.last_terrain_revision == sandbox.terrain_revision && pool.stand == stand {
         return;
     }
     pool.last_terrain_revision = sandbox.terrain_revision;
-    if pool.deep_woods != deep_woods {
-        pool.deep_woods = deep_woods;
+    if pool.stand != stand {
+        pool.stand = stand;
         for (_, e) in pool.map.drain() {
             commands.entity(e).despawn_recursive();
         }
@@ -1912,17 +1958,15 @@ pub fn sync_tree_sprites(
             continue;
         }
         let hash = (gx.wrapping_mul(374_761_393)) ^ (gy.wrapping_mul(668_265_263));
-        let variant =
-            worldbox_core::redwood::redwood_variant_for_tile(gx, gy) % bank.variants.len();
+        let part = |shift: u32| (hash.wrapping_mul(0x9E37_79B1) >> shift & 0xFF) as f32 / 255.0 - 0.5;
         // Gentle sub-pixel jitter (<= 0.5 world units) so trees stay organic yet never overlap
         let jitter_x = (((hash >> 4) % 3) as f32 - 1.0) * 0.5;
         let jitter_y = (((hash >> 8) % 3) as f32 - 1.0) * 0.5;
-        // In the deep woods they stand as they grew, not in rows: every other row set over by half
+        // In the wild they stand as they grew, not in rows: every other row set over by half
         // a gap, each tree well off its spot, big and small together, so the crowns close over.
         // By a glade or a way they keep nearer their own tile.
         let (mut off, mut size) = (Vec2::new(jitter_x, jitter_y), 1.0);
-        if deep_woods {
-            let part = |shift: u32| (hash.wrapping_mul(0x9E37_79B1) >> shift & 0xFF) as f32 / 255.0 - 0.5;
+        if stand == Stand::Wild {
             let inside = (gy.saturating_sub(2)..=(gy + 2).min(WORLD_H - 1)).all(|y| {
                 (gx.saturating_sub(2)..=(gx + 2).min(WORLD_W - 1)).all(|x| world.tile(x, y) == worldbox_core::TileKind::Forest)
             });
@@ -1931,16 +1975,26 @@ pub fn sync_tree_sprites(
             off = Vec2::new(over + part(6) * 9.0, part(14) * 11.0) * loose;
             size = 1.12 + part(20) * 0.36;
         }
+        let ((picture, at), mut which) = (&bank.redwoods, worldbox_core::redwood::redwood_variant_for_tile(gx, gy));
+        let (mut picture, mut at, mut tree_w, mut tree_h) = (picture, at, TREE_W, TREE_H);
+        if stand == Stand::Firs {
+            off = Vec2::new(part(6) * 7.0, part(14) * 7.0);
+            (picture, at) = (&bank.firs.0, &bank.firs.1);
+            which = hash >> 5;
+            (tree_w, tree_h) = crate::ski::FIR_SIZE;
+            size = 0.92 + part(20) * 0.4;
+        }
         let base = tile_to_world_pos(gx as f32 + 0.5, gy as f32 + 0.5);
-        let center = base + Vec2::new(off.x, TREE_H * size * 0.43 + off.y);
+        let center = base + Vec2::new(off.x, tree_h * size * 0.43 + off.y);
         // Same Y-sort Z band as human units so characters walk naturally in front of & behind trees
         let z = 2.0 + ((gy as f32 - off.y / 10.0) / WORLD_H as f32) * 0.5;
         let phase = ((hash & 0xFFFF) as f32 / 65535.0) * std::f32::consts::TAU;
         let e = commands
             .spawn((
                 Sprite {
-                    image: bank.variants[variant].clone(),
-                    custom_size: Some(Vec2::new(TREE_W, TREE_H) * size),
+                    image: picture.clone(),
+                    rect: Some(at[which % at.len()]),
+                    custom_size: Some(Vec2::new(tree_w, tree_h) * size),
                     ..default()
                 },
                 Transform::from_xyz(center.x, center.y, z),

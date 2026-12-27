@@ -39,6 +39,10 @@
     .world.here .label { fill: #f2c94c; }
     .road { fill: none; stroke-linejoin: round; }
     .label.end { font-weight: 500; fill: #9aa0ab; font-size: 8px; }
+    .world.coast .frame { stroke: #6fb3cc; }
+    .world.coast:hover .frame { stroke: #e8e2cf; }
+    .world.coast.here .frame { stroke: #f2c94c; }
+    .ocean { font: italic 600 26px Georgia, 'Times New Roman', serif; letter-spacing: 34px; fill: #8fc4da; }
     .zoom { display: inline-flex; gap: 6px; }
     svg { cursor: grab; touch-action: none; }
     svg.dragging, svg.dragging .world { cursor: grabbing; }
@@ -118,7 +122,7 @@
 
       function draw(layout) {
         // The grid of worlds and the ways between them (crates/worldbox-core/src/village/ways.rs).
-        const W = layout.tiles_w, H = layout.tiles_h, R = layout.radius, G = 26;
+        const W = layout.tiles_w, H = layout.tiles_h, G = 26;
         const slugs = new Set(layout.spots.filter((s) => s.slug).map((s) => s.slug));
         const join = here.lastIndexOf("__");
         const isArea = join > 0 && slugs.has(here.slice(join + 2));
@@ -140,9 +144,11 @@
         };
         main.innerHTML = "";
         const pad = 70;
+        const allCols = layout.spots.map((s) => s.col), allRows = layout.spots.map((s) => s.row);
+        const c0 = Math.min(...allCols), c1 = Math.max(...allCols), r0 = Math.min(...allRows), r1 = Math.max(...allRows);
         const full = {
-          x: ox(-R) - pad, y: oy(-R) - pad + 10,
-          w: (2 * R + 1) * W + 2 * R * G + 2 * pad, h: (2 * R + 1) * H + 2 * R * G + 2 * pad - 10,
+          x: ox(c0) - pad, y: oy(r0) - pad + 10,
+          w: ox(c1) + W - ox(c0) + 2 * pad, h: oy(r1) + H - oy(r0) + 2 * pad - 10,
         };
         let view = { ...full };
         const svg = el("svg", { preserveAspectRatio: "xMidYMid meet" }, main);
@@ -165,10 +171,12 @@
             road(`M ${x} ${oy(ar) + H - 1} V ${oy(br) + 1}`, w.road);
           }
         }
-        // The highway goes on past the last world in the west; in the east it ends in the forest.
-        const hy = layout.highway_row + 1;
-        road(`M ${ox(-R) + 1} ${hy} H ${ox(-R) - 46}`, true);
-        el("text", { class: "label end", x: ox(-R) - 8, y: hy - 6, "text-anchor": "end" }, svg).textContent = "← to the coast";
+        // The highway goes on past the last world at both ends.
+        const hy = layout.highway_row + 1, xW = ox(c0), xE = ox(c1) + W;
+        road(`M ${xW + 1} ${hy} H ${xW - 46}`, true);
+        el("text", { class: "label end", x: xW - 8, y: hy - 6, "text-anchor": "end" }, svg).textContent = "← to the Bay";
+        road(`M ${xE - 1} ${hy} H ${xE + 46}`, true);
+        el("text", { class: "label end", x: xE + 8, y: hy - 6 }, svg).textContent = "to the Sierra →";
 
         // The Nephilim Forest: a dark ground behind its worlds, and its name over the top.
         const forest = layout.spots.filter((s) => s.forest);
@@ -181,6 +189,43 @@
             width: ox(Math.max(...cols)) + W + m - x0, height: oy(Math.max(...rows)) + H + m - y0,
           });
           svg.insertBefore(bg, svg.firstChild);
+        }
+        // Cold Crown: one mountain under four worlds.
+        const resort = layout.spots.filter((s) => s.resort);
+        if (resort.length) {
+          const cols = resort.map((s) => s.col), rows = resort.map((s) => s.row);
+          const m = 8, x0 = ox(Math.min(...cols)) - m, y0 = oy(Math.min(...rows)) - m - 8;
+          const bg = el("rect", {
+            x: x0, y: y0, rx: 5, fill: "#22344d", stroke: "#a9cdf2", "stroke-width": 1.4,
+            width: ox(Math.max(...cols)) + W + m - x0, height: oy(Math.max(...rows)) + H + m - y0,
+          });
+          svg.insertBefore(bg, svg.firstChild);
+        }
+
+        // The ocean, all along the foot of the map: it fills the gaps between the worlds on the coast
+        // up to where the sea comes in each, and goes on past them.
+        const coast = layout.spots.filter((s) => s.sea).sort((a, b) => a.col - b.col);
+        if (coast.length) {
+          const far = 6000, first = coast[0], last = coast[coast.length - 1];
+          const line = (down) => [
+            [ox(first.col) - far, oy(first.row) + first.sea[0] + down],
+            ...coast.flatMap((s) => [[ox(s.col), oy(s.row) + s.sea[0] + down], [ox(s.col) + W, oy(s.row) + s.sea[1] + down]]),
+            [ox(last.col) + W + far, oy(last.row) + last.sea[1] + down],
+          ].map(([x, y]) => `${x} ${y}`).join(" L ");
+          const foot = oy(last.row) + H + far;
+          const sea = el("g", {});
+          for (const [down, fill] of [[0, "#dee8e4"], [1.2, "#54989f"], [3, "#2c6c8e"], [12, "#20527a"]]) {
+            el("path", { d: `M ${line(down)} V ${foot} H ${ox(first.col) - far} Z`, fill }, sea);
+          }
+          // Its name, and waves clear of it.
+          const top = oy(last.row) + H, mid = (ox(first.col) + ox(last.col) + W) / 2;
+          for (let k = 0; k < 90; k++) {
+            const x = ox(first.col) - 300 + ((k * 397) % 2500), y = top + 14 + ((k * 71) % 260);
+            if (y > top + 18 && y < top + 58 && Math.abs(x + 8 - mid) < 330) continue;
+            el("path", { d: `M ${x} ${y} q 4 -4 8 0 t 8 0`, fill: "none", stroke: "#4b86a6", "stroke-width": 1, opacity: 0.7 }, sea);
+          }
+          el("text", { class: "ocean", x: mid, y: top + 44, "text-anchor": "middle" }, sea).textContent = layout.ocean;
+          svg.insertBefore(sea, svg.firstChild);
         }
 
         // A line at the foot of the map for a few seconds.
@@ -204,19 +249,20 @@
           const isTown = !spot.slug;
           // Places with one way in are walked into, not jumped to (but for the forest, once inside).
           const walkIn = spot.way_in && id !== here && !(spot.forest && iAmInForest);
-          const g = el("g", { class: `world${id === here ? " here" : ""}${isTown ? " town" : ""}` }, svg);
+          const g = el("g", { class: `world${id === here ? " here" : ""}${isTown ? " town" : ""}${spot.sea ? " coast" : ""}` }, svg);
           const img = el("image", { x, y, width: W, height: H }, g);
           images.push({ img, id, col: spot.col, row: spot.row });
           el("rect", { class: "frame", x, y, width: W, height: H, rx: 1.5 }, g);
           const label = el("text", { class: "label", x: x + 3, y: y - 5 }, g);
-          label.textContent = isTown ? `${town} (town)` : spot.forest ? `${spot.name} · ${spot.forest}` : spot.name;
+          const part = spot.forest || spot.resort;
+          label.textContent = isTown ? `${town} (town)` : part ? `${spot.name} · ${part}` : spot.camp || spot.name;
           if (id === here) {
             const t = el("tspan", { class: "note", dx: 6 }, label);
             t.textContent = "you are here";
           }
           el("title", {}, g).textContent = walkIn
             ? `${spot.name}${spot.forest ? `, in the ${spot.forest}` : ""}. Only one way in: ${spot.way_in}.`
-            : `Go to ${isTown ? "the town" : spot.name}`;
+            : `Go to ${isTown ? "the town" : spot.camp || spot.name}${spot.sea ? ", on the coast" : ""}`;
           g.addEventListener("click", () => {
             if (dragged) return;
             if (walkIn) {
@@ -379,7 +425,9 @@
         if (me) {
           const rx = ox(me.col) + W / 2, ry = oy(me.row) + H / 2;
           const w = 3 * W + 2 * G + 40, h = 3 * H + 2 * G + 50;
-          view = { x: rx - w / 2, y: ry - h / 2 - 6, w, h };
+          // In a corner of the map, no further over the edge than Fit goes.
+          const within = (v, lo, size, max) => Math.min(Math.max(v, lo), lo + max - size);
+          view = { x: within(rx - w / 2, full.x, w, full.w), y: within(ry - h / 2 - 6, full.y, h, full.h), w, h };
           setView();
         }
       }

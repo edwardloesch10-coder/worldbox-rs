@@ -13,9 +13,13 @@ use crate::world::PlaneGrid;
 
 mod canvas;
 mod furniture;
+mod rooms_camp;
+mod rooms_casino;
 mod rooms_civic;
+mod rooms_coast;
 mod rooms_downtown;
 mod rooms_homes;
+mod rooms_resort;
 mod rooms_ruins;
 
 pub use canvas::{INTERIOR_H, INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W};
@@ -53,6 +57,39 @@ fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
         "bunkhouse no. 2" => rooms_ruins::build_burned_bunkhouse(render_pixels),
         "cookhouse" => rooms_ruins::build_cookhouse(render_pixels),
         "engine shed" => rooms_ruins::build_engine_shed(render_pixels),
+        // Lucky Bend, the casino town in River Bend.
+        "golden bear casino" => rooms_casino::build_golden_bear(render_pixels),
+        "royal flush hotel" => rooms_casino::build_hotel(render_pixels),
+        "i do chapel" => rooms_casino::build_chapel(render_pixels),
+        "starlight theater" => rooms_casino::build_theater(render_pixels),
+        "high roller poker club" => rooms_casino::build_club(render_pixels),
+        "all-night buffet" => rooms_casino::build_buffet(render_pixels),
+        "last chance pawn" => rooms_casino::build_pawn(render_pixels),
+        "lucky otter riverboat" => rooms_casino::build_riverboat(render_pixels),
+        // Cold Crown, the ski resort.
+        "cold crown lodge" => rooms_resort::build_lodge(render_pixels),
+        "frosted mug" => rooms_resort::build_mug(render_pixels),
+        "ski rental shop" => rooms_resort::build_rental(render_pixels),
+        "gondola station" => rooms_resort::build_gondola(render_pixels),
+        "ski patrol hut" => rooms_resort::build_patrol(render_pixels),
+        "snowcat garage" => rooms_resort::build_garage(render_pixels),
+        "cold crown mine" => rooms_resort::build_mine(render_pixels),
+        "midway grill" => rooms_resort::build_grill(render_pixels),
+        "buried chalet" => rooms_resort::build_chalet(render_pixels),
+        "summit hut" => rooms_resort::build_summit(render_pixels),
+        // The keeper's house by the lighthouse on North Ridge.
+        "lighthouse keeper's house" => rooms_coast::build_keepers_house(render_pixels),
+        // Camp Frost Hollow, the abandoned summer camp.
+        "mess hall" => rooms_camp::build_mess_hall(render_pixels),
+        "camp office" => rooms_camp::build_camp_office(render_pixels),
+        "infirmary" => rooms_camp::build_infirmary(render_pixels),
+        "camp canteen" => rooms_camp::build_canteen(render_pixels),
+        "craft hut" => rooms_camp::build_craft_hut(render_pixels),
+        "owl cabin" => rooms_camp::build_owl_cabin(render_pixels),
+        "fox cabin" => rooms_camp::build_fox_cabin(render_pixels),
+        "bear cabin" => rooms_camp::build_bear_cabin(render_pixels),
+        "otter cabin" => rooms_camp::build_otter_cabin(render_pixels),
+        "boathouse" => rooms_camp::build_boathouse(render_pixels),
         _ => return None,
     };
     Some(room)
@@ -91,6 +128,35 @@ fn canonical_key(name: &str) -> &'static str {
         "bunkhouse no. 2" => "bunkhouse no. 2",
         "cookhouse" => "cookhouse",
         "engine shed" => "engine shed",
+        "golden bear casino" => "golden bear casino",
+        "royal flush hotel" => "royal flush hotel",
+        "i do chapel" => "i do chapel",
+        "starlight theater" => "starlight theater",
+        "high roller poker club" => "high roller poker club",
+        "all-night buffet" => "all-night buffet",
+        "last chance pawn" => "last chance pawn",
+        "lucky otter riverboat" => "lucky otter riverboat",
+        "cold crown lodge" => "cold crown lodge",
+        "frosted mug" => "frosted mug",
+        "ski rental shop" => "ski rental shop",
+        "gondola station" => "gondola station",
+        "ski patrol hut" => "ski patrol hut",
+        "snowcat garage" => "snowcat garage",
+        "cold crown mine" => "cold crown mine",
+        "midway grill" => "midway grill",
+        "buried chalet" => "buried chalet",
+        "summit hut" => "summit hut",
+        "lighthouse keeper's house" => "lighthouse keeper's house",
+        "mess hall" => "mess hall",
+        "camp office" => "camp office",
+        "infirmary" => "infirmary",
+        "camp canteen" => "camp canteen",
+        "craft hut" => "craft hut",
+        "owl cabin" => "owl cabin",
+        "fox cabin" => "fox cabin",
+        "bear cabin" => "bear cabin",
+        "otter cabin" => "otter cabin",
+        "boathouse" => "boathouse",
         _ => "",
     }
 }
@@ -110,7 +176,7 @@ pub fn render_village_interior(name: &str) -> Option<(usize, usize, Vec<[u8; 4]>
 pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
     static PLANES: OnceLock<HashMap<&'static str, PlaneGrid>> = OnceLock::new();
     let map = PLANES.get_or_init(|| {
-        const KEYS: [&str; 30] = [
+        const KEYS: [&str; 59] = [
             "redwood coffee",
             "general store",
             "loggers bar",
@@ -141,6 +207,35 @@ pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
             "bunkhouse no. 2",
             "cookhouse",
             "engine shed",
+            "golden bear casino",
+            "royal flush hotel",
+            "i do chapel",
+            "starlight theater",
+            "high roller poker club",
+            "all-night buffet",
+            "last chance pawn",
+            "lucky otter riverboat",
+            "cold crown lodge",
+            "frosted mug",
+            "ski rental shop",
+            "gondola station",
+            "ski patrol hut",
+            "snowcat garage",
+            "cold crown mine",
+            "midway grill",
+            "buried chalet",
+            "summit hut",
+            "lighthouse keeper's house",
+            "mess hall",
+            "camp office",
+            "infirmary",
+            "camp canteen",
+            "craft hut",
+            "owl cabin",
+            "fox cabin",
+            "bear cabin",
+            "otter cabin",
+            "boathouse",
         ];
         let mut m = HashMap::with_capacity(KEYS.len());
         for k in KEYS {
@@ -191,6 +286,56 @@ pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)]
         "bunkhouse no. 2" => &rooms_ruins::BURNED_SPOTS,
         "cookhouse" => &rooms_ruins::COOKHOUSE_SPOTS,
         "engine shed" => &rooms_ruins::ENGINE_SHED_SPOTS,
+        "golden bear casino" => &rooms_casino::GOLDEN_BEAR_SPOTS,
+        "royal flush hotel" => &rooms_casino::HOTEL_SPOTS,
+        "i do chapel" => &rooms_casino::CHAPEL_SPOTS,
+        "starlight theater" => &rooms_casino::THEATER_SPOTS,
+        "high roller poker club" => &rooms_casino::CLUB_SPOTS,
+        "all-night buffet" => &rooms_casino::BUFFET_SPOTS,
+        "last chance pawn" => &rooms_casino::PAWN_SPOTS,
+        "lucky otter riverboat" => &rooms_casino::RIVERBOAT_SPOTS,
+        "cold crown lodge" => &rooms_resort::LODGE_SPOTS,
+        "frosted mug" => &rooms_resort::MUG_SPOTS,
+        "ski rental shop" => &rooms_resort::RENTAL_SPOTS,
+        "gondola station" => &rooms_resort::GONDOLA_SPOTS,
+        "ski patrol hut" => &rooms_resort::PATROL_SPOTS,
+        "snowcat garage" => &rooms_resort::GARAGE_SPOTS,
+        "cold crown mine" => &rooms_resort::MINE_SPOTS,
+        "midway grill" => &rooms_resort::GRILL_SPOTS,
+        "buried chalet" => &rooms_resort::CHALET_SPOTS,
+        "summit hut" => &rooms_resort::SUMMIT_SPOTS,
+        "lighthouse keeper's house" => &rooms_coast::KEEPERS_SPOTS,
+        "mess hall" => &rooms_camp::MESS_SPOTS,
+        "camp office" => &rooms_camp::OFFICE_SPOTS,
+        "infirmary" => &rooms_camp::INFIRMARY_SPOTS,
+        "camp canteen" => &rooms_camp::CANTEEN_SPOTS,
+        "craft hut" => &rooms_camp::CRAFT_SPOTS,
+        "owl cabin" => &rooms_camp::OWL_SPOTS,
+        "fox cabin" => &rooms_camp::FOX_SPOTS,
+        "bear cabin" => &rooms_camp::BEAR_SPOTS,
+        "otter cabin" => &rooms_camp::OTTER_SPOTS,
+        "boathouse" => &rooms_camp::BOAT_SPOTS,
+        _ => &[],
+    }
+}
+
+/// The slot machines in this building: the top left tile of each.
+pub fn casino_slots(name: &str) -> Vec<(isize, isize)> {
+    build_by_key(canonical_key(name), false).map(|r| r.slots).unwrap_or_default()
+}
+
+/// Who works in this building: which of the staff (`resident_art::staff`), and the tile they stand
+/// at. Only the casino town's buildings have such people.
+pub fn casino_people(name: &str) -> &'static [(usize, isize, isize)] {
+    match canonical_key(name) {
+        "golden bear casino" => &rooms_casino::GOLDEN_BEAR_PEOPLE,
+        "royal flush hotel" => &rooms_casino::HOTEL_PEOPLE,
+        "i do chapel" => &rooms_casino::CHAPEL_PEOPLE,
+        "starlight theater" => &rooms_casino::THEATER_PEOPLE,
+        "high roller poker club" => &rooms_casino::CLUB_PEOPLE,
+        "all-night buffet" => &rooms_casino::BUFFET_PEOPLE,
+        "last chance pawn" => &rooms_casino::PAWN_PEOPLE,
+        "lucky otter riverboat" => &rooms_casino::RIVERBOAT_PEOPLE,
         _ => &[],
     }
 }
@@ -200,6 +345,22 @@ mod tests {
     use super::*;
     use crate::world::CellState;
     use std::collections::VecDeque;
+
+    #[test]
+    fn the_casino_towns_people_have_room_to_stand() {
+        let mut bad = Vec::new();
+        for cs in ["Golden Bear Casino", "Royal Flush Hotel", "I Do Chapel", "Starlight Theater", "High Roller Poker Club", "All-Night Buffet", "Last Chance Pawn", "Lucky Otter Riverboat"] {
+            let plane = village_interior_plane(cs).unwrap();
+            assert!(casino_people(cs).len() >= 4, "{cs} is empty");
+            for &(kind, x, y) in casino_people(cs) {
+                assert!(kind < crate::village::resident_art::STAFF);
+                if plane.cells[y as usize * plane.width + x as usize] != CellState::Ground {
+                    bad.push((cs, kind, x, y));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "in the furniture: {bad:#?}");
+    }
 
     #[test]
     fn all_village_and_ruin_interiors_are_hires_multi_room_and_fully_reachable() {
@@ -232,6 +393,35 @@ mod tests {
             "Bunkhouse No. 2",
             "Cookhouse",
             "Engine Shed",
+            "Golden Bear Casino",
+            "Royal Flush Hotel",
+            "I Do Chapel",
+            "Starlight Theater",
+            "High Roller Poker Club",
+            "All-Night Buffet",
+            "Last Chance Pawn",
+            "Lucky Otter Riverboat",
+            "Cold Crown Lodge",
+            "Frosted Mug",
+            "Ski Rental Shop",
+            "Gondola Station",
+            "Ski Patrol Hut",
+            "Snowcat Garage",
+            "Cold Crown Mine",
+            "Midway Grill",
+            "Buried Chalet",
+            "Summit Hut",
+            "Lighthouse Keeper's House",
+            "Mess Hall",
+            "Camp Office",
+            "Infirmary",
+            "Camp Canteen",
+            "Craft Hut",
+            "Owl Cabin",
+            "Fox Cabin",
+            "Bear Cabin",
+            "Otter Cabin",
+            "Boathouse",
         ];
 
         for name in buildings {

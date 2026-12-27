@@ -7,13 +7,22 @@
 //! town park, elementary school, steepled church, ball field and three houses (Lurve Mansion,
 //! Yellow Cottage, Ranch House). Stocked with crisp 16x16 interactive items on walkable Ground cells.
 
+mod camp_art;
+mod casino_art;
+pub mod casino_town;
+pub mod coast;
+mod coast_art;
 pub mod crater;
 pub mod deep_woods;
 mod logging_art;
 pub mod logging_town;
+mod ski_art;
+pub mod ski_mountain;
+pub mod ski_resort;
 pub mod decor;
-mod resident_art;
+pub mod resident_art;
 pub mod residents;
+pub mod summer_camp;
 mod town_extras;
 use town_extras as te;
 pub mod ways;
@@ -28,6 +37,14 @@ struct Canvas {
     h: usize,
     palette: Vec<&'static str>,
     px: Vec<u8>,
+}
+
+/// The dots of `s` in the sign font, and how many wide it is: for writing on walls indoors.
+pub fn sign_dots(s: &str) -> (Vec<(isize, isize)>, isize) {
+    let w = Canvas::text_width(s);
+    let mut c = Canvas::new(w as usize, 5, &[]);
+    c.text(0, 0, s, 1);
+    ((0..5).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| c.px[(y * w + x) as usize] != 0).collect(), w)
 }
 
 impl Canvas {
@@ -186,6 +203,7 @@ impl Canvas {
             'G' => (3, [0b011, 0b100, 0b101, 0b101, 0b011]),
             'H' => (3, [0b101, 0b101, 0b111, 0b101, 0b101]),
             'I' => (1, [0b1, 0b1, 0b1, 0b1, 0b1]),
+            'J' => (3, [0b001, 0b001, 0b001, 0b101, 0b010]),
             'K' => (3, [0b101, 0b101, 0b110, 0b101, 0b101]),
             'L' => (3, [0b100, 0b100, 0b100, 0b100, 0b111]),
             'M' => (5, [0b10001, 0b11011, 0b10101, 0b10001, 0b10001]),
@@ -197,8 +215,11 @@ impl Canvas {
             'S' => (3, [0b011, 0b100, 0b010, 0b001, 0b110]),
             'T' => (3, [0b111, 0b010, 0b010, 0b010, 0b010]),
             'U' => (3, [0b101, 0b101, 0b101, 0b101, 0b111]),
+            'V' => (3, [0b101, 0b101, 0b101, 0b101, 0b010]),
             'W' => (5, [0b10001, 0b10001, 0b10101, 0b10101, 0b01010]),
+            'X' => (3, [0b101, 0b101, 0b010, 0b101, 0b101]),
             'Y' => (3, [0b101, 0b101, 0b010, 0b010, 0b010]),
+            'Z' => (3, [0b111, 0b001, 0b010, 0b100, 0b111]),
             '2' => (3, [0b111, 0b001, 0b111, 0b100, 0b111]),
             '3' => (3, [0b111, 0b001, 0b011, 0b001, 0b111]),
             _ => (2, [0; 5]),
@@ -2205,12 +2226,11 @@ pub fn seed_classic_village(world: &mut World) {
     paint_lane(world, dirt, &[at(17, 6), at(23, 8), at(27, 14), at(32, 20), at(36, 22)], 1.2);
     paint_rect(world, vx - 32, vy - 35, vx - 22, vy - 33, dirt);
     paint_rect(world, vx + 5, vy - 35, vx + 15, vy - 33, dirt);
-    // The east lane's last stretch to the edge of the map (the way to East Meadow), and a
-    // trail from the gun shop round its east side and north to the top edge (to North Ridge).
+    // The east lane's last stretch to the edge of the map (the second way to East Highway).
     paint_walk(world, dirt, &[at(108, 27), at(113, 27)]);
-    paint_walk(world, dirt, &[at(13, -35), at(13, -66), at(9, -66), at(9, -69)]);
-    // The five ways off the map: the highway at both ends and three trails run right off the
-    // edge, each to an empty world of its own (see `ways`).
+    // The ways off the map: the town is the north-west corner of the grid, so they go east (the
+    // highway and the trail past the stadium) and south, each to a world of its own (see `ways`).
+    // The highway's west end runs off the edge too, on out of the country.
     ways::lay_ways_out_of_town(world);
     paint_walk(world, dirt, &[at(-10, 29), at(-10, 32)]);
     paint_rect(world, vx - 17, vy + 33, vx - 4, vy + 34, dirt);

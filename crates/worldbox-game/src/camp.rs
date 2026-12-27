@@ -501,7 +501,7 @@ fn paint_ground(world: &worldbox_core::World) -> (Vec<u8>, usize, usize) {
 }
 
 /// A bank of mist: a long soft shape in a few flat steps, so it sits with the pixel art.
-fn paint_mist(salt: u32) -> (Vec<u8>, usize, usize) {
+pub(crate) fn paint_mist(salt: u32) -> (Vec<u8>, usize, usize) {
     let (w, h) = (150usize, 48usize);
     let mut raw = vec![0u8; w * h * 4];
     for y in 0..h {

@@ -99,7 +99,7 @@ fn left_to_rot(r: &mut HiResRoom, sooty: f32) {
 }
 
 /// A line of round brush strokes from point to point, `r0` thick to `r1`.
-fn stroke(r: &mut HiResRoom, pts: &[(f32, f32)], r0: f32, r1: f32, col: Rgba) {
+pub(super) fn stroke(r: &mut HiResRoom, pts: &[(f32, f32)], r0: f32, r1: f32, col: Rgba) {
     let n = (pts.len() - 1).max(1) as f32;
     for (i, w) in pts.windows(2).enumerate() {
         let len = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
@@ -113,7 +113,7 @@ fn stroke(r: &mut HiResRoom, pts: &[(f32, f32)], r0: f32, r1: f32, col: Rgba) {
 }
 
 /// The same, as something solid: outlined, lit from the upper left.
-fn limb(r: &mut HiResRoom, pts: &[(f32, f32)], r0: f32, r1: f32, col: Rgba) {
+pub(super) fn limb(r: &mut HiResRoom, pts: &[(f32, f32)], r0: f32, r1: f32, col: Rgba) {
     stroke(r, pts, r0 + 2.0, r1 + 2.0, OUT);
     stroke(r, pts, r0, r1, shade(col, -26));
     let up: Vec<_> = pts.iter().map(|p| (p.0 - r0 * 0.18, p.1 - r0 * 0.24)).collect();
@@ -123,7 +123,7 @@ fn limb(r: &mut HiResRoom, pts: &[(f32, f32)], r0: f32, r1: f32, col: Rgba) {
 }
 
 /// A hole broken through the floor, boards splintered round it. Nobody walks here.
-fn floor_hole(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize, eyes: &[(isize, isize)]) {
+pub(super) fn floor_hole(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize, eyes: &[(isize, isize)]) {
     r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -147,7 +147,7 @@ fn floor_hole(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize, eye
     }
 }
 
-fn eyes_in_the_dark(r: &mut HiResRoom, x: isize, y: isize) {
+pub(super) fn eyes_in_the_dark(r: &mut HiResRoom, x: isize, y: isize) {
     if !r.render_pixels {
         return;
     }
@@ -160,7 +160,7 @@ fn eyes_in_the_dark(r: &mut HiResRoom, x: isize, y: isize) {
 }
 
 /// Four gouges, each as long as an arm.
-fn claws(r: &mut HiResRoom, x: isize, y: isize, len: isize) {
+pub(super) fn claws(r: &mut HiResRoom, x: isize, y: isize, len: isize) {
     if !r.render_pixels {
         return;
     }
@@ -172,7 +172,7 @@ fn claws(r: &mut HiResRoom, x: isize, y: isize, len: isize) {
 }
 
 /// Old bones, a skull among them. Walked over.
-fn bones(r: &mut HiResRoom, x: isize, y: isize) {
+pub(super) fn bones(r: &mut HiResRoom, x: isize, y: isize) {
     if !r.render_pixels {
         return;
     }
@@ -199,7 +199,7 @@ fn bones(r: &mut HiResRoom, x: isize, y: isize) {
 }
 
 /// Loose boards fallen from the roof. Walked over.
-fn fallen_boards(r: &mut HiResRoom, x: isize, y: isize, salt: usize) {
+pub(super) fn fallen_boards(r: &mut HiResRoom, x: isize, y: isize, salt: usize) {
     if !r.render_pixels {
         return;
     }
@@ -249,7 +249,7 @@ fn breach(r: &mut HiResRoom, tx: isize, tw: isize) {
 }
 
 /// Shelves with most of what was on them gone.
-fn swept_bare(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
+pub(super) fn swept_bare(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
     if !r.render_pixels {
         return;
     }
@@ -263,7 +263,7 @@ fn swept_bare(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize) {
 }
 
 /// A bed of torn hides, brush and splintered beams.
-fn nest(r: &mut HiResRoom, cx: f32, cy: f32, rx: f32, ry: f32) {
+pub(super) fn nest(r: &mut HiResRoom, cx: f32, cy: f32, rx: f32, ry: f32) {
     if !r.render_pixels {
         return;
     }
@@ -288,7 +288,7 @@ fn nest(r: &mut HiResRoom, cx: f32, cy: f32, rx: f32, ry: f32) {
 
 /// One of the Nephilim asleep on its back, seen from above, its middle at (cx, cy): eleven tiles
 /// from hair to heel. `turned` puts its head at the right; `watching` has its eyes open.
-fn sleeper(r: &mut HiResRoom, cx: isize, cy: isize, turned: bool, watching: bool) {
+pub(super) fn sleeper(r: &mut HiResRoom, cx: isize, cy: isize, turned: bool, watching: bool) {
     r.mark_tiles((cx - 80) / 16, (cy - 34) / 16, 9, 4, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -382,7 +382,7 @@ fn sleeper(r: &mut HiResRoom, cx: isize, cy: isize, turned: bool, watching: bool
 }
 
 /// Everything a little darker away from the middle, so the corners are not to be trusted.
-fn gloom(r: &mut HiResRoom) {
+pub(super) fn gloom(r: &mut HiResRoom) {
     if !r.render_pixels {
         return;
     }
@@ -458,7 +458,7 @@ fn saw_blade(r: &mut HiResRoom, cx: f32, cy: f32, rad: f32) {
     r.ellipse_px(cx, cy, 5.0, 5.0, OUT);
 }
 
-fn rails_h(r: &mut HiResRoom, tx0: isize, tx1: isize, ty: isize) {
+pub(super) fn rails_h(r: &mut HiResRoom, tx0: isize, tx1: isize, ty: isize) {
     if !r.render_pixels {
         return;
     }
@@ -493,7 +493,7 @@ fn rails_v(r: &mut HiResRoom, tx: isize, ty0: isize, ty1: isize) {
 }
 
 /// Sawdust, or ash, or standing water, lying on the floor in a ragged pool.
-fn pool(r: &mut HiResRoom, cx: f32, cy: f32, rx: f32, ry: f32, col: Rgba) {
+pub(super) fn pool(r: &mut HiResRoom, cx: f32, cy: f32, rx: f32, ry: f32, col: Rgba) {
     if !r.render_pixels {
         return;
     }

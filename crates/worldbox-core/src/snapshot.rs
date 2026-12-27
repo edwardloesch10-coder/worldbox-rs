@@ -2034,6 +2034,7 @@ fn tile_from_u8(v: u8) -> TileKind {
         38 => TileKind::CraterRim,
         39 => TileKind::CraterFloor,
         40 => TileKind::Abyss,
+        41 => TileKind::Snow,
         v => TileKind::DECOR
             .iter()
             .copied()
