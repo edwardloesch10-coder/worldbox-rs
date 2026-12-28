@@ -14,19 +14,55 @@
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-  // Where the game server is: ?api= if given, else the server this page came from. On the
-  // GitHub Pages site (or with ?standalone) there is no server: the game runs the town itself
-  // in the browser and the requests below are answered by window.__wbLocalApi (local-play.js),
-  // with characters saved in this browser.
-  const STANDALONE = !params.get("api") && (params.has("standalone") || /\.github\.io$/i.test(window.location.hostname));
+  // Where the game server is: ?api= if given (and allowlisted), else the live Render backend.
+  // Pass ?standalone to run the town in the browser via window.__wbLocalApi (local-play.js).
+  const DEFAULT_RENDER_API = "https://worldbox-server-h2hh.onrender.com";
+  function parseAllowedApiBase(raw) {
+    if (!raw) return "";
+    try {
+      const u = new URL(String(raw).trim());
+      const host = u.hostname.toLowerCase();
+      const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+      const isTrusted =
+        (u.protocol === "https:" && host === "worldbox-server-h2hh.onrender.com") ||
+        (isLoopback && (u.protocol === "http:" || u.protocol === "https:")) ||
+        ((u.protocol === "http:" || u.protocol === "https:") && u.origin === window.location.origin);
+      if (!isTrusted) return "";
+      return `${u.origin}${u.pathname}`.replace(/\/+$/, "");
+    } catch {
+      return "";
+    }
+  }
+  const SAFE_API_PARAM = parseAllowedApiBase(params.get("api"));
+  // (A copy of the site published to run without any server says so itself: window.__wbServerFree.)
+  const STANDALONE = !SAFE_API_PARAM && (params.has("standalone") || window.__wbServerFree === true);
   window.__wbStandalone = STANDALONE;
   const LOCAL_API_BASE = "https://local.worldbox";
   const AUTH_SERVER_HTTP = (
-    params.get("api") ||
-    (STANDALONE ? LOCAL_API_BASE : window.location.origin)
+    SAFE_API_PARAM ||
+    (STANDALONE ? LOCAL_API_BASE : DEFAULT_RENDER_API)
   ).replace(/\/$/, "");
   const AUTH_SERVER_WS = AUTH_SERVER_HTTP.replace(/^http/, "ws");
   let apiBase = AUTH_SERVER_HTTP;
+
+  // The town clock (as worldbox_core::daytime): a town minute is a real second, a town day 24 real
+  // minutes, the same in every world. Set right by the server's clock, not this computer's.
+  // ?time=21:30 holds the page at that hour, to see how things look then.
+  const TOWN_DAY_MS = 1440 * 1000;
+  const heldTime = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(params.get("time") || "");
+  let clockSkew = 0;
+  window.__wbNowMs = () => {
+    const now = Date.now() + clockSkew;
+    return heldTime ? now - (now % TOWN_DAY_MS) + (Number(heldTime[1]) * 60 + Number(heldTime[2])) * 1000 : now;
+  };
+  const townMinute = () => Math.floor((window.__wbNowMs() % TOWN_DAY_MS) / 1000);
+  if (!STANDALONE) {
+    const asked = Date.now();
+    fetch(`${AUTH_SERVER_HTTP}/api/time`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((t) => { if (t && t.now_ms) clockSkew = t.now_ms - (asked + Date.now()) / 2; })
+      .catch(() => {});
+  }
 
   window.__wbRestoreQueue = window.__wbRestoreQueue || [];
   window.__wbAgentSyncQueue = window.__wbAgentSyncQueue || [];
@@ -57,7 +93,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function supaHeaders() {
@@ -105,6 +142,10 @@
       flex-direction: row;
       align-items: center;
       gap: 8px;
+      pointer-events: none;
+    }
+    #at-top-right > * {
+      pointer-events: auto;
     }
     #at-spawn-cta {
       height: 30px;
@@ -152,6 +193,22 @@
       border-color: rgba(255, 153, 0, 0.8);
       box-shadow: 0 2px 14px rgba(0, 0, 0, 0.42), 0 0 20px rgba(255, 94, 0, 0.35);
       transform: translateY(-0.5px);
+    }
+
+    @media (max-width: 640px) {
+      #at-top-right {
+        top: max(8px, env(safe-area-inset-top));
+        right: 8px;
+        left: 8px;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      #at-spawn-cta, .pc-top-btn {
+        height: 34px;
+        padding: 0 10px;
+        font-size: 0.72rem;
+      }
     }
 
     #at-spawn-modal-backdrop {
@@ -364,6 +421,9 @@
   const topRight = document.createElement("div");
   topRight.id = "at-top-right";
   document.body.appendChild(topRight);
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    topRight.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
 
   const stoppedOverlay = document.createElement("div");
   stoppedOverlay.id = "at-stopped-overlay";
@@ -385,6 +445,9 @@
   document.body.appendChild(spawnModal);
   spawnModal.addEventListener("keydown", (e) => e.stopPropagation());
   spawnModal.addEventListener("wheel", (e) => e.stopPropagation());
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    spawnModal.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
   spawnModal.addEventListener("click", (e) => {
     if (e.target === spawnModal) spawnModal.classList.remove("open");
   });
@@ -898,9 +961,7 @@
       );
       if (newChars.length > 0 || matchedTasks.length > 0 || routinesChanged) {
         for (const c of newChars) knownAgentIds.add(c.id);
-        const now = new Date();
-        const minuteOfDay = now.getUTCHours() * 60 + now.getUTCMinutes();
-        window.__wbAgentSyncQueue.push([String(minuteOfDay), ...lines].join("\n"));
+        window.__wbAgentSyncQueue.push([String(townMinute()), ...lines].join("\n"));
         if (matchedTasks.length > 0) {
           markAdhocCompleted(matchedTasks);
         }
@@ -1133,6 +1194,15 @@
       border: 1px solid #454852; border-radius: 8px; padding: 9px 10px; font: inherit; font-size: 0.86rem; }
     #pc-talk textarea:focus { outline: none; border-color: #9aa0ab; }
     #pc-talk .t-send { flex: 0 0 auto; height: 40px; }
+    @media (max-width: 640px) {
+      #pc-talk {
+        left: 8px;
+        right: 8px;
+        bottom: max(8px, env(safe-area-inset-bottom));
+        width: auto;
+        height: min(72dvh, 520px);
+      }
+    }
   `;
   document.head.appendChild(pcStyle);
 
@@ -1147,6 +1217,9 @@
   document.body.appendChild(pcModal);
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown"]) {
     pcModal.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    pcModal.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   }
   let pcTimer = null;
   function closePc() {
@@ -1175,7 +1248,7 @@
     </div>`;
 
   function starterPrompt(c) {
-    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. Keep calling respond until I tell you to stop. Keep replies short.`;
+    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. Keep calling respond until I tell you to stop. Keep replies short.`;
   }
   function connectHtml(token, c) {
     if (STANDALONE) {
@@ -1413,6 +1486,9 @@
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
     talk.addEventListener(ev, (e) => e.stopPropagation());
   }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    talk.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
   let talkChar = null;
   let talkGen = 0;
   let talkKey = "";
@@ -1491,6 +1567,7 @@
       }
       const data = await res.json();
       talkKey = data.key || "";
+      menuAsked(id, data.menu_asked);
       renderTalk(data);
       return true;
     } catch {
@@ -1517,7 +1594,7 @@
     if (wrap.dataset.k !== noteKey) {
       wrap.dataset.k = noteKey;
       wrap.innerHTML = wantNote ? `
-        <div class="t-note">Your AI isn't listening right now. What you send will wait here until it is.
+        <div class="t-note">Your AI isn't listening right now. What you send will wait here until it is, except for the bar: "have a beer" or "show me the menu" works right away.
           <div>${talkShowConnect
             ? connectHtml(talkToken(), talkChar) + `<button class="at-btn-sec" id="t-hide">Hide</button>`
             : `<button class="at-btn-sec" id="t-how">How to connect it</button>`}</div>
@@ -1534,15 +1611,15 @@
     const log = talk.querySelector("#t-log");
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     if (!msgs.length) {
-      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "say hi to Larry", "go chop some wood"...</div>`;
+      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "go chop some wood", "have a Quarry Stout", "show me the bar menu"...</div>`;
       return;
     }
     const lastYou = [...msgs].reverse().find((m) => m.from === "you");
     log.innerHTML = msgs.map((m) => {
       const who = m.from === "you" ? "you" : "agent";
       const meta = who === "you"
-        ? (m === lastYou ? (m.seen ? "Seen by your AI" : "Waiting for your AI") + " &middot; " : "") + timeOf(m.created_at)
-        : `${escapeHtml(talkChar.name)}'s AI &middot; ${timeOf(m.created_at)}`;
+        ? (m === lastYou ? (m.seen ? "Seen" : "Waiting for your AI") + " &middot; " : "") + timeOf(m.created_at)
+        : `${escapeHtml(talkChar.name)} &middot; ${timeOf(m.created_at)}`;
       return `<div class="msg ${who}">${escapeHtml(m.text)}</div><div class="meta ${who}">${meta}</div>`;
     }).join("");
     if (atBottom || msgs[msgs.length - 1].from === "you") log.scrollTop = log.scrollHeight;
@@ -1555,13 +1632,19 @@
     if (!text) return;
     input.value = "";
     input.style.height = "40px";
+    const who = talkChar;
+    const wasIn = !!(activeSheet && activeSheet.id === who.id && activeSheet.bar && activeSheet.bar.in_bar);
     try {
-      const res = await fetch(pcApi(`/${encodeURIComponent(talkChar.id)}/talk`), {
+      const res = await fetch(pcApi(`/${encodeURIComponent(who.id)}/talk`), {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${talkToken()}` },
         body: JSON.stringify({ text }),
       });
       if (!res.ok) throw new Error(await res.text());
+      const got = await res.json();
+      // (Up already by the time their AI gets round to putting it up.)
+      if (got.show_menu) { menuTypedAt = Date.now(); openBarMenu(); }
+      barChanged(who, got, wasIn);
     } catch {
       input.value = text;
       const st = talk.querySelector("#t-stat");
@@ -1671,6 +1754,48 @@
 
   const nbStyle = document.createElement("style");
   nbStyle.textContent = `
+    /* Larry's menu, chalked on the board that stands on the bar. */
+    #pc-menu { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(12,8,6,0.55); }
+    #pc-menu.open { display: flex; }
+    #pc-menu .m-board { position: relative; width: min(760px, 100%); max-height: calc(100dvh - 28px); display: flex; flex-direction: column; box-sizing: border-box;
+      background: radial-gradient(120% 90% at 30% 20%, #2f4640, #21322e 60%, #1b2926); color: #f4f0de; border: 12px solid #a56b35; border-radius: 6px;
+      box-shadow: inset 0 0 0 2px #14201d, inset 0 0 26px rgba(0,0,0,0.45), 0 0 0 3px #2e1a0c, 0 18px 50px rgba(0,0,0,0.55); font-family: "Chalkboard SE", "Chalkduster", "Comic Sans MS", "Segoe Print", cursive; }
+    #pc-menu .m-head { text-align: center; padding: 14px 44px 8px; border-bottom: 2px dashed rgba(244,240,222,0.35); margin: 0 18px; }
+    #pc-menu .m-head b { display: block; font-size: 1.5rem; letter-spacing: 0.04em; color: #ffd98a; }
+    #pc-menu .m-head span { font-size: 0.84rem; color: #cfe0d6; }
+    #pc-menu .m-close { position: absolute; top: 6px; right: 8px; width: 40px; height: 40px; background: none; border: 0; color: #f4f0de; font-size: 1.6rem; line-height: 1; cursor: pointer; }
+    #pc-menu .m-close:focus-visible { outline: 2px solid #ffd98a; }
+    #pc-menu .m-list { min-height: 0; overflow-y: auto; padding: 10px 20px 14px; columns: 2; column-gap: 30px; }
+    #pc-menu .m-kind { break-inside: avoid; margin-bottom: 12px; }
+    #pc-menu .m-kind h3 { margin: 0 0 3px; font-size: 1rem; font-weight: 700; color: #f2a79a; }
+    #pc-menu .m-row { margin: 0 -6px; }
+    #pc-menu .m-drink { display: flex; align-items: center; gap: 7px; box-sizing: border-box; width: 100%; padding: 1px 5px; font-size: 0.86rem; line-height: 1.55; text-align: left; }
+    #pc-menu button.m-drink { font-family: inherit; color: inherit; background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer; }
+    #pc-menu button.m-drink:hover { background: rgba(255,217,138,0.16); border-color: rgba(255,217,138,0.6); }
+    #pc-menu button.m-drink:active { background: rgba(255,217,138,0.3); }
+    #pc-menu button:focus-visible { outline: 2px solid #ffd98a; }
+    #pc-menu button[aria-disabled="true"] { opacity: 0.42; cursor: default; background: none; border-color: transparent; }
+    /* The drinks they're carrying, each with a button to drink one (on the board and in the notebook). */
+    .wb-own { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.82rem; }
+    .wb-own button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; font: inherit; border-radius: 6px; cursor: pointer; }
+    .wb-own img { width: 18px; height: 18px; image-rendering: pixelated; }
+    .wb-own button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+    #pc-menu .m-own { flex: none; margin: 0 18px; padding: 8px 0; border-top: 2px dashed rgba(244,240,222,0.35); max-height: 30%; overflow-y: auto; }
+    #pc-menu .m-own:empty { display: none; }
+    #pc-menu .m-own .wb-own { justify-content: center; }
+    #pc-menu .wb-own button { color: #ffd98a; background: rgba(255,217,138,0.1); border: 1px solid rgba(255,217,138,0.5); }
+    #pc-menu .wb-own button:hover { background: rgba(255,217,138,0.24); }
+    #pc-notebook .wb-own { margin-top: 6px; }
+    #pc-notebook .wb-own button { color: #3a3326; background: #fff6dc; border: 1px solid #b99b5e; }
+    #pc-notebook .wb-own button:hover { background: #ffe9ad; }
+    #pc-menu .m-board.busy button { cursor: progress; }
+    #pc-menu .m-drink img { width: 20px; height: 20px; image-rendering: pixelated; flex: none; }
+    #pc-menu .m-drink i { flex: 1; min-width: 10px; border-bottom: 2px dotted rgba(244,240,222,0.3); transform: translateY(3px); }
+    #pc-menu .m-drink em { font-style: normal; color: #ffd98a; }
+    #pc-menu .m-foot { padding: 8px 18px 12px; text-align: center; font-size: 0.82rem; color: #cfe0d6; border-top: 2px dashed rgba(244,240,222,0.35); margin: 0 18px; min-height: 2.6em; flex: none; }
+    #pc-menu .m-foot.ok { color: #ffd98a; font-size: 0.92rem; }
+    #pc-menu .m-foot.no { color: #f2a79a; font-size: 0.92rem; }
+    @media (max-width: 640px) { #pc-menu .m-list { columns: 1; } #pc-menu .m-board { border-width: 9px; } #pc-menu .m-drink { padding: 6px 5px; } .wb-own button { padding: 8px 12px; } }
     #pc-hud {
       position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 45;
       display: none; align-items: center; gap: 12px; padding: 6px 8px 6px 10px;
@@ -1760,8 +1885,8 @@
     #pc-notebook .qbar i { display: block; height: 100%; background: #4f8f4a; }
     #pc-notebook .item { display: flex; justify-content: space-between; gap: 10px; }
     #pc-notebook .rar { font: 700 0.62rem Inter, sans-serif; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; margin-right: 6px; color: #fff; }
-    #pc-notebook .rar.common { background: #8a8f9a; } #pc-notebook .rar.uncommon { background: #3f9a4a; }
-    #pc-notebook .rar.epic { background: #8a4ad0; } #pc-notebook .rar.legendary { background: #d08a1e; }
+    #pc-notebook .rar.common { background: #409cff; } #pc-notebook .rar.uncommon { background: #38da72; color: #0a2414; }
+    #pc-notebook .rar.epic { background: #ba55ff; } #pc-notebook .rar.legendary { background: #ffe830; color: #1b1808; }
     #pc-notebook .purse { display: flex; gap: 22px; margin-top: 8px; }
     #pc-notebook .purse span { display: inline-flex; align-items: center; gap: 6px; }
     #pc-notebook .slots { display: grid; gap: 6px; margin: 6px 0 4px; }
@@ -1774,9 +1899,10 @@
     #pc-notebook .slot.empty { opacity: 0.78; }
     #pc-notebook .slot.full { cursor: default; outline: none; }
     #pc-notebook .slot.full:hover, #pc-notebook .slot.full:focus { border-color: #f2d27a; }
-    #pc-notebook .slot.uncommon { box-shadow: inset 0 0 10px #4fd060, 0 0 0 1px #3f9a4a; }
-    #pc-notebook .slot.epic { box-shadow: inset 0 0 10px #b070ff, 0 0 0 1px #8a4ad0; }
-    #pc-notebook .slot.legendary { box-shadow: inset 0 0 12px #ffb52e, 0 0 0 1px #d08a1e; }
+    #pc-notebook .slot.common { box-shadow: inset 0 0 10px #409cff, 0 0 0 1px #2f7ad9; }
+    #pc-notebook .slot.uncommon { box-shadow: inset 0 0 10px #38da72, 0 0 0 1px #259e50; }
+    #pc-notebook .slot.epic { box-shadow: inset 0 0 10px #ba55ff, 0 0 0 1px #8a36d0; }
+    #pc-notebook .slot.legendary { box-shadow: inset 0 0 12px #ffe830, 0 0 0 1px #d4b010; }
     #pc-notebook .slot img { width: 40px; height: 40px; image-rendering: pixelated; filter: drop-shadow(1px 2px 0 rgba(0,0,0,0.4)); }
     #pc-notebook .slot .ph { font: 700 1.2rem Inter, sans-serif; color: #f6efd9; }
     #pc-notebook .slot .qty { position: absolute; right: 3px; bottom: 2px; font: 800 0.72rem Inter, sans-serif; color: #fff;
@@ -1914,6 +2040,8 @@
     #pc-hud .cur { gap: 4px; }
     #pc-hud-pop { top: 74px; }
     #pc-hud .ibtn.min { width: 22px; margin-left: -2px; }
+    #pc-hud .who > span:last-child { min-width: 0; }
+    #pc-hud .lv { white-space: nowrap; }
     /* The bar tucked away: a redwood pull-tab hanging from the top edge. */
     #pc-hud-tab { position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 45; display: none;
       align-items: center; gap: 7px; padding: 5px 12px 6px; cursor: pointer; border: 2px solid #2e140a; border-top: 0;
@@ -1928,7 +2056,16 @@
     #pc-hud-tab .dot.on { background: #c8f07a; }
     #pc-hud-tab .dot.off { background: #ffb347; }
     /* The quest being followed: a small redwood board in the top-right corner. */
-    #pc-quest { position: fixed; top: 12px; right: 14px; z-index: 46; width: 230px; display: none; box-sizing: border-box;
+    /* The town clock: a small redwood board in the corner. */
+    #pc-clock { position: fixed; top: 12px; right: 14px; z-index: 44; display: flex; align-items: center; gap: 9px; box-sizing: border-box;
+      padding: 6px 12px 6px 9px; border: 2px solid #2e140a; border-radius: 9px; pointer-events: none; background-color: #6e321d;
+      background-image: linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
+      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 6px 18px rgba(0,0,0,0.5); }
+    #pc-clock .sky { width: 30px; height: 30px; border-radius: 6px; border: 2px solid #2e140a; display: grid; place-items: center; }
+    #pc-clock .tm { font: 700 1.05rem/1.1 Georgia, "Iowan Old Style", serif; color: #fbecc8; text-shadow: 0 1px 0 #2e140a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #pc-clock .dy { font: italic 0.74rem/1.2 Georgia, "Iowan Old Style", serif; color: #e3c79a; }
+    @media (max-width: 1240px) { #pc-clock { top: auto; bottom: 12px; right: 12px; } }
+    #pc-quest { position: fixed; top: 70px; right: 14px; z-index: 46; width: 230px; display: none; box-sizing: border-box;
       color: #f6e7c8; padding: 8px 12px 10px; border: 2px solid #2e140a; border-radius: 9px;
       background-color: #6e321d;
       background-image: repeating-linear-gradient(0deg, rgba(255,214,170,0.05) 0 2px, rgba(0,0,0,0) 2px 5px, rgba(30,10,4,0.10) 5px 6px, rgba(0,0,0,0) 6px 9px),
@@ -1967,8 +2104,49 @@
       border: 2px solid #6b4422; border-radius: 10px; padding: 10px 16px; font: 600 0.85rem Inter, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
       animation: pcToast 4.2s ease forwards; pointer-events: none; }
     @keyframes pcToast { 0% { opacity: 0; transform: translate(-50%, -8px); } 8%, 85% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
+    @media (max-width: 640px) {
+      #pc-hud {
+        max-width: calc(100vw - 16px);
+        overflow-x: auto;
+        gap: 8px;
+        padding: 5px 7px;
+      }
+      #pc-notebook .book,
+      #pc-notebook .book.wide {
+        width: calc(100vw - 16px);
+        height: min(86dvh, 620px);
+      }
+    }
   `;
   document.head.appendChild(nbStyle);
+
+  const clock = document.createElement("div");
+  clock.id = "pc-clock";
+  clock.innerHTML = `<span class="sky"></span><span><div class="tm"></div><div class="dy"></div></span>`;
+  document.body.appendChild(clock);
+  const dots = (rows, color) => `<svg viewBox="0 0 11 11" width="22" height="22" shape-rendering="crispEdges" aria-hidden="true" fill="${color}">${rows
+    .flatMap((row, y) => [...row].map((c, x) => (c === "#" ? `<rect x="${x}" y="${y}" width="1" height="1"/>` : ""))).join("")}</svg>`;
+  const SUN = dots(["     #     ", " #   #   # ", "           ", "    ###    ", "   #####   ", "## ##### ##", "   #####   ", "    ###    ", "           ", " #   #   # ", "     #     "], "#ffd34d");
+  const LOW_SUN = dots(["           ", "     #     ", " #   #   # ", "  #     #  ", "    ###    ", "   #####   ", "  #######  ", "  #######  ", "###########", "           ", "  #######  "], "#ffb04a");
+  const MOON = dots(["    ###  # ", "   ##      ", "  ##       ", "  ##     # ", " ###       ", " ###       ", " ####      ", "  ####   # ", "  ######## ", "   ######  ", "     ###   "], "#f4ecc6");
+  const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  let skyShown = "";
+  function renderClock() {
+    const m = townMinute();
+    const h = Math.floor(m / 60);
+    clock.querySelector(".tm").textContent = `${((h + 11) % 12) + 1}:${String(m % 60).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+    clock.querySelector(".dy").textContent = DAYS[Math.floor(window.__wbNowMs() / TOWN_DAY_MS) % 7];
+    const [name, icon, back] = m >= 1200 || m < 330 ? ["night", MOON, "#1c2450"]
+      : m >= 1080 || m < 420 ? ["low", LOW_SUN, "#7a4a7c"] : ["day", SUN, "#5fb0e6"];
+    if (name !== skyShown) {
+      skyShown = name;
+      const sky = clock.querySelector(".sky");
+      sky.innerHTML = icon;
+      sky.style.background = back;
+    }
+  }
+  renderClock();
+  setInterval(renderClock, 250);
 
   const hud = document.createElement("div");
   hud.id = "pc-hud";
@@ -1980,15 +2158,27 @@
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
     hudTab.addEventListener(ev, (e) => e.stopPropagation());
   }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    hudTab.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
   hudTab.addEventListener("click", () => setHudMin(false));
+  const menuEl = document.createElement("div");
+  menuEl.id = "pc-menu";
+  menuEl.setAttribute("role", "dialog");
+  menuEl.setAttribute("aria-modal", "true");
+  menuEl.setAttribute("aria-label", "Larry's menu");
+  document.body.appendChild(menuEl);
   const notebook = document.createElement("div");
   notebook.id = "pc-notebook";
   notebook.setAttribute("role", "dialog");
   notebook.setAttribute("aria-modal", "true");
   document.body.appendChild(notebook);
-  for (const el of [hud, notebook]) {
+  for (const el of [hud, menuEl, notebook]) {
     for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
       el.addEventListener(ev, (e) => e.stopPropagation());
+    }
+    for (const ev of ["touchstart", "touchmove", "touchend"]) {
+      el.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
     }
   }
 
@@ -2014,6 +2204,9 @@
   document.body.appendChild(questCard);
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
     questCard.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    questCard.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   }
   questCard.addEventListener("click", (e) => {
     const t = e.target.closest && e.target.closest("button");
@@ -2092,6 +2285,9 @@
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
     hudPop.addEventListener(ev, (e) => e.stopPropagation());
   }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    hudPop.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
   const popShownFor = new Set();
 
   function setHudMin(v) {
@@ -2128,7 +2324,7 @@
     const online = !!(activeSheet && activeSheet.ai_online);
     const known = !!activeSheet;
     // Redraw only when something the bar shows has changed, so a click on it is never lost.
-    const key = JSON.stringify([c.name, c.race, c.level, c.level_progress, c.level_needs, c.experience, c.gold, c.gems, known, online, c.portrait_at || "", portraitBroken, chatOpen]);
+    const key = JSON.stringify([c.name, c.race, c.level, c.level_progress, c.level_needs, c.experience, c.gold, c.gems, known, online, c.portrait_at || "", portraitBroken, chatOpen, drunkWord(c)]);
     if (hud.__key === key && hud.classList.contains("on")) return;
     hud.__key = key;
     hud.innerHTML = `
@@ -2136,11 +2332,11 @@
         ${known && portraitBroken !== portraitUrl(c)
           ? `<button class="face pic" id="hud-face" title="Retake ${escapeHtml(c.name)}'s snapshot"><img alt="${escapeHtml(c.name)}" src="${escapeHtml(portraitUrl(c))}"><span class="cam">${ICON_CAMERA}</span></button>`
           : `<button class="face" id="hud-face" title="Take ${escapeHtml(c.name)}'s snapshot" style="background:${RACE_COLOR[c.race] || "#c2c6ce"}">${escapeHtml((c.name || "?").charAt(0).toUpperCase())}<span class="cam">${ICON_CAMERA}</span></button>`}
-        <span><div class="nm">${escapeHtml(c.name)}</div><div class="lv">Level ${fmt(c.level)}${c.race ? ` · ${escapeHtml(c.race)}` : ""}</div></span>
+        <span><div class="nm">${escapeHtml(c.name)}</div><div class="lv">Level ${fmt(c.level)}${c.race ? ` · ${escapeHtml(c.race)}` : ""}${drunkWord(c) ? ` · <b style="color:#ffb347">${escapeHtml(drunkWord(c))}</b>` : ""}</div></span>
       </span>
-      <div class="xp" title="${fmt(c.experience)} experience in all">
+      <div class="xp" title="${fmt(c.experience)} experience in all, ${fmt(left)} to level ${fmt((c.level || 1) + 1)}">
         <div class="bar"><i style="width:${pct}%"></i></div>
-        <div class="t">${fmt(c.level_progress)} / ${fmt(c.level_needs)} XP · ${fmt(left)} to level ${fmt((c.level || 1) + 1)}</div>
+        <div class="t">${fmt(c.level_progress)} / ${fmt(c.level_needs)} XP</div>
       </div>
       <span class="sep"></span>
       <span class="cur" title="Coins">${ICON_COIN(22)} ${fmt(c.gold)}</span>
@@ -2185,6 +2381,159 @@
     }
   }
 
+  // ── The Loggers Bar: how drunk they are, and Larry's menu ──
+  // How it shows by their name: nothing until they're tipsy.
+  function drunkWord(c) {
+    const s = c && c.bar && c.bar.state;
+    return s === "tipsy drunk" ? "Tipsy drunk" : s === "drunk" ? "Drunk" : s === "passed out" ? "Passed out" : "";
+  }
+  // After something at the bar: go with them as they go in and out (the game waits until it's
+  // heard that they have).
+  function barChanged(who, got, wasIn) {
+    if (!got.bar || !active || active.id !== who.id) return;
+    if (activeSheet && activeSheet.id === who.id) {
+      activeSheet.bar = got.bar;
+      if (typeof got.gold === "number") activeSheet.gold = got.gold;
+    }
+    if (wasIn !== !!got.bar.in_bar) (window.__wbFocusUnitQueue = window.__wbFocusUnitQueue || []).push(`${who.name}@${got.bar.in_bar ? "in" : "out"}`);
+    renderHud();
+    refreshActive();
+  }
+
+  // The board on the counter, up close. The game opens it when it's clicked or tapped, and so does
+  // asking for the menu in the talk window, or the character's AI (SHOW_MENU). Clicking a drink on
+  // it buys it for the character you play as, into their inventory.
+  let menuDrinks = null, menuAt = 0, menuTypedAt = 0, menuBusy = false;
+  const menuAskedSeen = {};
+  // Their AI put the board up: once for each time it does.
+  function menuAsked(id, at) {
+    if (!at || menuAskedSeen[id] === at) return;
+    menuAskedSeen[id] = at;
+    if (Date.now() - menuTypedAt < 45000) { menuTypedAt = 0; return; }
+    openBarMenu();
+  }
+  // Who a drink off the board is for: the character you play as, if this browser may buy for them.
+  function menuBuyer() {
+    if (!active || watching) return null;
+    let token = null;
+    try { token = localStorage.getItem(tokenKey(active.id)); } catch {}
+    return token ? { id: active.id, name: active.name, token, at: sheetUrl(active) } : null;
+  }
+  async function openBarMenu() {
+    if (menuEl.classList.contains("open")) return;
+    const who = menuBuyer();
+    menuEl.innerHTML = `<div class="m-board" role="dialog" aria-label="The Loggers Bar menu"><button class="m-close" aria-label="Close the menu">&times;</button>
+      <div class="m-head"><b>The Loggers Bar</b><span id="m-purse">Larry's menu, in coins</span></div>
+      <div class="m-list" tabindex="0">One moment...</div>
+      <div class="m-own"></div>
+      <div class="m-foot" role="status"></div></div>`;
+    menuEl.classList.add("open");
+    menuAt = Date.now();
+    menuEl.querySelector(".m-close").addEventListener("click", closeBarMenu);
+    menuEl.querySelector(".m-close").focus();
+    menuEl.querySelector(".m-foot").textContent = who
+      ? `Click a drink to buy it. It goes in ${who.name}'s inventory, to drink whenever you like.`
+      : active && !watching
+        ? `Only the browser ${active.name} was made in can buy drinks for them.`
+        : "To buy a drink, play as a character first.";
+    const list = menuEl.querySelector(".m-list");
+    try {
+      if (!menuDrinks) {
+        const res = await fetch(`${apiBase}/api/bar-menu`);
+        if (!res.ok) throw new Error("no menu");
+        menuDrinks = (await res.json()).menu || [];
+      }
+      const kinds = [...new Set(menuDrinks.map((d) => d.kind))];
+      const row = (d) => {
+        const inner = `${drinkIcon(d)}<span>${escapeHtml(d.name)}</span><i></i><em>${fmt(d.price)}</em>`;
+        const name = escapeHtml(d.name), note = escapeHtml(d.note);
+        if (!who) return `<div class="m-row"><div class="m-drink" title="${note}">${inner}</div></div>`;
+        return `<div class="m-row"><button class="m-drink" data-buy="${name}" data-price="${d.price}" title="${note}" aria-label="Buy ${name}, ${fmt(d.price)} coins">${inner}</button></div>`;
+      };
+      list.innerHTML = kinds.map((k) => `<div class="m-kind"><h3>${escapeHtml(k)}</h3>${menuDrinks.filter((d) => d.kind === k).map(row).join("")}</div>`).join("");
+      paintMenu();
+    } catch {
+      list.textContent = "Can't make out the menu just now. Try again in a moment.";
+    }
+  }
+  const drinkIcon = (d) => (d && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(d.icon || "") ? `<img src="${d.icon}" alt="">` : "");
+  // The drinks in their inventory, each a button that has them drink one.
+  function ownDrinks(c) {
+    const has = (c && c.bar && c.bar.carrying) || [];
+    if (!has.length || !menuBuyer()) return "";
+    const pic = (name) => drinkIcon([...(menuDrinks || []), ...((c.inventory && c.inventory.pack) || [])].find((d) => d.name === name && d.icon));
+    return `<div class="wb-own"><span>In the inventory:</span>${has.map((d) => `<button data-drink="${escapeHtml(d.name)}" aria-disabled="${!!c.bar.passed_out}">${pic(d.name)}Drink ${escapeHtml(d.name)}${d.qty > 1 ? ` (${fmt(d.qty)})` : ""}</button>`).join("")}</div>`;
+  }
+  // What they have to spend, which drinks that will still buy, and the ones they've got.
+  function paintMenu() {
+    if (!menuEl.classList.contains("open") || !menuBuyer() || !activeSheet || activeSheet.id !== active.id) return;
+    const gold = Number(activeSheet.gold || 0);
+    const out = !!(activeSheet.bar && activeSheet.bar.passed_out);
+    menuEl.querySelector("#m-purse").textContent = `${activeSheet.name} has ${fmt(gold)} coin${gold === 1 ? "" : "s"}`;
+    const own = menuEl.querySelector(".m-own"), html = ownDrinks(activeSheet);
+    if (own.__html !== html) {
+      const at = own.contains(document.activeElement) ? document.activeElement.dataset.drink : null;
+      own.innerHTML = own.__html = html;
+      const same = at && [...own.querySelectorAll("button")].find((b) => b.dataset.drink === at);
+      if (same) same.focus(); else if (at) menuEl.querySelector(".m-close").focus();
+    }
+    menuEl.querySelectorAll("[data-buy]").forEach((b) => b.setAttribute("aria-disabled", String(out || Number(b.dataset.price) > gold)));
+  }
+  function menuSays(text, how) {
+    const foot = menuEl.querySelector(".m-foot");
+    if (foot) { foot.className = `m-foot ${how || ""}`; foot.textContent = text; }
+  }
+  // "20:14" the way the town clock shows it.
+  const clock12 = (t) => {
+    const [h, m] = String(t).split(":");
+    return `${Number(h) % 12 || 12}:${m} ${Number(h) < 12 ? "AM" : "PM"}`;
+  };
+  // Buys the drink on this button, or has them drink it: from the board or the notebook, and
+  // `says` is where to put what came of it.
+  async function doDrink(btn, says) {
+    const who = menuBuyer();
+    if (!who || menuBusy) return;
+    const mine = activeSheet && activeSheet.id === who.id ? activeSheet : null;
+    const bar = (mine && mine.bar) || {};
+    if (btn.getAttribute("aria-disabled") === "true") {
+      says(bar.passed_out ? `${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.` : `${who.name} doesn't have enough coins for that.`, "no");
+      return;
+    }
+    const board = menuEl.querySelector(".m-board");
+    menuBusy = true;
+    if (board) board.classList.add("busy");
+    try {
+      const res = await fetch(`${who.at}/bar`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${who.token}` },
+        body: JSON.stringify(btn.dataset.buy ? { do: "buy", drink: btn.dataset.buy } : { do: "drink", drink: btn.dataset.drink }),
+      });
+      if (!res.ok) { says((await res.text()).slice(0, 200) || "That didn't work just now.", "no"); return; }
+      const got = await res.json();
+      barChanged(who, got, !!bar.in_bar);
+      paintMenu();
+      if (notebook.classList.contains("open")) renderNotebook();
+      says(got.text, "ok");
+    } catch {
+      says("Can't reach the game. Try again in a moment.", "no");
+    } finally {
+      menuBusy = false;
+      if (board) board.classList.remove("busy");
+    }
+  }
+  function closeBarMenu() { menuEl.classList.remove("open"); }
+  // (Not on the tail of the very tap that opened it.)
+  menuEl.addEventListener("click", (e) => {
+    if (Date.now() - menuAt <= 400) return;
+    if (e.target === menuEl) { closeBarMenu(); return; }
+    const b = e.target.closest("[data-buy], [data-drink]");
+    if (b) doDrink(b, menuSays);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && menuEl.classList.contains("open")) { e.stopPropagation(); closeBarMenu(); }
+  }, true);
+  window.__wbOpenBarMenu = openBarMenu;
+
   // The pop-up under the bar: this character has no AI, and here's how to connect one.
   function placeConnectPop() {
     const chip = hud.querySelector("#hud-status");
@@ -2203,7 +2552,7 @@
     try { token = localStorage.getItem(tokenKey(c.id)); } catch {}
     hudPop.innerHTML = `
       <h3><span class="dot"></span>${escapeHtml(c.name)} isn't connected to an AI</h3>
-      <div class="pc-note">Until an AI is connected, ${escapeHtml(c.name)} stands still: they won't walk, talk or work on quests.</div>
+      <div class="pc-note">Until an AI is connected, ${escapeHtml(c.name)} stands still: they won't walk or talk.</div>
       ${token ? connectHtml(token, c) : `<div class="pc-note">The token that lets an AI play ${escapeHtml(c.name)} was saved in the browser that created them, so it isn't here. Open the game in that browser to connect one, or go back to the main screen and create a new character here.</div>`}
       <div class="at-btn-row"><button class="at-btn-sec" id="pop-close">Got it</button></div>`;
     hudPop.classList.add("open");
@@ -2255,9 +2604,11 @@
   }
 
   async function refreshActive() {
-    if (!active) return;
+    const asked = active;
+    if (!asked) return;
     try {
-      const res = await fetch(sheetUrl(active));
+      const res = await fetch(sheetUrl(asked));
+      if (active !== asked) return;
       if (res.status === 404) { setActive(null); return; }
       if (!res.ok) return;
       const c = (await res.json()).character;
@@ -2275,7 +2626,9 @@
       questsSeen = nowDone;
       const changed = JSON.stringify(c) !== JSON.stringify(activeSheet);
       activeSheet = c;
+      if (!watching) menuAsked(c.id, c.menu_asked);
       if (!changed) return;
+      paintMenu();
       renderHud();
       if (!c.ai_online && !watching && !popShownFor.has(c.id) && !startEl.classList.contains("open")) {
         popShownFor.add(c.id);
@@ -2299,6 +2652,8 @@
     if (e.target === notebook) { closeNotebook(); return; }
     const b = e.target.closest && e.target.closest("[data-track]");
     if (b) trackQuest(b.getAttribute("data-track") || null);
+    const d = e.target.closest && e.target.closest("[data-drink]");
+    if (d) doDrink(d, (text) => toast(text));
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && notebook.classList.contains("open")) closeNotebook();
@@ -2337,13 +2692,15 @@
     const gear = inv.gear || Object.entries(inv.equipped || {}).map(([slot, name]) => (name ? { slot, name } : { slot }));
     const all = inv.pack || [];
     const inHand = all.find((it) => it.held);
-    const hand = inHand ? { ...inHand, held: false } : null;
+    const heldInGear = gear.some((g) => g && g.from_held);
+    const hand = inHand && !heldInGear ? { ...inHand, held: false } : null;
     out += `<div class="sec">Worn and held</div><div class="slots gear">${invSlot(hand, "Hand")}${gear.map((g) => invSlot(g, GEAR_LABELS[g.slot] || g.slot)).join("")}</div>`;
     const pack = all.filter((it) => it !== inHand);
     const n = Math.max(PACK_SLOTS, Math.ceil(pack.length / 5) * 5);
     const cells = [];
     for (let i = 0; i < n; i++) cells.push(invSlot(pack[i]));
     out += `<div class="sec">Pack <span class="muted">${fmt(pack.length)} / ${fmt(n)}</span></div><div class="slots pack">${cells.join("")}</div>`;
+    out += ownDrinks(c).replace("In the inventory:", "Drinks:");
     if (!pack.length) out += `<div class="muted">Nothing carried yet. Wood, stone and things you're given land here.</div>`;
     return out;
   }
@@ -2362,6 +2719,7 @@
     }
     const st = c.stats;
     out += `<div class="sec">In the world</div>`;
+    if (c.bar && c.bar.drinks) out += line("Drinking", `${escapeHtml(c.bar.state)} <span class="muted">(${fmt(c.bar.drinks)} drink${c.bar.drinks === 1 ? "" : "s"})</span>`);
     if (st) {
       out += line("Health", `${fmt(st.hp)} / ${fmt(st.max_hp)}`) + line("Attack", escapeHtml(st.attack)) +
         line("Defence", `${escapeHtml(st.defence_pct)}%`) + line("Speed", escapeHtml(st.speed)) +
@@ -2375,6 +2733,7 @@
 
   function questsPage(c) {
     const qs = c.quests || [];
+    if (!qs.length) return `<div class="muted" style="margin-top:6px">No quests.</div>`;
     const open = qs.filter((q) => !q.done), done = qs.filter((q) => q.done);
     const one = (q) => {
       const r = q.reward || {};
@@ -2405,9 +2764,8 @@
 
   function mapPage() {
     const world = window.__wbCurrentServerId || getCurrentServerId() || "";
-    const api = params.get("api");
     const base = location.pathname.includes("/worldbox-rs/") ? "/worldbox-rs/" : "/";
-    const src = `${base}map.html?embed=1&world=${encodeURIComponent(world)}${api ? `&api=${encodeURIComponent(api)}` : params.has("standalone") ? "&standalone" : ""}`;
+    const src = `${base}map.html?embed=1&world=${encodeURIComponent(world)}${SAFE_API_PARAM ? `&api=${encodeURIComponent(SAFE_API_PARAM)}` : STANDALONE ? "&standalone" : ""}`;
     return `<iframe title="Map" src="${escapeHtml(src)}"></iframe>`;
   }
   const NB_PAGES = { inventory: ["Inventory", inventoryPage], stats: ["Stats", statsPage], quests: ["Quests", questsPage], map: ["Map", mapPage] };
@@ -2461,6 +2819,9 @@
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
     startEl.addEventListener(ev, (e) => e.stopPropagation());
   }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    startEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
   let startRace = "Human";
 
   // The town behind the start screen: its map picture, dimmed and blurred.
@@ -2472,14 +2833,21 @@
   function startShell(inner) {
     const world = getCurrentServerId() || "";
     const town = townOf(world);
+    const bgUrl = STANDALONE
+      ? ((window.__wbLocalMaps || {})[town] || "")
+      : `${apiBase}/api/worlds/${encodeURIComponent(town)}/map.png`;
     startEl.innerHTML = `
-      <div class="bg" style="background-image:url('${STANDALONE ? ((window.__wbLocalMaps || {})[town] || "") : `${apiBase}/api/worlds/${encodeURIComponent(town)}/map.png`}')"></div>
+      <div class="bg"></div>
       <div class="shade"></div>
       <div class="wrap">
         <div class="logo"><h1>WorldBox</h1><div>A small town in the Northern California redwoods</div></div>
         <div class="panel">${inner}</div>
         ${world ? `<div class="world">World: ${escapeHtml(world)}</div>` : ""}
       </div>`;
+    const bgEl = startEl.querySelector(".bg");
+    if (bgEl && bgUrl && /^(https?:|data:image\/png;base64,)/.test(bgUrl)) {
+      bgEl.style.backgroundImage = `url(${JSON.stringify(bgUrl)})`;
+    }
     startEl.classList.add("open");
   }
 
@@ -2507,20 +2875,47 @@
   }
   const canvas = () => document.getElementById("bevy-canvas");
 
+  const isDesktopApp = () => Boolean(window.__wbIsDesktop || window.__TAURI_INTERNALS__);
+  const invokeDesktop = (cmd, args) => {
+    const fn = window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke;
+    return typeof fn === "function" ? fn(cmd, args || {}) : Promise.resolve(null);
+  };
+  if (isDesktopApp()) {
+    window.addEventListener("keydown", (e) => {
+      if (e.repeat) return;
+      const t = e.target;
+      const isEditable = Boolean(
+        t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)
+      );
+      const isF11 = e.key === "F11" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      const isAltEnter = e.key === "Enter" && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !isEditable;
+      if (isF11 || isAltEnter) {
+        e.preventDefault();
+        e.stopPropagation();
+        invokeDesktop("toggle_fullscreen").catch(() => {});
+      }
+    }, true);
+  }
+
   function showStartMenu() {
     const cont = active
       ? `<button class="big primary" id="st-continue"><span class="ic" style="background:${RACE_COLOR[activeSheet?.race] || "#e8c27a"}">${escapeHtml(active.name.charAt(0).toUpperCase())}</span>
            <span><b>Continue as ${escapeHtml(active.name)}</b><span class="s">${activeSheet ? `Level ${fmt(activeSheet.level)} ${escapeHtml(activeSheet.race)} · ${fmt(activeSheet.gold)} coins · ${fmt(activeSheet.gems)} gems` : "Pick up where you left off"}</span></span></button>`
       : "";
+    const desktopBtns = isDesktopApp()
+      ? `<button class="watch" id="st-fullscreen">Fullscreen (F11)</button><button class="watch" id="st-quit">Quit to desktop</button>`
+      : "";
     startShell(`
       ${cont}
       <button class="big" id="st-new"><span class="ic">+</span><span><b>Create a character</b><span class="s">Name them, pick a race and give them a story.</span></span></button>
       <button class="big" id="st-load"><span class="ic">&#8635;</span><span><b>Load a character</b><span class="s">Play as someone you made before.</span></span></button>
-      <div class="row" style="justify-content:center"><button class="watch" id="st-watch">Just watch the town</button></div>`);
+      <div class="row" style="justify-content:center;gap:18px;flex-wrap:wrap"><button class="watch" id="st-watch">Just watch the town</button>${desktopBtns}</div>`);
     startEl.querySelector("#st-continue")?.addEventListener("click", () => enterGame());
     startEl.querySelector("#st-new").addEventListener("click", showStartCreate);
     startEl.querySelector("#st-load").addEventListener("click", showStartLoad);
     startEl.querySelector("#st-watch").addEventListener("click", () => enterGame(true));
+    startEl.querySelector("#st-fullscreen")?.addEventListener("click", () => invokeDesktop("toggle_fullscreen").catch(() => {}));
+    startEl.querySelector("#st-quit")?.addEventListener("click", () => invokeDesktop("quit_app").catch(() => {}));
   }
 
   // Characters live in the town, wherever round it you happen to be.
@@ -2607,6 +3002,36 @@
     }));
   }
 
+  // On a game run on your own computer there is always someone ready to play: whoever you last
+  // played, else one already in the town, else Rowan, made the first time.
+  async function readyCharacter() {
+    if (!/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(apiBase)) return;
+    const town = townOf(getCurrentServerId());
+    const res = await fetch(townPcApi());
+    if (!res.ok) return;
+    const list = (await res.json()).characters || [];
+    if (active && active.world === town && list.some((c) => c.id === active.id)) return;
+    const mine = (c) => { try { return !!localStorage.getItem(tokenKey(c.id)); } catch { return false; } };
+    let pick = list.find(mine) || list[0];
+    if (!pick) {
+      const made = await fetch(townPcApi(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Rowan",
+          race: "Human",
+          bio: "New in town, good with their hands, and fond of long walks under the redwoods.",
+          personality: "Friendly, curious and calm. Asks good questions.",
+        }),
+      });
+      if (!made.ok) return;
+      const data = await made.json();
+      try { localStorage.setItem(tokenKey(data.character.id), data.token); } catch {}
+      pick = data.character;
+    }
+    setActive(pick, town);
+  }
+
   // Show the start screen as soon as we know which world we're in.
   if (!params.has("nochooser")) {
     const waitForWorld = setInterval(() => {
@@ -2614,7 +3039,10 @@
       const creating = creator && !creator.classList.contains("hidden");
       if (creating || !getCurrentServerId()) return;
       clearInterval(waitForWorld);
-      showStartMenu();
+      const patience = new Promise((done) => setTimeout(done, 8000));
+      Promise.race([readyCharacter().catch(() => {}), patience]).then(() => {
+        if (!startEl.classList.contains("open")) showStartMenu();
+      });
     }, 200);
   }
   renderHud();
