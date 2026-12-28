@@ -7,8 +7,7 @@
 //! - each one stays inside their place and never leaves it: [`steer`] keeps them in, and puts
 //!   them straight back if anything takes them out; inside, they wander its rooms (open the
 //!   building to see them);
-//! - their routine is a Pacific-time day of waking hours and sleep (routines run on the UTC
-//!   clock, so [`routine`] shifts it by [`PACIFIC_TO_UTC_MINUTES`]);
+//! - their routine is a day of waking hours and sleep on the town clock (`crate::daytime`);
 //! - [`town_talk`] has one of the ones awake say something every so often, to someone in there
 //!   with them or to a visitor at the door.
 
@@ -22,9 +21,6 @@ pub use super::resident_art::{avatar, Step};
 
 /// The user id the town's residents belong to.
 pub const RESIDENT_USER_ID: &str = "town-residents";
-
-/// The town keeps Pacific Standard Time; routines run on UTC, eight hours ahead.
-pub const PACIFIC_TO_UTC_MINUTES: u16 = 8 * 60;
 
 /// Stands for "anyone who doesn't live here" (a visiting agent) in [`Resident::to`].
 pub const VISITOR: &str = "@visitor";
@@ -41,7 +37,7 @@ pub struct Resident {
     pub bio: &'static str,
     /// How they come across (at most 240 characters).
     pub personality: &'static str,
-    /// When they get up and when they go to sleep, Pacific time (`sleeps` may be past midnight).
+    /// When they get up and when they go to sleep, town time (`sleeps` may be past midnight).
     pub wakes: &'static str,
     pub sleeps: &'static str,
     /// Things they say to anyone, or to nobody in particular.
@@ -233,7 +229,7 @@ pub const RESIDENTS: [Resident; 15] = [
             ("Robert", "Robert, buddy, I'm cutting you off. After this one."),
             ("Rhonda", "Rough day, Rhonda? First one's on the house."),
             ("Pastor Pete", "Pastor! Can I tempt you with a little communion wine?"),
-            (VISITOR, "Welcome to the Loggers! First time? First one's on me."),
+            (VISITOR, "Welcome to the Loggers! Grab a stool. Menu's on the bar."),
         ],
     },
     Resident {
@@ -406,20 +402,19 @@ pub fn is_resident_name(name: &str) -> bool {
     resident_index(name).is_some()
 }
 
-fn pacific_to_utc(hhmm: &str) -> u16 {
-    let m = parse_hhmm(hhmm).unwrap_or(0) % 1440;
-    (m + PACIFIC_TO_UTC_MINUTES) % 1440
+fn at(hhmm: &str) -> u16 {
+    parse_hhmm(hhmm).unwrap_or(0) % 1440
 }
 
-/// The resident's day as routine blocks on the UTC clock routines run on: up and about in their
+/// The resident's day as routine blocks: up and about in their
 /// place from when they wake till bedtime, then asleep in it.
 pub fn routine(idx: usize) -> Vec<RoutineBlockInput> {
     let r = &RESIDENTS[idx];
     let slug = r.name.to_ascii_lowercase().replace(' ', "-");
     let block = |id: &str, from: &str, to: &str, kind: AgentActionKind, place: &str| RoutineBlockInput {
         id: format!("{}-{}", slug, id),
-        start_minute: pacific_to_utc(from),
-        end_minute: pacific_to_utc(to),
+        start_minute: at(from),
+        end_minute: at(to),
         action: AgentAction {
             kind,
             target: Some(ActionTarget::Poi(place.to_string())),
@@ -434,7 +429,7 @@ pub fn routine(idx: usize) -> Vec<RoutineBlockInput> {
     ]
 }
 
-/// The resident's day as `set_routine` blocks (UTC `HH:MM`), for the store.
+/// The resident's day as `set_routine` blocks (`HH:MM`), for the store.
 pub fn routine_hhmm(idx: usize) -> Vec<(String, String, &'static str, String)> {
     routine(idx)
         .into_iter()
@@ -477,6 +472,11 @@ fn mix(mut z: u64) -> u64 {
 pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usize)> {
     let (hx, hy) = home_building(world, idx)?;
     keep_inside(world, unit_id, hx, hy);
+    if RESIDENTS[idx].name == super::bar::KEEPER {
+        if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
+            super::bar::mind_the_bar(u);
+        }
+    }
     Some((hx, hy))
 }
 
@@ -684,9 +684,9 @@ mod tests {
                 .sum();
             assert!((12 * 60..=17 * 60).contains(&up), "{} is up {} minutes a day", r.name, up);
         }
-        // Rhonda's up 07:00-22:00 Pacific, which is 15:00-06:00 UTC.
+        // Rhonda's up 07:00-22:00.
         let b = &routine(0)[0];
-        assert_eq!((b.start_minute, b.end_minute), (15 * 60, 6 * 60));
+        assert_eq!((b.start_minute, b.end_minute), (7 * 60, 22 * 60));
     }
 
     #[test]
@@ -738,7 +738,7 @@ mod tests {
             }
         };
         check(&world, "move-in");
-        // Through a whole day (UTC), the world running between the scheduler's steps
+        // Through a whole day, the world running between the scheduler's steps
         for minute in (0..1440u16).step_by(20) {
             sched.step(&mut world, 1_700_000_000 + minute as i64 * 60, minute);
             for _ in 0..10 {
@@ -758,8 +758,8 @@ mod tests {
     fn town_talk_is_heard_in_the_same_place_and_at_the_door() {
         let mut world = town();
         let (mut sched, _) = move_everyone_in(&mut world);
-        // Noon Pacific (20:00 UTC): everyone's up.
-        sched.step(&mut world, 1_700_000_000, 20 * 60);
+        // Noon: everyone's up.
+        sched.step(&mut world, 1_700_000_000, 12 * 60);
         // A visitor standing at the bar's door
         let (bx, by) = home_building(&world, resident_index("Larry").unwrap()).unwrap();
         let vid = world.spawn_unit(Race::Human, bx as f32 + 0.5, by as f32 + 1.5, Traits(0)).unwrap();
@@ -782,8 +782,8 @@ mod tests {
             assert_eq!(m.speaker_name, "Larry", "only Larry can hear the visitor at the bar");
         }
 
-        // 04:00 Pacific (12:00 UTC): everyone's asleep, and nobody says anything.
-        sched.step(&mut world, 1_700_000_000, 12 * 60);
+        // Four in the morning: everyone's asleep, and nobody says anything.
+        sched.step(&mut world, 1_700_000_000, 4 * 60);
         assert!(town_talk(&mut world, &sched, &mut talk).is_none());
     }
 }

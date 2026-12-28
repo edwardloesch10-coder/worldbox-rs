@@ -4,6 +4,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use worldbox_core::village::bar;
 use worldbox_core::{ItemKind, ItemRarity, Race, Traits, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
@@ -63,6 +64,7 @@ pub struct UnitVisual {
     pub move_hold: f32,
     pub facing_left: bool,
     pub walk_phase: f32,
+    pub drinking: crate::barroom::Drinking,
 }
 
 #[derive(Resource, Default)]
@@ -72,7 +74,7 @@ pub struct UnitVisualPool {
     pub custom_avatar_cache: HashMap<String, (Handle<Image>, Vec2)>,
 }
 
-fn make_rgba_image(
+pub(crate) fn make_rgba_image(
     images: &mut Assets<Image>,
     w: usize,
     h: usize,
@@ -560,7 +562,7 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
             let mut map = HashMap::new();
             for emo in [
                 "happy", "excited", "chill", "love", "proud", "sleepy", "focused", "surprised",
-                "sad", "angry",
+                "sad", "angry", "tipsy", "drunk",
             ] {
                 map.insert(emo.to_string(), build_face_overlay_24x32(&mut images, emo));
             }
@@ -570,7 +572,7 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
             let mut map = HashMap::new();
             for emo in [
                 "happy", "excited", "chill", "love", "proud", "sleepy", "focused", "surprised",
-                "sad", "angry", "task_brew", "task_read", "task_music", "task_work",
+                "sad", "angry", "tipsy", "drunk", "task_brew", "task_read", "task_music", "task_work",
                 "task_science", "task_aim", "task_pray", "task_eat", "task_chat", "task_chalk",
             ] {
                 map.insert(emo.to_string(), build_emote_badge_10x10(&mut images, emo));
@@ -581,6 +583,16 @@ pub fn setup_unit_sprites(mut commands: Commands, mut images: ResMut<Assets<Imag
 
     commands.insert_resource(bank);
     commands.insert_resource(UnitVisualPool::default());
+}
+
+/// The face (and badge) of somebody who's been drinking, whatever their mood.
+fn drunk_face(u: &worldbox_core::Unit) -> Option<&'static str> {
+    match u.drinks {
+        _ if u.is_out() => Some("sleepy"),
+        n if n >= bar::DRUNK => Some("drunk"),
+        n if n >= bar::TIPSY => Some("tipsy"),
+        _ => None,
+    }
 }
 
 /// Builds a crisp 2x pixel-density (24x32) facial expression overlay aligned onto the unit's face.
@@ -672,6 +684,19 @@ fn build_face_overlay_24x32(images: &mut Assets<Image>, emotion: &str) -> Handle
             spx(&mut px, W, H, 12, 11, mouth_dark);
             spx(&mut px, W, H, 13, 12, mouth_dark);
         }
+        "tipsy" | "drunk" => {
+            // Half-shut eyes, a red nose and cheeks, and a crooked grin (drunker: redder)
+            srect(&mut px, W, H, 10, 9, 2, 1, dark);
+            srect(&mut px, W, H, 14, 9, 2, 1, dark);
+            srect(&mut px, W, H, 8, 11, 2, 1, blush);
+            srect(&mut px, W, H, 15, 11, 1, 1, blush);
+            srect(&mut px, W, H, 11, 12, 3, 1, mouth_dark);
+            spx(&mut px, W, H, 14, 11, mouth_dark);
+            if emotion == "drunk" {
+                srect(&mut px, W, H, 12, 10, 2, 1, [236, 84, 84, 255]);
+                srect(&mut px, W, H, 8, 10, 2, 2, blush);
+            }
+        }
         "angry" => {
             // Sharp V-brows + scowl
             spx(&mut px, W, H, 9, 8, dark);
@@ -736,6 +761,24 @@ fn build_emote_badge_10x10(images: &mut Assets<Image>, emotion: &str) -> Handle<
             spx(&mut px, W, H, 7, 2, red);
             spx(&mut px, W, H, 2, 7, red);
             spx(&mut px, W, H, 7, 7, red);
+        }
+        "tipsy" => {
+            // A mug of beer
+            srect(&mut px, W, H, 2, 3, 5, 6, gold);
+            srect(&mut px, W, H, 2, 1, 5, 2, white);
+            srect(&mut px, W, H, 7, 4, 1, 1, gold);
+            srect(&mut px, W, H, 8, 4, 1, 3, gold);
+            srect(&mut px, W, H, 7, 7, 1, 1, gold);
+        }
+        "drunk" => {
+            // Seeing stars: a dizzy swirl
+            srect(&mut px, W, H, 2, 1, 6, 1, gold);
+            srect(&mut px, W, H, 8, 2, 1, 5, gold);
+            srect(&mut px, W, H, 3, 7, 5, 1, gold);
+            srect(&mut px, W, H, 2, 4, 1, 3, gold);
+            srect(&mut px, W, H, 3, 3, 3, 1, gold);
+            srect(&mut px, W, H, 6, 4, 1, 2, gold);
+            srect(&mut px, W, H, 4, 5, 2, 1, gold);
         }
         "sad" => {
             // Blue raindrop / tear
@@ -1135,6 +1178,7 @@ pub fn sync_unit_sprites(
             0.0
         };
         let expanded_home = crate::buildings::active_expanded_home(&sandbox);
+        let at_the_bar = u.inside_home.is_some() && bar::in_bar(world, u);
         let (target_wx, base_wy, target_wz, root_visible, root_scale, anim_x, anim_y) =
             if let Some((hx, hy)) = u.inside_home {
                 if let Some((ehx, ehy)) = expanded_home {
@@ -1149,7 +1193,7 @@ pub fn sync_unit_sprites(
                         (
                             pos.x,
                             pos.y,
-                            21.0 + interp_ry * 0.6,
+                            21.0 + interp_ry * 0.6 + if at_the_bar && interp_ry < bar::COUNTER_BACK { crate::barroom::BEHIND } else { 0.0 },
                             true,
                             1.08f32,
                             interp_rx * 80.0,
@@ -1277,6 +1321,25 @@ pub fn sync_unit_sprites(
                 };
                 Some((handle, it.hold_style.as_str(), it.anim_motion.as_str(), it.rarity))
             });
+        // While a drink's going down, it's what's in hand; on the floor, nothing is.
+        let settled = u.seat.map_or(true, |s| {
+            let (x, y) = bar::stool_spot(s).0;
+            (interp_rx - x).abs() < 0.006 && (interp_ry - y).abs() < 0.006
+        });
+        let sip = pool.map.get_mut(&u.id).and_then(|v| v.drinking.look(u.drinks, u.is_out(), settled, elapsed));
+        let having = sip.filter(|_| u.last_drink > 0).map(|s| bar::drink_art_at(u.last_drink as usize - 1, s.left));
+        let held_custom_info = match having {
+            _ if u.is_out() => None,
+            None => held_custom_info,
+            Some(art) => {
+                if !pool.custom_item_cache.contains_key(art) {
+                    if let Some(h) = crate::buildings::pixel_art_to_image(&mut images, art, worldbox_core::MAX_ITEM_ART_DIM) {
+                        pool.custom_item_cache.insert(art.to_string(), h);
+                    }
+                }
+                pool.custom_item_cache.get(art).map(|h| (h.clone(), "tool", "none", ItemRarity::Common))
+            }
+        };
 
         // Evaluate active character emote/pose/interaction animation (dance, jump, yoga, wave, spin, high_five, hug, bow, toast, spar, cheer, custom)
         let (emote_dx, emote_dy, emote_rot, emote_scale, emote_legs, emote_face_left) =
@@ -1546,6 +1609,18 @@ pub fn sync_unit_sprites(
             let eff_dy = emote_dy + task_dy;
             let eff_rot = emote_rot * task_rot;
             let eff_scale = emote_scale * task_scale;
+            // Tipsy sways, drunk sways a lot, and passed out is flat on the floor.
+            let (eff_dx, eff_dy, eff_rot, eff_scale) = if u.is_out() {
+                let breath = 1.0 + (elapsed * 1.6).sin() * 0.02;
+                (0.0, -2.0, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(breath, 1.0, 1.0))
+            } else if u.drinks >= bar::TIPSY {
+                let k = if u.drinks >= bar::DRUNK { 1.0 } else { 0.45 };
+                let t = elapsed * 1.7 + u.id as f32;
+                let lean = (t.sin() + (t * 0.53).sin() * 0.6) * k;
+                (eff_dx + lean * 1.5, eff_dy, eff_rot * Quat::from_rotation_z(-lean * 0.2), eff_scale)
+            } else {
+                (eff_dx, eff_dy, eff_rot, eff_scale)
+            };
 
             if let Ok(mut tf) = tf_q.get_mut(vis.root) {
                 tf.translation = Vec3::new(
@@ -1563,7 +1638,9 @@ pub fn sync_unit_sprites(
                 tf.rotation = eff_rot;
                 tf.scale = eff_scale;
             }
-            let emo_key = if u.emotion.is_empty() {
+            let emo_key = if let Some(face) = drunk_face(u) {
+                face
+            } else if u.emotion.is_empty() {
                 "happy"
             } else {
                 u.emotion.as_str()
@@ -1737,7 +1814,7 @@ pub fn sync_unit_sprites(
                 let aura_alpha = (base_alpha + pulse * amp_alpha).clamp(0.15, 0.90);
                 let aura_sz = h_sz * (size_mul + pulse * 0.16);
                 if let Ok(mut v) = vis_q.get_mut(vis.held_custom_aura) {
-                    *v = Visibility::Inherited;
+                    *v = if having.is_some() { Visibility::Hidden } else { Visibility::Inherited };
                 }
                 if let Ok(mut sp) = sp_q.get_mut(vis.held_custom_aura) {
                     sp.color = rarity_aura_color(h_rarity, aura_alpha);
@@ -1754,6 +1831,13 @@ pub fn sync_unit_sprites(
                     sp.image = h_img;
                     sp.custom_size = Some(h_sz);
                     sp.flip_x = flip;
+                }
+                // Up to the mouth, tipping as it goes
+                if let Some(s) = sip {
+                    let dir = if flip { -1.0 } else { 1.0 };
+                    h_pos += Vec3::new(-dir * 2.4, 1.9, 0.0) * s.lift;
+                    h_rot *= Quat::from_rotation_z(dir * 0.75 * s.lift);
+                    h_scale *= s.here;
                 }
                 if let Ok(mut tf) = tf_q.get_mut(vis.held_custom) {
                     tf.translation = h_pos;
@@ -1989,7 +2073,9 @@ pub fn sync_unit_sprites(
                             Transform::from_xyz(0.0, 12.7, 0.08).with_scale(Vec3::splat(0.45)),
                         ));
                     }
-                    let emo_key = if u.emotion.is_empty() {
+                    let emo_key = if let Some(face) = drunk_face(u) {
+                        face
+                    } else if u.emotion.is_empty() {
                         "happy"
                     } else {
                         u.emotion.as_str()
@@ -2053,6 +2139,7 @@ pub fn sync_unit_sprites(
                     move_hold: 0.0,
                     facing_left: false,
                     walk_phase: 0.0,
+                    drinking: Default::default(),
                 },
             );
         }

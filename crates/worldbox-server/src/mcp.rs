@@ -151,6 +151,14 @@ pub async fn handle_mcp_request(
     }
 }
 
+/// What the town clock says, for an AI playing someone in it.
+fn town_time() -> Value {
+    use worldbox_core::daytime;
+    let ms = Utc::now().timestamp_millis();
+    let minute = daytime::minute_of_day(ms);
+    json!({ "time": format_hhmm(minute), "day": daytime::weekday(ms), "part_of_day": daytime::part_of_day(minute) })
+}
+
 async fn dispatch_tool(
     name: &str,
     args: Value,
@@ -305,7 +313,19 @@ async fn dispatch_tool(
                 rec.race = r.to_string();
             }
             if let Some(a) = args.get("appearance") {
+                // Their looks are theirs to change; their coins and the rest of the sheet aren't.
+                let sheet = rec.appearance.get("sheet").cloned();
                 rec.appearance = a.clone();
+                match (sheet, rec.appearance.as_object_mut()) {
+                    (Some(s), Some(o)) => {
+                        o.insert("sheet".into(), s);
+                    }
+                    (Some(s), None) => rec.appearance = json!({ "sheet": s }),
+                    (None, Some(o)) => {
+                        o.remove("sheet");
+                    }
+                    (None, None) => {}
+                }
             }
             rec = store.upsert_character(rec).await?;
             let runtime = worlds.get_or_start(&rec.world_id, None).await?;
@@ -316,6 +336,7 @@ async fn dispatch_tool(
             let char_id = parse_uuid_arg(&args, "character_id")?;
             let rec = require_owned_character(store, char_id, user_id).await?;
             let runtime = worlds.get_or_start(&rec.world_id, None).await?;
+            runtime.register_or_update_character(&rec).await?;
             let raw_blocks = args
                 .get("blocks")
                 .and_then(Value::as_array)
@@ -389,6 +410,32 @@ async fn dispatch_tool(
             let rec = require_owned_character(store, char_id, user_id).await?;
             let runtime = worlds.get_or_start(&rec.world_id, None).await?;
 
+            let now_or_later = args.get("execute_at").and_then(Value::as_str).unwrap_or("now");
+            if args.get("action_type").and_then(Value::as_str).is_some_and(is_show_menu) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("The menu can only be put up now: pass execute_at 'now'.".to_string());
+                }
+                crate::db::show_menu(rec.id);
+                return Ok(json!({ "text": MENU_IS_UP }));
+            }
+            if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(bar_action) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Things at the bar can only be done now: pass execute_at 'now'.".to_string());
+                }
+                let mut ask = bar_ask(args.get("params").unwrap_or(&Value::Null));
+                ask.what = what.to_string();
+                return runtime.bar_act(char_id, &ask).await;
+            }
+            if now_or_later.eq_ignore_ascii_case("now") {
+                if let Some(why) = runtime
+                    .unit_of(&rec)
+                    .await
+                    .and_then(|u| worldbox_core::village::bar::cant_move(&u, Utc::now().timestamp()))
+                {
+                    return Err(why);
+                }
+            }
+
             let execute_at_raw = args
                 .get("execute_at")
                 .and_then(Value::as_str)
@@ -431,6 +478,7 @@ async fn dispatch_tool(
                 created_at: Utc::now(),
             };
 
+            runtime.register_or_update_character(&rec).await?;
             // Check scheduler quotas first before persisting
             runtime.enqueue_adhoc(&task).await?;
             let saved = store.insert_adhoc(task).await?;
@@ -482,7 +530,9 @@ async fn dispatch_tool(
 
             Ok(json!({
                 "character": rec,
+                "town_time": town_time(),
                 "live_state": live,
+                "drinking": runtime.bar_brief(&rec).await,
                 "routine_blocks": routine,
                 "pending_adhoc_tasks": pending_adhoc,
                 "your_players_quest": crate::sheet::active_quest_brief(&rec),
@@ -530,8 +580,10 @@ async fn dispatch_tool(
                 "character_id": rec.id,
                 "character_name": rec.name,
                 "messages_from_your_player": lines,
+                "town_time": town_time(),
                 "your_players_quest": crate::sheet::active_quest_brief(&rec),
                 "live_state": live,
+                "drinking": runtime.bar_brief(&rec).await,
                 "places_in_town": places,
                 "next": if lines.is_empty() && !crate::sheet::active_quest_brief(&rec).is_null() {
                     "No new messages. Your player is following the quest in your_players_quest: take a step towards it (respond with action_type MOVE_TO and params.target_poi set to its place, if it names one), then keep listening."
@@ -562,6 +614,10 @@ async fn dispatch_tool(
                 done.insert(
                     "action".into(),
                     match act {
+                        Ok(v) if bar_action(action_type).is_some() => json!({
+                            "text": v["text"], "coins_spent": v["cost"], "coins_left": v["gold"],
+                        }),
+                        Ok(v) if is_show_menu(action_type) => v["text"].clone(),
                         Ok(_) => json!(format!("{} started", action_type)),
                         Err(e) => json!(format!("{} failed: {}", action_type, e)),
                     },
@@ -574,7 +630,7 @@ async fn dispatch_tool(
                 .filter(|t| !t.is_empty())
             {
                 let t: String = text.chars().take(1000).collect();
-                store.add_talk(rec.id, "agent", &t).await?;
+                store.add_talk(rec.id, "agent", &t, false).await?;
                 done.insert("replied".into(), json!(t));
             }
             let listen = args
@@ -599,6 +655,21 @@ async fn dispatch_tool(
             heard["done"] = Value::Object(done);
             Ok(heard)
         }
+        "bar_menu" => {
+            let rec = talk_character(&args, user_id, store).await?;
+            let runtime = worlds.get_or_start(&rec.world_id, None).await?;
+            let menu: Vec<Value> = crate::bar_view::menu()
+                .into_iter()
+                .map(|d| json!({ "name": d["name"], "kind": d["kind"], "coins": d["price"], "note": d["note"] }))
+                .collect();
+            Ok(json!({
+                "bar": worldbox_core::village::bar::BAR,
+                "menu": menu,
+                "you": runtime.bar_brief(&rec).await,
+                "how": "If your player asked to see the menu, don't list it: use respond with action_type SHOW_MENU, which puts the board up on their screen, where they can click drinks to buy them for you. To do things yourself, use respond with action_type BUY_DRINK with params.drink and params.quantity (goes to the bar first if need be; the drinks go in your inventory), DRINK with params.drink (one from your inventory, there or anywhere), ORDER_DRINK with params.drink (buys one and drinks it at once), SIT_AT_BAR (just takes a stool) or STAND_UP.",
+                "effects": "3 drinks and you're tipsy drunk, 6 and you're drunk, more than 8 and you pass out and can't move for a town day (24 real minutes). Once you stop, one wears off every 4 town hours."
+            }))
+        }
         "reply_to_owner" => {
             let rec = talk_character(&args, user_id, store).await?;
             let text: String = args
@@ -610,13 +681,43 @@ async fn dispatch_tool(
                 .chars()
                 .take(1000)
                 .collect();
-            let msg = store.add_talk(rec.id, "agent", &text).await?;
+            let msg = store.add_talk(rec.id, "agent", &text, false).await?;
             Ok(json!({
                 "sent": msg.text,
                 "next": "Call wait_for_messages to hear your player's next message."
             }))
         }
         other => Err(format!("Unknown MCP tool '{}'", other)),
+    }
+}
+
+/// What an action at the bar is called there, if that's what it is.
+fn bar_action(action_type: &str) -> Option<&'static str> {
+    match action_type.trim().to_ascii_uppercase().as_str() {
+        "SIT_AT_BAR" => Some("sit"),
+        "STAND_UP" => Some("stand"),
+        "ORDER_DRINK" => Some("order"),
+        "BUY_DRINK" | "BUY_DRINK_TO_GO" => Some("buy"),
+        "DRINK" => Some("drink"),
+        _ => None,
+    }
+}
+
+/// Putting the menu board up on the player's screen, for them to look at and buy from.
+fn is_show_menu(action_type: &str) -> bool {
+    matches!(action_type.trim().to_ascii_uppercase().as_str(), "SHOW_MENU" | "SHOW_BAR_MENU" | "OPEN_MENU")
+}
+
+const MENU_IS_UP: &str = "The menu board is up on your player's screen. They can click a drink to buy it for you: you go to the bar, and it goes in your inventory, to drink then or later or not at all. Don't list the menu in your reply.";
+
+/// The params of one of those actions: `drink`, `quantity` and `stool`.
+fn bar_ask(v: &Value) -> crate::bar_view::Ask {
+    let n = |k: &str| v.get(k).and_then(|n| n.as_u64().or_else(|| n.as_str()?.trim().parse().ok()));
+    crate::bar_view::Ask {
+        what: String::new(),
+        drink: v.get("drink").and_then(Value::as_str).unwrap_or("").to_string(),
+        qty: n("quantity").or_else(|| n("qty")).unwrap_or(1).min(u16::MAX as u64) as u16,
+        stool: n("stool").map(|s| s as usize),
     }
 }
 
@@ -718,7 +819,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "set_routine",
-            "description": "Atomically replace your character's 24-hour daily routine. Supports midnight wrap-around (e.g. 22:00 to 06:00). Overlapping blocks are rejected.",
+            "description": "Atomically replace your character's 24-hour daily routine. Runs on the town clock (town_time in the replies), where a whole day takes 24 real minutes. Supports midnight wrap-around (e.g. 22:00 to 06:00). Overlapping blocks are rejected.",
             "inputSchema": {
                 "type": "object",
                 "required": ["character_id", "blocks"],
@@ -730,8 +831,8 @@ pub fn tool_definitions() -> Value {
                             "type": "object",
                             "required": ["start_hhmm", "end_hhmm", "action_type"],
                             "properties": {
-                                "start_hhmm": { "type": "string", "description": "Start time in HH:MM (UTC)" },
-                                "end_hhmm": { "type": "string", "description": "End time in HH:MM (UTC)" },
+                                "start_hhmm": { "type": "string", "description": "Start time in HH:MM, town time" },
+                                "end_hhmm": { "type": "string", "description": "End time in HH:MM, town time" },
                                 "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "EXPLORE"] },
                                 "params": {
                                     "type": "object",
@@ -757,12 +858,14 @@ pub fn tool_definitions() -> Value {
                     "character_id": { "type": "string" },
                     "execute_at": { "type": "string", "description": "RFC3339 UTC timestamp (e.g. 2026-12-08T16:30:00Z) or 'now'" },
                     "ttl_seconds": { "type": "integer", "default": 900 },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "EXPLORE"] },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "EXPLORE", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU"] },
                     "params": {
                         "type": "object",
                         "properties": {
                             "target_poi": { "type": "string" },
-                            "message": { "type": "string" }
+                            "message": { "type": "string" },
+                            "drink": { "type": "string" },
+                            "quantity": { "type": "integer" }
                         }
                     }
                 }
@@ -810,19 +913,32 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "character_id": { "type": "string", "description": "Optional if you have only one character" },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "SAY", "STOP", "CHILL", "EXPLORE", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST"] },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "SAY", "STOP", "CHILL", "EXPLORE", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU"], "description": "The last six are for the Loggers Bar. When your player asks for the menu (wherever you are), that's SHOW_MENU: it puts the menu board up on their screen, where they can click drinks to buy them for you. When they say to buy or get a drink, that's BUY_DRINK: it goes in your inventory, to drink there or anywhere, or not at all. DRINK drinks one from your inventory, and ORDER_DRINK buys one and drinks it at once, for when they say to have one and you aren't carrying any; see bar_menu" },
                     "params": {
                         "type": "object",
                         "properties": {
-                            "target_poi": { "type": "string", "description": "A place (e.g. square, home, or a building's name such as 'Loggers Bar') or, for FOLLOW, another character's name" },
+                            "target_poi": { "type": "string", "description": "A place (e.g. square, home, or a building's name such as 'Loggers Bar') or, for FOLLOW and SAY, the name of whoever to follow or say it to" },
                             "x": { "type": "integer" },
                             "y": { "type": "integer" },
-                            "message": { "type": "string", "description": "What to say (SAY), heard in the town's World Chat" }
+                            "message": { "type": "string", "description": "What to say (SAY), heard in the town's World Chat" },
+                            "drink": { "type": "string", "description": "A drink's name from bar_menu, or just a sort, like beer (BUY_DRINK, DRINK, ORDER_DRINK)" },
+                            "quantity": { "type": "integer", "description": "How many to buy (BUY_DRINK, 1-12)" },
+                            "stool": { "type": "integer", "description": "Which stool, 1-6 (SIT_AT_BAR; default the nearest free one)" }
                         }
                     },
                     "reply": { "type": "string", "description": "What to tell your player in the game's chat window" },
                     "then_wait": { "type": "boolean", "default": true, "description": "Listen for their next message after (default true)" },
                     "timeout_seconds": { "type": "integer", "default": 50 }
+                }
+            }
+        },
+        {
+            "name": "bar_menu",
+            "description": "What Larry sells at the Loggers Bar and for how many coins, how many coins you have, how drunk you are, and how to sit down, buy drinks and drink them. This is for you to read: to put the menu up on your player's screen, use respond with action_type SHOW_MENU.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character_id": { "type": "string", "description": "Optional if you have only one character" }
                 }
             }
         },

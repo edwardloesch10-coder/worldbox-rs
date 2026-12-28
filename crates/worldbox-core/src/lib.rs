@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod daytime;
 pub mod norcal;
 pub mod pixel_art;
 pub mod redwood;
@@ -25,7 +26,7 @@ pub use pixel_art::{
     MAX_STRUCT_ART_DIM, MAX_VFX_ART_DIM,
 };
 pub use village_interiors::{
-    render_village_interior, village_interior_plane, village_interior_spots, INTERIOR_H,
+    bar_front, render_village_interior, village_interior_plane, village_interior_spots, INTERIOR_H,
     INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W,
 };
 pub use snapshot::{

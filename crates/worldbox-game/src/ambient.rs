@@ -608,6 +608,9 @@ pub fn animate_world_ambience(
     let dt = time.delta_secs().min(0.1);
     let t = time.elapsed_secs();
     let hide = active_expanded_home(&sandbox).is_some();
+    // The birds and the butterflies go home for the night, and nothing throws a shadow.
+    let dark = crate::night::darkness_now();
+    let gone = hide || dark > 0.55;
     let half_w = WORLD_SPRITE_W * 0.5 + 220.0;
     let half_h = WORLD_SPRITE_H * 0.5 + 140.0;
 
@@ -630,19 +633,19 @@ pub fn animate_world_ambience(
             tf.translation.y = half_h;
         }
         let breathe = 0.85 + 0.15 * (t * 0.4 + cloud.phase).sin();
-        sp.color = Color::srgba(1.0, 1.0, 1.0, cloud.base_alpha * breathe);
+        sp.color = Color::srgba(1.0, 1.0, 1.0, cloud.base_alpha * breathe * (1.0 - dark));
     }
 
     // 2. Gliding & flapping birds
     for (bird, mut tf, mut sp, mut vis) in &mut bird_q {
-        *vis = if hide {
+        *vis = if gone {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
         if let Ok((mut stf, mut svis)) = shadow_tf_q.get_mut(bird.shadow_entity) {
             *svis = *vis;
-            if !hide {
+            if !gone {
                 let ang = t * bird.speed + bird.phase;
                 let x = bird.center.x + ang.cos() * bird.rx;
                 let y = bird.center.y + (ang * 1.15).sin() * bird.ry;
@@ -675,12 +678,12 @@ pub fn animate_world_ambience(
         .unwrap_or(Vec2::new(0.0, -35.0));
 
     for (bfly, mut tf, mut sp, mut vis) in &mut bfly_q {
-        *vis = if hide {
+        *vis = if gone {
             Visibility::Hidden
         } else {
             Visibility::Inherited
         };
-        if hide {
+        if gone {
             continue;
         }
         let a = t * bfly.speed + bfly.phase;

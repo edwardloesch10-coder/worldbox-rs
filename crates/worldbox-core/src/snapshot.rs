@@ -15,7 +15,7 @@ use crate::world::{
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
 const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
-const SNAPSHOT_VERSION: u8 = 15;
+const SNAPSHOT_VERSION: u8 = 17;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -200,6 +200,16 @@ impl World {
                 w.str(f);
             }
             w.u8(u.avatar_fps);
+            // v16: the bar
+            w.u8(u.seat.unwrap_or(u8::MAX));
+            w.u8(u.drinks);
+            w.u8(u.last_drink);
+            w.u64(u.drink_at as u64);
+            w.u64(u.out_until as u64);
+            // v17: where they are in the room
+            for v in [u.home_room_x, u.home_room_y, u.home_target_x, u.home_target_y] {
+                w.f32(v);
+            }
         }
 
         // Dragons
@@ -661,6 +671,20 @@ impl World {
             } else {
                 (None, Vec::new(), 0)
             };
+            let (seat, drinks, last_drink, drink_at, out_until) = if ver >= 16 {
+                let seat = r.u8()?;
+                let (drinks, last) = (r.u8()?, r.u8()?);
+                ((seat != u8::MAX).then_some(seat), drinks, last, r.u64()? as i64, r.u64()? as i64)
+            } else {
+                (None, 0, 0, 0, 0)
+            };
+            let mut room = [0.5f32; 4];
+            if ver >= 17 {
+                for v in &mut room {
+                    let at = r.f32()?;
+                    *v = if at.is_finite() { at.clamp(0.0, 1.0) } else { 0.5 };
+                }
+            }
 
             units.push(Unit {
                 id,
@@ -683,10 +707,10 @@ impl World {
                 detour_ticks: 0,
                 chop_ticks: 0,
                 inside_home,
-                home_room_x: 0.5,
-                home_room_y: 0.5,
-                home_target_x: 0.5,
-                home_target_y: 0.5,
+                home_room_x: room[0],
+                home_room_y: room[1],
+                home_target_x: room[2],
+                home_target_y: room[3],
                 home_timer: 30,
                 home_activity: "Resting at home",
                 wood,
@@ -702,6 +726,11 @@ impl World {
                 avatar_art,
                 avatar_frames,
                 avatar_fps,
+                seat,
+                drinks,
+                drink_at,
+                out_until,
+                last_drink,
             });
         }
 
@@ -994,6 +1023,7 @@ impl World {
             interactions,
             victory,
             tick_count,
+            town_minute: None,
             next_unit_id,
             next_dragon_id,
             next_kingdom_id,
@@ -1181,7 +1211,9 @@ impl World {
 
             let mut custom_log: Option<String> = None;
 
-            if let Some(ui) = unit_idx {
+            if unit_idx.is_some_and(|ui| self.units[ui].is_out()) {
+                custom_log = Some(format!("{} is passed out and didn't stir.", ev.character_name));
+            } else if let Some(ui) = unit_idx {
                 let ux = (self.units[ui].x as usize).clamp(1, WORLD_W - 2);
                 let uy = (self.units[ui].y as usize).clamp(1, WORLD_H - 2);
 
@@ -1567,12 +1599,9 @@ impl World {
                         u.detour_ticks = 100;
                     }
                     AgentActionKind::Say => {
-                        let target_char = match &ev.action.target {
-                            Some(ActionTarget::Poi(n)) if !n.trim().is_empty() => Some(n.as_str()),
-                            _ => None,
-                        };
+                        let to = crate::agent::spoken_to(self, &ev.action, &ev.character_name);
                         if let Some(ref msg) = ev.action.message {
-                            let _ = self.push_chat_message(ui, target_char, msg);
+                            let _ = self.push_chat_message(ui, to.as_deref(), msg);
                         }
                         if matches!(ev.action.target, Some(ActionTarget::Coords(_, _))) {
                             let target_tile = resolve_action_target(self, &ev.action.target, home);
@@ -1596,10 +1625,14 @@ impl World {
                             ),
                             _ => resolve_action_target(self, &ev.action.target, home),
                         };
+                        let uid = self.units[ui].id;
+                        let went_in = crate::agent::go_inside(self, uid, target_tile);
                         let u = &mut self.units[ui];
                         u.hold_ticks = 0;
-                        u.inside_home = None;
-                        if !is_live && u.can_traverse(self.tiles[target_tile.1 * WORLD_W + target_tile.0]) {
+                        if !went_in {
+                            u.inside_home = None;
+                        }
+                        if !went_in && !is_live && u.can_traverse(self.tiles[target_tile.1 * WORLD_W + target_tile.0]) {
                             u.x = (target_tile.0 as f32 + 0.5).clamp(1.5, (WORLD_W - 2) as f32);
                             u.y = (target_tile.1 as f32 + 0.5).clamp(1.5, (WORLD_H - 2) as f32);
                         }
@@ -1714,7 +1747,7 @@ impl World {
                 continue;
             };
             // Do not override an active ad-hoc task or explicit STOP hold
-            if self.units[ui].detour_ticks > 0 || self.units[ui].hold_ticks > 0 {
+            if self.units[ui].detour_ticks > 0 || self.units[ui].hold_ticks > 0 || self.units[ui].is_out() {
                 continue;
             }
             let active_block = spec

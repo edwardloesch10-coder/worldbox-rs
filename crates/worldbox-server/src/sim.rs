@@ -4,11 +4,12 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{Timelike, Utc};
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
+use worldbox_core::daytime;
 use worldbox_core::village::residents::{self, TownTalk, RESIDENTS, RESIDENT_USER_ID};
 use worldbox_core::{
     format_hhmm, validate_and_normalize_routine, ActionTarget, ActiveBehavior, AdhocTask,
@@ -631,7 +632,7 @@ impl WorldRuntime {
 
     pub async fn world_state_message(&self) -> BroadcastMessage {
         let now = Utc::now();
-        let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
+        let minute_of_day = daytime::minute_of_day(now.timestamp_millis());
         let sim_speed = *self.sim_speed.read().await;
         let theme_line = self.theme_line.read().await.clone();
         let world = self.world.read().await;
@@ -677,7 +678,7 @@ impl WorldRuntime {
     }
 
     /// Moves the town's own 15 residents (`village::residents`) in: each gets a character owned by
-    /// `RESIDENT_USER_ID` with their look, bio, and Pacific-time day, and goes inside their
+    /// `RESIDENT_USER_ID` with their look, bio, and day, and goes inside their
     /// assigned building, which they never leave. Existing saved residents are picked up again
     /// rather than duplicated. A resident whose building isn't in this world stays away.
     pub async fn seed_town_residents(&self) {
@@ -842,7 +843,7 @@ impl WorldRuntime {
         }
 
         let now = Utc::now();
-        let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
+        let minute_of_day = daytime::minute_of_day(now.timestamp_millis());
         let pending_tasks = pending_res.unwrap_or_default();
 
         let mut adhoc_specs: Vec<OfflineAdhocSpec> = Vec::new();
@@ -856,6 +857,12 @@ impl WorldRuntime {
                 continue;
             };
             if let Ok(action) = action_from_json(&t.action_type, &t.action_params) {
+                // The scheduler says what it's been given to say; saying it here too would say it twice.
+                if action.kind == AgentActionKind::Say
+                    && self.scheduler.read().await.adhoc_tasks.contains_key(&t.id.to_string())
+                {
+                    continue;
+                }
                 let msg = action.message.clone();
                 adhoc_specs.push(OfflineAdhocSpec {
                     character_name: ch.name.clone(),
@@ -997,6 +1004,28 @@ impl WorldRuntime {
             return Ok((existing.unit_id, existing.home.0, existing.home.1));
         }
 
+        // Back after the world was restarted: they're still standing in it, so carry on with them.
+        let here = world.units.iter().find(|u| u.hp > 0.0 && u.name.eq_ignore_ascii_case(&rec.name)).map(|u| u.id);
+        if let Some(unit_id) = here {
+            let home = ((rec.home_x.max(1) as usize).min(WORLD_W - 2), (rec.home_y.max(1) as usize).min(WORLD_H - 2));
+            sched.characters.insert(
+                cid.clone(),
+                AgentCharacter {
+                    character_id: cid,
+                    user_id: rec.user_id.clone(),
+                    unit_id,
+                    name: rec.name.clone(),
+                    race,
+                    bio: rec.bio.clone(),
+                    home,
+                    routine: vec![],
+                    active: ActiveBehavior::Idle,
+                    last_spoken: None,
+                },
+            );
+            return Ok((unit_id, home.0, home.1));
+        }
+
         let agent = sched.register_character(
             &mut world,
             cid,
@@ -1033,7 +1062,7 @@ impl WorldRuntime {
 
     pub async fn snapshot(&self) -> WorldSnapshot {
         let now = Utc::now();
-        let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
+        let minute_of_day = daytime::minute_of_day(now.timestamp_millis());
         let world = self.world.read().await;
         let sched = self.scheduler.read().await;
 
@@ -1091,6 +1120,91 @@ impl WorldRuntime {
             .cloned()
     }
 
+    /// Does something at the bar for a character, paying Larry out of their coins.
+    pub async fn bar_act(&self, character_id: Uuid, ask: &crate::bar_view::Ask) -> Result<Value, String> {
+        self.at_the_bar(character_id, |world, unit_id, gold, now| crate::bar_view::act(world, unit_id, ask, gold, now)).await
+    }
+
+    /// Does what a line typed to a character asks of the bar; `None` if there's no such asking
+    /// in it, or nobody in the world to do it.
+    pub async fn bar_answer(&self, character_id: Uuid, said: &str) -> Result<Option<Value>, String> {
+        let mut heard = true;
+        let done = self
+            .at_the_bar(character_id, |world, unit_id, gold, now| match crate::bar_view::answer(world, unit_id, said, gold, now) {
+                Some(a) => Ok((a.cost, a.text)),
+                None => {
+                    heard = false;
+                    Err(String::new())
+                }
+            })
+            .await;
+        match done {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if heard && !e.is_empty() => Ok(Some(json!({ "text": e }))),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Something that spends a character's coins on what it does in the world: `act` is given the
+    /// world, their unit, what they have and the time, and says what it cost and what happened.
+    async fn at_the_bar(
+        &self,
+        character_id: Uuid,
+        act: impl FnOnce(&mut World, u32, i64, i64) -> Result<(i64, String), String>,
+    ) -> Result<Value, String> {
+        // One order at a time, so the same coins can't be spent twice.
+        static TILL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _till = TILL.lock().await;
+        let mut rec = self
+            .store
+            .get_character(character_id)
+            .await?
+            .ok_or_else(|| "No such character".to_string())?;
+        let unit_id = match self.unit_of(&rec).await {
+            Some(u) => u.id,
+            None => return Err(format!("{} isn't in the world right now.", rec.name)),
+        };
+        let gold = crate::sheet::gold_of(&rec);
+        let (cost, text, view) = {
+            let mut world = self.world.write().await;
+            let now = Utc::now().timestamp();
+            let (cost, text) = act(&mut world, unit_id, gold, now)?;
+            let view = world
+                .units
+                .iter()
+                .find(|u| u.id == unit_id)
+                .map(|u| crate::bar_view::view(&world, u, now))
+                .unwrap_or(Value::Null);
+            (cost, text, view)
+        };
+        *self.dirty.write().await = true;
+        if cost > 0 {
+            crate::sheet::spend(&mut rec, cost);
+            self.store.upsert_character(rec).await?;
+        }
+        Ok(json!({ "text": text, "cost": cost, "gold": gold - cost, "bar": view }))
+    }
+
+    /// How a character stands with the bar, for its AI; what they can do there if they're in it.
+    pub async fn bar_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        let mut v = crate::bar_view::view(&*self.world.read().await, &u, Utc::now().timestamp());
+        if let Some(o) = v.as_object_mut() {
+            for k in ["drink_at", "out_until", "last_drink", "in_town"] {
+                o.remove(k);
+            }
+        }
+        v["coins"] = json!(crate::sheet::gold_of(rec));
+        if u.is_out() {
+            v["note"] = json!("You've passed out drunk. You can't move or do anything until you wake.");
+        } else if v["in_bar"] == json!(true) {
+            v["note"] = json!("You're in the Loggers Bar. Larry sells drinks: call bar_menu to see them, then respond with SIT_AT_BAR, BUY_DRINK (goes in your inventory) or DRINK. SHOW_MENU puts the menu up on your player's screen.");
+        } else if u.drinks >= worldbox_core::village::bar::TIPSY {
+            v["note"] = json!(format!("You're {}: talk and act like it.", worldbox_core::village::bar::state(&u)));
+        }
+        v
+    }
+
     async fn step_once(&self) {
         let step_num = self.step_counter.fetch_add(1, Ordering::Relaxed) + 1;
         let has_viewers = self.tx.receiver_count() > 0;
@@ -1101,7 +1215,7 @@ impl WorldRuntime {
 
         let now = Utc::now();
         let now_epoch = now.timestamp();
-        let minute_of_day = (now.hour() * 60 + now.minute()) as u16;
+        let minute_of_day = daytime::minute_of_day(now.timestamp_millis());
         let sim_speed = *self.sim_speed.read().await;
         let theme_line = self.theme_line.read().await.clone();
 
@@ -1513,6 +1627,7 @@ fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
         u.id.hash(&mut h);
         u.name.hash(&mut h);
         u.emotion.hash(&mut h);
+        (u.seat, u.drinks, u.drink_at, u.out_until, u.last_drink).hash(&mut h);
         u.held_item_id.hash(&mut h);
         u.custom_items.len().hash(&mut h);
         for it in &u.custom_items {
@@ -1595,8 +1710,8 @@ fn compute_motion_fp(world: &World) -> u64 {
         u.has_boat.hash(&mut h);
         u.attack_flash.hash(&mut h);
         u.inside_home.hash(&mut h);
-        ((u.home_room_x * 100.0).round() as i32).hash(&mut h);
-        ((u.home_room_y * 100.0).round() as i32).hash(&mut h);
+        ((u.home_room_x * 400.0).round() as i32).hash(&mut h);
+        ((u.home_room_y * 400.0).round() as i32).hash(&mut h);
     }
     h.finish()
 }

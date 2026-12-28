@@ -1,3 +1,4 @@
+mod bar_view;
 mod db;
 mod icons;
 mod mcp;
@@ -200,6 +201,11 @@ fn build_router(state: AppState) -> Router {
             "/api/worlds/:world_id/my-characters/:char_id/quest",
             post(track_quest_handler),
         )
+        .route("/api/bar-menu", get(bar_menu_handler))
+        .route(
+            "/api/worlds/:world_id/my-characters/:char_id/bar",
+            post(drink_handler),
+        )
         .route(
             "/api/worlds/:world_id/my-characters/:char_id/talk",
             get(get_talk_handler).post(post_talk_handler),
@@ -216,6 +222,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/worlds/:world_id/selfie.png", get(selfie_png_handler))
         .route("/api/worlds/:world_id/map.png", get(world_map_png_handler))
         .route("/api/ways", get(ways_handler))
+        .route("/api/time", get(time_handler))
         .route("/api/worlds/:world_id/chat", get(list_chat_handler))
         .route("/api/worlds/:world_id/social", get(social_handler))
         .route("/ws/worlds/:world_id", get(ws_world_handler))
@@ -862,7 +869,7 @@ async fn selfie_png_handler(
         .map_err(world_start_err_to_http)?;
     let (png_bytes, _) = {
         let world = rt.world.read().await;
-        let clock_hhmm = worldbox_core::format_hhmm(((world.tick_count / 20) % 1440) as u16);
+        let clock_hhmm = worldbox_core::format_hhmm(worldbox_core::daytime::minute_of_day(chrono::Utc::now().timestamp_millis()));
         let mode = q.mode.as_deref().unwrap_or("selfie");
         let bytes = selfie::render_world_selfie_png(&world, q.character.as_deref(), mode, &clock_hhmm)
             .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -1064,6 +1071,11 @@ fn fresh_maps() -> &'static std::sync::Mutex<std::collections::HashMap<String, V
     static MAPS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> =
         std::sync::OnceLock::new();
     MAPS.get_or_init(Default::default)
+}
+
+/// The server's time, which the page sets the town clock by.
+async fn time_handler() -> Json<Value> {
+    Json(json!({ "now_ms": chrono::Utc::now().timestamp_millis() }))
 }
 
 /// The grid of worlds round a town and the ways between them, for the map page.
@@ -1307,7 +1319,7 @@ async fn social_handler(
         })
         .collect();
 
-    let clock_hhmm = worldbox_core::format_hhmm(((world.tick_count / 20) % 1440) as u16);
+    let clock_hhmm = worldbox_core::format_hhmm(worldbox_core::daytime::minute_of_day(chrono::Utc::now().timestamp_millis()));
     Ok(Json(json!({
         "world_id": rt.world_id,
         "tick": world.tick_count,
@@ -1465,6 +1477,15 @@ async fn create_creation_handler(
     let kind_norm = body.kind.trim().to_ascii_lowercase();
     let result_json = {
         let mut world = rt.world.write().await;
+        // Passed out at the bar, a character does nothing at all until they wake.
+        if let Some(why) = world
+            .units
+            .iter()
+            .find(|u| u.name.eq_ignore_ascii_case(body.character_name.trim()))
+            .and_then(|u| worldbox_core::village::bar::cant_move(u, chrono::Utc::now().timestamp()))
+        {
+            return Err((StatusCode::CONFLICT, why));
+        }
         match kind_norm.as_str() {
             "item" | "custom_item" => {
                 let ui = world
@@ -3127,6 +3148,11 @@ async fn player_sheets(
                 }
             }
         }
+        view["bar"] = match unit.as_ref() {
+            Some(u) => bar_view::view(&*rt.world.read().await, u, chrono::Utc::now().timestamp()),
+            None => Value::Null,
+        };
+        view["menu_asked"] = json!(crate::db::menu_asked(rec.id));
         view["ai_online"] = json!(online);
         view["ai_last_seen_secs"] = json!(last_seen.map(|(ago, _)| ago));
         out.push(view);
@@ -3186,6 +3212,36 @@ async fn talk_owner(
     }
 }
 
+/// Larry's menu, for the page to show when somebody looks at the board on the counter.
+async fn bar_menu_handler() -> Json<Value> {
+    Json(json!({ "menu": bar_view::menu() }))
+}
+
+#[derive(Debug, Deserialize)]
+struct DrinkReq {
+    /// "buy" (into the inventory) or "drink" (one that's in it).
+    #[serde(rename = "do")]
+    what: String,
+    drink: String,
+}
+
+/// A drink bought off the menu board for a character by their own player, or one they have drunk.
+async fn drink_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+    Json(body): Json<DrinkReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rec = talk_owner(&state, &headers, &char_id).await?;
+    let rt = state
+        .worlds
+        .get_or_start(&rec.world_id, None)
+        .await
+        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let ask = bar_view::Ask::one(&body.what, &body.drink).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    rt.bar_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 #[derive(Debug, Deserialize)]
 struct TalkPoll {
     wait: Option<u64>,
@@ -3225,13 +3281,15 @@ async fn get_talk_handler(
             Some(a) if a < 120 => "recent",
             Some(_) => "away",
         };
+        let menu_asked = crate::db::menu_asked(rec.id);
         let key = format!(
-            "{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}",
             lines.len(),
             lines.last().map(|m| m.id.to_string()).unwrap_or_default(),
             lines.iter().filter(|m| m.seen).count(),
             listening,
-            band
+            band,
+            menu_asked.unwrap_or(0)
         );
         let changed = poll.known.as_deref() != Some(key.as_str());
         let t = std::time::Instant::now();
@@ -3239,6 +3297,7 @@ async fn get_talk_handler(
             return Ok(Json(json!({
                 "messages": lines,
                 "ai": { "listening": listening, "last_seen_secs": ago },
+                "menu_asked": menu_asked,
                 "key": key,
             })));
         }
@@ -3263,12 +3322,36 @@ async fn post_talk_handler(
     if text.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "Type something first".to_string()));
     }
-    let msg = state
-        .store
-        .add_talk(rec.id, "you", &text)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(json!({ "message": msg })))
+    // With no AI about, the game itself sees to anything that's about the bar.
+    let ai_about = match state.store.agent_presence(&rec.user_id).await {
+        Some((at, _)) => (chrono::Utc::now() - at).num_seconds() < 120,
+        None => false,
+    };
+    let done = if ai_about || bar_view::hear(&text).is_none() {
+        None
+    } else {
+        let rt = state
+            .worlds
+            .get_or_start(&rec.world_id, None)
+            .await
+            .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+        rt.bar_answer(rec.id, &text).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+    };
+    // (Seen already, so an AI that turns up later doesn't do it all again.)
+    let add = |from: &'static str, text: String, seen: bool| {
+        let store = state.store.clone();
+        async move {
+            store.add_talk(rec.id, from, &text, seen).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+        }
+    };
+    let msg = add("you", text.clone(), done.is_some()).await?;
+    let mut out = json!({ "message": msg, "show_menu": bar_view::hear(&text) == Some(bar_view::Heard::Menu) });
+    if let Some(done) = done {
+        out["bar"] = done["bar"].clone();
+        out["gold"] = done["gold"].clone();
+        out["reply"] = json!(add("agent", done["text"].as_str().unwrap_or_default().to_string(), false).await?);
+    }
+    Ok(Json(out))
 }
 
 #[cfg(test)]
@@ -3567,5 +3650,132 @@ mod tests {
         assert_eq!(list[0]["seen"].as_bool(), Some(true));
         assert_eq!(list[1]["from"].as_str(), Some("agent"));
         assert_eq!(list[1]["text"].as_str(), Some("Heading to Town Hall now!"));
+    }
+
+    #[tokio::test]
+    async fn an_ai_puts_the_menu_up_and_the_player_buys_off_it() {
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let state = AppState {
+            root: PathBuf::from("."),
+            llama_addr: "127.0.0.1:0".to_string(),
+            supabase_url: DEFAULT_SUPABASE_URL.to_string(),
+            allow_anon_mcp: true,
+            store: store.clone(),
+            worlds: worlds.clone(),
+        };
+        let town = "norcal-town".to_string();
+        let made = create_player_character_handler(
+            State(state.clone()),
+            AxumPath(town.clone()),
+            Json(NewPlayerCharacterReq { name: "Moss".to_string(), race: None, bio: None, personality: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        let id = made["character"]["id"].as_str().unwrap().to_string();
+        let token = made["token"].as_str().unwrap().to_string();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {}", token)).unwrap());
+        let poll = |known: Option<String>| {
+            get_talk_handler(
+                State(state.clone()),
+                headers.clone(),
+                AxumPath((town.clone(), id.clone())),
+                Query(TalkPoll { wait: Some(0), known }),
+            )
+        };
+        let before = poll(None).await.unwrap().0;
+        assert_eq!(before["menu_asked"], Value::Null);
+
+        // Their AI is asked for the menu, and puts it up.
+        let user = store.resolve_token(&token).await.unwrap();
+        let call = |args: Value| {
+            handle_mcp_request(
+                JsonRpcRequest {
+                    jsonrpc: Some("2.0".into()),
+                    id: Some(json!(1)),
+                    method: "tools/call".into(),
+                    params: json!({ "name": "respond", "arguments": args }),
+                },
+                user.clone(),
+                &store,
+                &worlds,
+            )
+        };
+        let shown = call(json!({ "action_type": "SHOW_MENU", "reply": "Here it is.", "then_wait": false })).await;
+        let said = shown.result.unwrap()["structuredContent"]["done"]["action"].as_str().unwrap().to_string();
+        assert!(said.contains("on your player's screen"), "{said}");
+        let after = poll(None).await.unwrap().0;
+        assert!(after["menu_asked"].as_i64().is_some());
+        assert_ne!(after["key"], before["key"]);
+        let sheet = player_sheets(&state, &town, Uuid::parse_str(&id).ok()).await;
+        assert_eq!(sheet.unwrap()[0]["menu_asked"], after["menu_asked"]);
+
+        // The player buys a drink off it, which goes in the inventory; nobody else can.
+        let ask = |headers: HeaderMap, what: &str, drink: &str| {
+            drink_handler(
+                State(state.clone()),
+                headers,
+                AxumPath((town.clone(), id.clone())),
+                Json(DrinkReq { what: what.to_string(), drink: drink.to_string() }),
+            )
+        };
+        let price = bar_view::menu().iter().find(|d| d["name"] == "Quarry Stout").unwrap()["price"].as_i64().unwrap();
+        assert_eq!(ask(HeaderMap::new(), "buy", "Quarry Stout").await.unwrap_err().0, StatusCode::UNAUTHORIZED);
+        assert_eq!(ask(headers.clone(), "drink", "Quarry Stout").await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        let got = ask(headers.clone(), "buy", "Quarry Stout").await.unwrap().0;
+        assert_eq!((&got["bar"]["in_bar"], &got["bar"]["drinks"]), (&json!(true), &json!(0)));
+        assert_eq!(got["bar"]["carrying"], json!([{ "name": "Quarry Stout", "qty": 1 }]));
+        assert_eq!(got["gold"].as_i64(), Some(100 - price));
+        // Drinking it is up to them, and costs nothing more.
+        let had = ask(headers.clone(), "drink", "Quarry Stout").await.unwrap().0;
+        assert_eq!((&had["bar"]["drinks"], &had["bar"]["carrying"]), (&json!(1), &json!([])));
+        assert_eq!(had["gold"].as_i64(), Some(100 - price));
+        assert_eq!(ask(headers.clone(), "buy", "milk").await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        assert_eq!(ask(headers.clone(), "leave", "").await.unwrap_err().0, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn what_an_ai_says_is_in_the_world_chat_once() {
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let token = store.issue_token("carol", "Claude").await.unwrap();
+        let user = store.resolve_token(&token).await.unwrap();
+        let call = |name: &'static str, args: Value| {
+            handle_mcp_request(
+                JsonRpcRequest {
+                    jsonrpc: Some("2.0".into()),
+                    id: Some(json!(1)),
+                    method: "tools/call".into(),
+                    params: json!({ "name": name, "arguments": args }),
+                },
+                user.clone(),
+                &store,
+                &worlds,
+            )
+        };
+        let made = call("create_character", json!({ "world_id": "norcal-town", "name": "Wilma", "race": "Human", "bio": "" })).await;
+        assert!(made.error.is_none());
+        let rt = worlds.get_or_start("norcal-town", None).await.unwrap();
+        for (said, to) in [("Evening, everybody!", ""), ("Hey Larry, busy night?", "larry")] {
+            let mut params = json!({ "message": said });
+            if !to.is_empty() {
+                params["target_poi"] = json!(to);
+            }
+            let r = call("respond", json!({ "action_type": "SAY", "params": params, "then_wait": false })).await;
+            assert!(r.error.is_none());
+            // Both of the ways a due action can be picked up get their go at it.
+            for _ in 0..8 {
+                rt.sync_from_db().await;
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+            let world = rt.world.read().await;
+            let heard: Vec<_> = world.chat_messages.iter().filter(|m| m.text == said).collect();
+            assert_eq!(heard.len(), 1, "{said}");
+            assert_eq!((heard[0].speaker_name.as_str(), heard[0].target_name.to_lowercase().as_str()), ("Wilma", to));
+            drop(world);
+            tokio::time::sleep(Duration::from_millis(2700)).await;
+        }
     }
 }

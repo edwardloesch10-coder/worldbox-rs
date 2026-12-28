@@ -7,7 +7,7 @@
 use super::canvas::{shade, tile_hash, FloorStyle, HiResRoom};
 use crate::world::CellState;
 
-const OUT: [u8; 4] = [30, 20, 18, 255];
+pub(super) const OUT: [u8; 4] = [30, 20, 18, 255];
 
 // ============================================================================
 // Rugs & Walkable Floor Decals (Ground)

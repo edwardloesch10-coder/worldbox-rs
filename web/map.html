@@ -92,7 +92,7 @@
         }
       };
       const rawApi = parseAllowedApiBase(params.get("api"));
-      const standalone = !rawApi && params.has("standalone");
+      const standalone = !rawApi && (params.has("standalone") || window.__wbServerFree === true);
       const useRenderBackend =
         /\.github\.io$/i.test(location.hostname) ||
         location.protocol === "tauri:" ||

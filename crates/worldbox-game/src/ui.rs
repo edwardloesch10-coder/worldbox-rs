@@ -2315,7 +2315,7 @@ pub fn build_world_chat(
                         }
                     });
                     top.spawn((
-                        Text::new(m.clock_hhmm.clone()),
+                        Text::new(worldbox_core::daytime::twelve_hour(&m.clock_hhmm)),
                         TextFont {
                             font_size: 11.0,
                             ..default()

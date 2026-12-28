@@ -1,5 +1,5 @@
-// The web version's stand-in for the game server (GitHub Pages, or any page opened with
-// ?standalone). The game runs the town itself in the browser (worldbox-game local.rs); this
+// The web version's stand-in for the game server (any page opened with ?standalone, or a
+// site published with window.__wbServerFree set). The game runs the town itself in the browser (worldbox-game local.rs); this
 // answers the page's character requests the way worldbox-server does (sheet.rs, main.rs),
 // keeping characters in this browser's localStorage. Nothing is sent anywhere.
 (function () {
@@ -20,7 +20,7 @@
     }
   }
   const SAFE_API_PARAM = parseAllowedApiBase(params.get("api"));
-  const STANDALONE = !SAFE_API_PARAM && params.has("standalone");
+  const STANDALONE = !SAFE_API_PARAM && (params.has("standalone") || window.__wbServerFree === true);
   if (!STANDALONE) return;
 
   const BASE = "https://local.worldbox";
@@ -80,17 +80,8 @@
     return [level, left, level * 100];
   }
 
-  const QUESTS = [
-    { id: "wake-up", title: "Wake up", detail: "Connect an AI so your character can start doing things.", goal: ["ai"], xp: 25, coins: 10, gems: 0 },
-    { id: "coffee-run", title: "Coffee run", detail: "Stop in at Redwood Coffee.", goal: ["visit", "Redwood Coffee"], xp: 40, coins: 10, gems: 1 },
-    { id: "supplies", title: "Stock up", detail: "Visit the General Store.", goal: ["visit", "General Store"], xp: 40, coins: 10, gems: 0 },
-    { id: "town-hall", title: "Meet the mayor", detail: "Pay a visit to the Town Hall.", goal: ["visit", "Town Hall"], xp: 50, coins: 15, gems: 1 },
-    { id: "bank", title: "Open an account", detail: "Stop by the Pioneer Bank and say hello to Banker Bill.", goal: ["visit", "Pioneer Bank"], xp: 40, coins: 20, gems: 0 },
-    { id: "woodcutter", title: "Woodcutter", detail: "Gather 10 wood.", goal: ["wood", 10], xp: 60, coins: 25, gems: 0 },
-    { id: "stonemason", title: "Stonemason", detail: "Gather 10 stone.", goal: ["stone", 10], xp: 60, coins: 25, gems: 0 },
-    { id: "first-fight", title: "Stand your ground", detail: "Win your first fight.", goal: ["kills", 1], xp: 100, coins: 40, gems: 2 },
-    { id: "rising", title: "Rising star", detail: "Reach level 3.", goal: ["level", 3], xp: 0, coins: 100, gems: 5 },
-  ];
+  // None come with the game (as sheet.rs).
+  const QUESTS = [];
 
   function progress(q, sheet, unit, places) {
     const [kind, arg] = q.goal;
@@ -200,6 +191,7 @@
       attributes: sheet.attributes || {},
       stats: unit ? unit.stats : null,
       inventory: unit ? unit.inventory : null,
+      bar: unit ? unit.bar : null,
       quests,
       active_quest: aq ? aq.id : null,
       portrait_at: rec.portrait_at || null,
@@ -216,7 +208,11 @@
   function readSheet(town, rec) {
     const unit = unitOf(town, rec.id);
     const finished = advanceQuests(rec.sheet, unit, placesFor(town));
-    if (finished.length) saveChar(town, rec);
+    // What's been drunk and what's carried is kept too, for when the page is reloaded.
+    const bar = unit && unit.bar;
+    const barChanged = bar && (bar.drinks || bar.carrying.length || rec.bar) && JSON.stringify(bar) !== JSON.stringify(rec.bar);
+    if (barChanged) rec.bar = bar;
+    if (finished.length || barChanged) saveChar(town, rec);
     if (!rec.portrait_url && unit) requestPortrait(town, rec);
     return sheetView(town, rec);
   }
@@ -279,7 +275,7 @@
       const at = spawnAsked.get(key) || 0;
       if (Date.now() - at < 3000) return;
       spawnAsked.set(key, Date.now());
-      send({ op: "spawn", world: s.world, id: rec.id, name: rec.name, race: rec.race, bio: rec.bio || "", n });
+      send({ op: "spawn", world: s.world, id: rec.id, name: rec.name, race: rec.race, bio: rec.bio || "", n, bar: rec.bar || null });
     });
     // The start screen's backdrop is the town's map.
     const bg = document.querySelector("#pc-start .bg");
@@ -289,6 +285,41 @@
       });
     }
   };
+
+  // ── The bar (worldbox-server bar_view.rs): the game does it, the coins are kept here ──
+  let barAsks = 0;
+  let till = Promise.resolve();
+  async function askGame(cmd, key) {
+    window.__wbLocalBar = window.__wbLocalBar || {};
+    send(Object.assign({ ask: key }, cmd));
+    for (let i = 0; i < 100; i++) {
+      await sleep(30);
+      const got = window.__wbLocalBar[key];
+      if (got !== undefined) {
+        if (key !== "menu") delete window.__wbLocalBar[key];
+        return JSON.parse(got);
+      }
+    }
+    throw new Error("The bar isn't answering");
+  }
+  // One at a time, so the same coins can't be spent twice.
+  function askBar(cmd, town, rec) {
+    const turn = till.then(async () => {
+      const before = charsIn(town).find((c) => c.id === rec.id) || rec;
+      const got = await askGame(Object.assign({ gold: before.sheet.gold || 0 }, cmd), `ask${++barAsks}`);
+      if (got.bar) {
+        const fresh = charsIn(town).find((c) => c.id === rec.id) || rec;
+        fresh.sheet.gold = (fresh.sheet.gold || 0) - (got.cost || 0);
+        fresh.bar = got.bar;
+        saveChar(town, fresh);
+        got.gold = fresh.sheet.gold;
+      }
+      return got;
+    });
+    till = turn.catch(() => {});
+    return turn;
+  }
+  const barMenu = () => ((window.__wbLocalBar || {}).menu ? Promise.resolve(JSON.parse(window.__wbLocalBar.menu)) : askGame({ op: "bar_menu" }, "menu"));
 
   // ── The requests ──
   const json = (body, status = 200) =>
@@ -301,6 +332,7 @@
     let m;
     if (path === "/api/worlds" && method === "POST") return json({ ok: true });
     if (path === "/api/health") return json({ ok: true });
+    if (path === "/api/bar-menu") return json({ menu: await barMenu() });
     if ((m = path.match(/^\/api\/worlds\/([^/]+)\/my-characters\/?$/))) {
       const town = decodeURIComponent(m[1]);
       if (method === "POST") {
@@ -347,21 +379,32 @@
         if (!at) return text("Couldn't take the snapshot");
         return json({ portrait_at: at });
       }
+      if (rest === "/bar" && method === "POST") {
+        const got = await askBar({ op: "drink", id, do: String(body.do || ""), drink: String(body.drink || "") }, town, rec)
+          .catch(() => ({ error: "The bar isn't answering. Try again in a moment." }));
+        return got.error ? text(got.error) : json(got);
+      }
       if (rest === "/talk") {
         const lines = talk.get(id) || [];
         if (method === "POST") {
           const t = String(body.text || "").trim().slice(0, 1000);
           if (!t) return text("Type something first");
-          const msg = { id: crypto.randomUUID(), character_id: id, from: "you", text: t, created_at: nowIso(), seen: false };
+          const line = (from, said, seen) => ({ id: crypto.randomUUID(), character_id: id, from, text: said, created_at: nowIso(), seen });
+          // There's never an AI here, but anything about the bar the game sees to itself.
+          const got = await askBar({ op: "talk", id, text: t }, town, rec).catch(() => ({}));
+          const msg = line("you", t, !!got.text);
           lines.push(msg);
           talk.set(id, lines);
-          return json({ message: msg });
+          if (!got.text) return json({ message: msg });
+          const reply = line("agent", got.text, false);
+          lines.push(reply);
+          return json({ message: msg, reply, show_menu: !!got.show_menu, bar: got.bar || null, gold: got.gold });
         }
-        const key = `${lines.length}:none`;
-        if (url.searchParams.get("known") === key) {
-          await sleep(Math.min(25, Number(url.searchParams.get("wait") || 0)) * 1000);
-        }
-        return json({ messages: lines, ai: { listening: false, last_seen_secs: null }, key });
+        const now = () => talk.get(id) || [];
+        const until = Date.now() + Math.min(25, Number(url.searchParams.get("wait") || 0)) * 1000;
+        while (url.searchParams.get("known") === `${now().length}:none` && Date.now() < until) await sleep(150);
+        const key = `${now().length}:none`;
+        return json({ messages: now(), ai: { listening: false, last_seen_secs: null }, key });
       }
     }
     if ((m = path.match(/^\/api\/worlds\/([^/]+)\/map\.png$/))) {

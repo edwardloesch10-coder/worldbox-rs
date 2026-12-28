@@ -76,6 +76,7 @@ pub fn sheet_of(rec: &CharacterRecord) -> (Value, bool) {
 }
 
 /// What a quest asks for.
+#[allow(dead_code)] // until there are quests that ask for them
 #[derive(Clone, Copy, Debug)]
 pub enum Goal {
     /// Have an AI give the character something to do.
@@ -98,18 +99,8 @@ pub struct QuestDef {
     pub gems: i64,
 }
 
-/// Every character's quests, in the order the notebook lists them.
-pub const QUESTS: [QuestDef; 9] = [
-    QuestDef { id: "wake-up", title: "Wake up", detail: "Connect an AI so your character can start doing things.", goal: Goal::ConnectAi, xp: 25, coins: 10, gems: 0 },
-    QuestDef { id: "coffee-run", title: "Coffee run", detail: "Stop in at Redwood Coffee.", goal: Goal::Visit("Redwood Coffee"), xp: 40, coins: 10, gems: 1 },
-    QuestDef { id: "supplies", title: "Stock up", detail: "Visit the General Store.", goal: Goal::Visit("General Store"), xp: 40, coins: 10, gems: 0 },
-    QuestDef { id: "town-hall", title: "Meet the mayor", detail: "Pay a visit to the Town Hall.", goal: Goal::Visit("Town Hall"), xp: 50, coins: 15, gems: 1 },
-    QuestDef { id: "bank", title: "Open an account", detail: "Stop by the Pioneer Bank and say hello to Banker Bill.", goal: Goal::Visit("Pioneer Bank"), xp: 40, coins: 20, gems: 0 },
-    QuestDef { id: "woodcutter", title: "Woodcutter", detail: "Gather 10 wood.", goal: Goal::Wood(10), xp: 60, coins: 25, gems: 0 },
-    QuestDef { id: "stonemason", title: "Stonemason", detail: "Gather 10 stone.", goal: Goal::Stone(10), xp: 60, coins: 25, gems: 0 },
-    QuestDef { id: "first-fight", title: "Stand your ground", detail: "Win your first fight.", goal: Goal::Kills(1), xp: 100, coins: 40, gems: 2 },
-    QuestDef { id: "rising", title: "Rising star", detail: "Reach level 3.", goal: Goal::Level(3), xp: 0, coins: 100, gems: 5 },
-];
+/// Every character's quests, in the order the notebook lists them. None come with the game.
+pub const QUESTS: &[QuestDef] = &[];
 
 /// A building's spot in the world, for visit quests: (name, x0, y0, x1, y1) in tiles.
 pub type Place = (String, usize, usize, usize, usize);
@@ -128,6 +119,20 @@ pub fn places_in(world: &worldbox_core::World) -> Vec<Place> {
 
 fn int(sheet: &Value, key: &str) -> i64 {
     sheet.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+pub fn gold_of(rec: &CharacterRecord) -> i64 {
+    int(&sheet_of(rec).0, "gold")
+}
+
+/// Takes coins off the character's sheet (the caller has checked there are enough, and saves it).
+pub fn spend(rec: &mut CharacterRecord, coins: i64) {
+    let (mut sheet, _) = sheet_of(rec);
+    sheet["gold"] = json!((int(&sheet, "gold") - coins).max(0));
+    if !rec.appearance.is_object() {
+        rec.appearance = json!({});
+    }
+    rec.appearance["sheet"] = sheet;
 }
 
 fn done_ids(sheet: &Value) -> Vec<String> {
@@ -233,6 +238,10 @@ pub fn active_quest_brief(rec: &CharacterRecord) -> Value {
 /// Marks every quest the character has now finished as done and pays its reward into the sheet.
 /// Returns the quests finished just now (the sheet needs saving if there are any).
 pub fn advance_quests(sheet: &mut Value, unit: Option<&Unit>, ai: bool, places: &[Place]) -> Vec<&'static QuestDef> {
+    advance(QUESTS, sheet, unit, ai, places)
+}
+
+fn advance(quests: &'static [QuestDef], sheet: &mut Value, unit: Option<&Unit>, ai: bool, places: &[Place]) -> Vec<&'static QuestDef> {
     let mut finished = Vec::new();
     if !sheet.is_object() {
         return finished;
@@ -240,7 +249,7 @@ pub fn advance_quests(sheet: &mut Value, unit: Option<&Unit>, ai: bool, places: 
     // Rewards can finish a level quest, so go round until nothing more finishes.
     loop {
         let done = done_ids(sheet);
-        let next = QUESTS.iter().find(|q| {
+        let next = quests.iter().find(|q| {
             !done.iter().any(|d| d == q.id) && {
                 let (have, need) = progress(q, sheet, unit, ai, places);
                 have >= need
@@ -479,19 +488,45 @@ mod tests {
     }
 
     #[test]
-    fn quests_pay_once_and_can_chain() {
+    fn drinks_are_paid_for_off_the_sheet() {
+        let mut rec: CharacterRecord = serde_json::from_value(json!({
+            "id": Uuid::nil(), "world_id": "norcal-town", "user_id": "player-1", "name": "Guest", "race": "Human",
+            "bio": "", "personality": "", "appearance": {"hat": "red"}, "home_x": 1, "home_y": 1,
+            "created_at": "2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(gold_of(&rec), 100);
+        spend(&mut rec, 27);
+        assert_eq!((gold_of(&rec), rec.appearance["hat"].as_str()), (73, Some("red")));
+        spend(&mut rec, 500);
+        assert_eq!(gold_of(&rec), 0, "never below nothing");
+    }
+
+    #[test]
+    fn a_new_character_has_no_quests() {
         let mut sh = new_sheet(Uuid::nil(), Race::Human);
-        assert!(advance_quests(&mut sh, None, false, &[]).is_empty());
-        let got: Vec<_> = advance_quests(&mut sh, None, true, &[]).iter().map(|q| q.id).collect();
+        assert!(advance_quests(&mut sh, None, true, &[]).is_empty());
+        assert!(quests_view(&sh, None, true, &[]).is_empty());
+    }
+
+    #[test]
+    fn quests_pay_once_and_can_chain() {
+        static SOME: [QuestDef; 2] = [
+            QuestDef { id: "wake-up", title: "Wake up", detail: "Connect an AI so your character can start doing things.", goal: Goal::ConnectAi, xp: 25, coins: 10, gems: 0 },
+            QuestDef { id: "rising", title: "Rising star", detail: "Reach level 3.", goal: Goal::Level(3), xp: 0, coins: 100, gems: 5 },
+        ];
+        let mut sh = new_sheet(Uuid::nil(), Race::Human);
+        assert!(advance(&SOME, &mut sh, None, false, &[]).is_empty());
+        let got: Vec<_> = advance(&SOME, &mut sh, None, true, &[]).iter().map(|q| q.id).collect();
         assert_eq!(got, vec!["wake-up"]);
         assert_eq!(sh["experience"], json!(25));
         assert_eq!(sh["gold"], json!(110));
         // Again: nothing new, nothing paid twice.
-        assert!(advance_quests(&mut sh, None, true, &[]).is_empty());
+        assert!(advance(&SOME, &mut sh, None, true, &[]).is_empty());
         assert_eq!(sh["experience"], json!(25));
         // Enough experience for level 3 finishes "Rising star" too.
         sh["experience"] = json!(300);
-        let got: Vec<_> = advance_quests(&mut sh, None, true, &[]).iter().map(|q| q.id).collect();
+        let got: Vec<_> = advance(&SOME, &mut sh, None, true, &[]).iter().map(|q| q.id).collect();
         assert_eq!(got, vec!["rising"]);
         assert_eq!(sh["gems"], json!(5));
     }

@@ -22,6 +22,7 @@ mod rooms_homes;
 mod rooms_resort;
 mod rooms_ruins;
 
+pub use rooms_downtown::bar_front;
 pub use canvas::{INTERIOR_H, INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W};
 
 fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {

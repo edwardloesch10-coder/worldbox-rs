@@ -18,6 +18,8 @@ use crate::SandboxRes;
 #[path = "../../worldbox-server/src/icons.rs"]
 #[allow(dead_code)]
 mod icons;
+#[path = "../../worldbox-server/src/bar_view.rs"]
+mod bar_view;
 #[path = "../../worldbox-server/src/selfie.rs"]
 #[allow(dead_code)]
 mod selfie;
@@ -231,6 +233,24 @@ fn spawn_player(world: &mut World, town: &mut LocalTown, id: &str, name: &str, r
     }
 }
 
+/// Gives a character back the drink in them and in their pack from before the page was reloaded
+/// (`bar` is the `bar_view::view` the page kept).
+fn drunk_as_before(world: &mut World, unit_id: u32, bar: &Value) {
+    let Some(ui) = world.units.iter().position(|u| u.id == unit_id) else { return };
+    let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let u = &mut world.units[ui];
+    u.drinks = n(bar, "drinks").clamp(0, 9) as u8;
+    u.drink_at = n(bar, "drink_at");
+    u.out_until = n(bar, "out_until");
+    u.last_drink = n(bar, "last_drink").clamp(0, 255) as u8;
+    for c in bar.get("carrying").and_then(Value::as_array).into_iter().flatten() {
+        let name = c.get("name").and_then(Value::as_str).unwrap_or("");
+        if let Some(i) = worldbox_core::village::bar::find_drink(name) {
+            let _ = worldbox_core::village::bar::pack(world, ui, i, n(c, "qty").clamp(1, 64) as u16);
+        }
+    }
+}
+
 fn data_url(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", worldbox_core::b64_encode(png))
 }
@@ -262,7 +282,49 @@ pub fn local_commands(mut sandbox: ResMut<SandboxRes>, mut chat: ResMut<ChatRes>
                 let n = cmd.get("n").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let world = &mut sandbox.world;
                 spawn_player(world, &mut town, &s("id"), &s("name"), &s("race"), &s("bio"), n);
+                if let (Some(uid), Some(bar)) = (town.players.get(&s("id")), cmd.get("bar")) {
+                    drunk_as_before(world, *uid, bar);
+                }
                 town.publish_in = 0.0;
+            }
+            // A line typed to a character: if it's about the bar, it's done here and now. The page
+            // keeps the coins and says how many there are.
+            "talk" => {
+                let now = (wb_local_now_ms() / 1000.0) as i64;
+                let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
+                let world = &mut sandbox.world;
+                let done = match town.players.get(&s("id")) {
+                    Some(&uid) => bar_view::answer(world, uid, &s("text"), gold, now).map(|a| {
+                        let view = world.units.iter().find(|u| u.id == uid).map(|u| bar_view::view(world, u, now));
+                        json!({ "text": a.text, "cost": a.cost, "bar": view })
+                    }),
+                    None => None,
+                };
+                let mut out = done.unwrap_or_else(|| json!({}));
+                out["show_menu"] = json!(bar_view::hear(&s("text")) == Some(bar_view::Heard::Menu));
+                wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
+                town.publish_in = 0.0;
+            }
+            // A drink bought off the board, or one of theirs drunk.
+            "drink" => {
+                let now = (wb_local_now_ms() / 1000.0) as i64;
+                let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
+                let world = &mut sandbox.world;
+                let out = match town.players.get(&s("id")) {
+                    Some(&uid) => match bar_view::Ask::one(&s("do"), &s("drink")).and_then(|ask| bar_view::act(world, uid, &ask, gold, now)) {
+                        Ok((cost, text)) => {
+                            let view = world.units.iter().find(|u| u.id == uid).map(|u| bar_view::view(world, u, now));
+                            json!({ "text": text, "cost": cost, "bar": view })
+                        }
+                        Err(why) => json!({ "error": why }),
+                    },
+                    None => json!({ "error": "They aren't in the town right now." }),
+                };
+                wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
+                town.publish_in = 0.0;
+            }
+            "bar_menu" => {
+                wb_local_put("__wbLocalBar", "menu", &json!(bar_view::menu()).to_string());
             }
             "portrait" => {
                 let url = match selfie::render_portrait_png(&sandbox.world, &s("name")) {
@@ -301,7 +363,7 @@ pub fn local_step(time: Res<Time>, mut sandbox: ResMut<SandboxRes>, mut town: Re
         town.accum -= STEP_SECS;
         n += 1;
         let now = (wb_local_now_ms() / 1000.0) as i64;
-        let minute = ((now.rem_euclid(86_400)) / 60) as u16;
+        let minute = worldbox_core::daytime::minute_of_day(crate::night::town_ms());
         let LocalTown { sched, talk, steps, .. } = &mut *town;
         let world = &mut sandbox.world;
         sched.step(world, now, minute);
@@ -436,6 +498,7 @@ fn unit_view(world: &World, u: &Unit, race: Race) -> Value {
             "wood": u.wood, "stone": u.stone, "boat": u.has_boat, "items": items, "gear": gear, "pack": pack,
         },
         "x": u.x, "y": u.y, "wood": u.wood, "stone": u.stone, "kills": u.kills,
+        "bar": bar_view::view(world, u, (wb_local_now_ms() / 1000.0) as i64),
         "targets": gathering_targets(world, u),
     })
 }

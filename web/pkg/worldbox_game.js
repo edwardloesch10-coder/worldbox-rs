@@ -1,19 +1,21 @@
 import { wb_report_summer } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline0.js';
 import { wb_report_ski } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline1.js';
-import { wb_report_art, wb_report_nephilim } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js';
+import { wb_pop_agent_sync_payload, wb_pop_auth_frame, wb_pop_focus_unit, wb_pop_restore_payload, wb_pop_unit_deltas, wb_push_snapshot, wb_send_auth_equip, wb_send_auth_speed, wb_send_auth_toggle_home } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js';
+import { wb_report_critters } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline11.js';
+import { wb_report_art, wb_report_nephilim } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline12.js';
 import { wb_pop_pinch_zoom, wb_pop_world_theme } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js';
 import { wb_report_coast } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js';
 import { wb_current_world_id, wb_pop_chat_cmd, wb_pop_touch_event, wb_take_way_out } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline4.js';
 import { wb_local_pop_cmd, wb_local_pop_world, wb_local_publish, wb_local_put } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js';
-import { wb_quest_target } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js';
-import { wb_report_casino } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js';
-import { wb_pop_agent_sync_payload, wb_pop_auth_frame, wb_pop_focus_unit, wb_pop_restore_payload, wb_pop_unit_deltas, wb_push_snapshot, wb_send_auth_equip, wb_send_auth_speed, wb_send_auth_toggle_home } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js';
-import { wb_report_critters } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js';
-import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js"
-import * as import2 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js"
-import * as import3 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js"
-import * as import4 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js"
-import * as import5 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js"
+import { wb_quest_target } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js';
+import { wb_report_casino } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js';
+import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js"
+import * as import2 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js"
+import * as import3 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js"
+import * as import4 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js"
+import * as import5 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
+import * as import6 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js"
+import * as import7 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js"
 
 function __wbg_get_imports() {
     const import0 = {
@@ -1745,52 +1747,52 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___wasm_bindgen_34ae643b8b38e88e___JsValue______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Array<any>"), NamedExternref("ResizeObserver")], shim_idx: 39634, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Array<any>"), NamedExternref("ResizeObserver")], shim_idx: 39635, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___js_sys_fbf0169f6f14be40___Array__web_sys_4a90c1866fb029f3___features__gen_ResizeObserver__ResizeObserver______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Array<any>")], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Array<any>")], shim_idx: 39634, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___js_sys_fbf0169f6f14be40___Array______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___wasm_bindgen_34ae643b8b38e88e___JsValue______true__4);
             return ret;
         },
         __wbindgen_generic_0000000000000006: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("FocusEvent")], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("FocusEvent")], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___wasm_bindgen_34ae643b8b38e88e___JsValue______true__5);
             return ret;
         },
         __wbindgen_generic_0000000000000007: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("KeyboardEvent")], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("KeyboardEvent")], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___wasm_bindgen_34ae643b8b38e88e___JsValue______true__6);
             return ret;
         },
         __wbindgen_generic_0000000000000008: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PageTransitionEvent")], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PageTransitionEvent")], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___wasm_bindgen_34ae643b8b38e88e___JsValue______true__7);
             return ret;
         },
         __wbindgen_generic_0000000000000009: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___wasm_bindgen_34ae643b8b38e88e___JsValue______true__8);
             return ret;
         },
         __wbindgen_generic_000000000000000a: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 39633, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke___wasm_bindgen_34ae643b8b38e88e___JsValue______true__9);
             return ret;
         },
         __wbindgen_generic_000000000000000b: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 39631, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 39632, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_34ae643b8b38e88e___convert__closures_____invoke_______true_);
             return ret;
         },
@@ -1851,11 +1853,13 @@ function __wbg_get_imports() {
     return {
         __proto__: null,
         "./worldbox_game_bg.js": import0,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js": import1,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js": import2,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js": import3,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js": import4,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js": import5,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js": import1,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js": import2,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import3,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js": import4,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import5,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import6,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js": import7,
     };
 }
 

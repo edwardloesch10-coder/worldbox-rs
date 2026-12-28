@@ -1,7 +1,7 @@
 //! 5-room `80x50`-tile (`1280x800` px) Downtown Commercial interiors:
 //! Redwood Coffee, General Store, Loggers Bar, Antique Shop & Car Dealership.
 
-use super::canvas::{FloorStyle, HiResRoom, RoomPalette};
+use super::canvas::{FloorStyle, HiResRoom, RoomPalette, INTERIOR_W};
 use super::furniture::*;
 use crate::world::CellState;
 
@@ -241,6 +241,54 @@ pub(super) const LOGGERS_BAR_SPOTS: [(f32, f32, &str); 5] = [
     (0.82, 0.72, "Checking barrels in the keg cellar"),
 ];
 
+/// The bar's counter and what stands on it.
+fn bar_counter(r: &mut HiResRoom, trim: [u8; 4]) {
+    service_counter_h(r, 5, 9, 24, [156, 88, 48, 255], [90, 50, 28, 255], trim);
+    beer_tap_tower(r, 10, 9);
+    beer_tap_tower(r, 17, 9);
+    beer_tap_tower(r, 24, 9);
+    cash_register(r, 27, 9);
+    menu_board(r);
+}
+
+/// Larry's menu, chalked up on a board on the counter.
+fn menu_board(r: &mut HiResRoom) {
+    if !r.render_pixels {
+        return;
+    }
+    let (x, y, w, h) = crate::village::bar::MENU_BOARD;
+    let (wood, wood_hi) = ([176, 118, 62, 255], [214, 158, 92, 255]);
+    r.tint_rect_px(x + 2, y + h, w - 2, 3, [16, 10, 8, 90]);
+    for foot in [x + 4, x + w - 8] {
+        r.rect_px(foot, y + h - 1, 4, 4, OUT);
+    }
+    r.rect_px(x, y, w, h, OUT);
+    r.rect_px(x + 1, y + 1, w - 2, h - 2, wood);
+    r.hline_px(x + 1, x + w - 2, y + 1, wood_hi);
+    r.rect_px(x + 3, y + 3, w - 6, h - 6, [30, 44, 40, 255]);
+    r.stroke_rect_px(x + 3, y + 3, w - 6, h - 6, [20, 30, 28, 255]);
+    let (dots, tw) = crate::village::sign_dots("MENU");
+    for (dx, dy) in dots {
+        r.rect_px(x + (w - tw * 2) / 2 + dx * 2, y + 6 + dy * 2, 2, 2, [250, 246, 226, 255]);
+    }
+    for (i, col) in [[255, 208, 98, 255], [198, 226, 214, 255], [240, 154, 140, 255]].into_iter().enumerate() {
+        let ly = y + 19 + i as isize * 3;
+        r.hline_px(x + 7, x + 22 + (i as isize * 5) % 7, ly, col);
+        r.hline_px(x + w - 12, x + w - 8, ly, [250, 246, 226, 255]);
+    }
+}
+
+/// Just the front of the bar (counter, taps, till and menu) with nothing round it, to be drawn
+/// over whoever's behind it: where it goes in the room's picture, its size, and its pixels.
+pub fn bar_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
+    let (x0, y0, w, h) = (5 * 16, 112, 24 * 16, 9 * 16 + 30 - 112);
+    let mut r = HiResRoom::new(true);
+    r.px.fill([0; 4]);
+    bar_counter(&mut r, [228, 178, 66, 255]);
+    let px = (y0..y0 + h).flat_map(|y| r.px[y * INTERIOR_W + x0..y * INTERIOR_W + x0 + w].to_vec()).collect();
+    ((x0, y0), (w, h), px)
+}
+
 pub(super) fn build_loggers_bar(render_pixels: bool) -> HiResRoom {
     let mut r = HiResRoom::new(render_pixels);
     let pal = RoomPalette {
@@ -294,13 +342,9 @@ pub(super) fn build_loggers_bar(render_pixels: bool) -> HiResRoom {
 
     // NW: Main Taproom & Mahogany Bar
     grocery_aisle_rack(&mut r, 5, 3, 22, 31); // back-bar bottles
-    service_counter_h(&mut r, 5, 9, 24, [156, 88, 48, 255], [90, 50, 28, 255], pal.trim);
-    beer_tap_tower(&mut r, 10, 9);
-    beer_tap_tower(&mut r, 17, 9);
-    beer_tap_tower(&mut r, 24, 9);
-    cash_register(&mut r, 27, 9);
-    for sx in [7, 11, 15, 19, 23, 27] {
-        bar_stool(&mut r, sx, 12, [158, 42, 42, 255]);
+    bar_counter(&mut r, pal.trim);
+    for (sx, sy) in crate::village::bar::STOOLS {
+        bar_stool(&mut r, sx as isize, sy as isize, [158, 42, 42, 255]);
     }
     diner_booth(&mut r, 5, 17, [142, 38, 38, 255], pal.wainscot_mid);
     diner_booth(&mut r, 29, 17, [142, 38, 38, 255], pal.wainscot_mid);

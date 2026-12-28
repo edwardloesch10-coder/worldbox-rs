@@ -7,6 +7,7 @@
 //! town park, elementary school, steepled church, ball field and three houses (Lurve Mansion,
 //! Yellow Cottage, Ranch House). Stocked with crisp 16x16 interactive items on walkable Ground cells.
 
+pub mod bar;
 mod camp_art;
 mod casino_art;
 pub mod casino_town;

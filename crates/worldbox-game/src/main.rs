@@ -1,4 +1,5 @@
 mod ambient;
+mod barroom;
 mod buildings;
 mod chat;
 mod coast;
@@ -13,6 +14,7 @@ mod summer_camp;
 mod casino;
 mod ski;
 mod nephilim;
+mod night;
 mod persist;
 mod pixel_art;
 mod quest;
@@ -96,6 +98,10 @@ pub struct SandboxRes {
     pub show_inspector: bool,
     pub show_dock: bool,
     pub pointer_over_chat: bool,
+    /// The press or tap going on now started on the inspector, so it's not for the map behind it.
+    pub press_on_inspector: bool,
+    /// The inspector was open until this very click, which was off it.
+    pub inspector_clicked_off: bool,
     pub chat_minimized: bool,
     pub chat_enlarged: bool,
     pub pan_mode: bool,
@@ -152,6 +158,8 @@ impl Default for SandboxRes {
             show_inspector: false,
             show_dock: false,
             pointer_over_chat: false,
+            press_on_inspector: false,
+            inspector_clicked_off: false,
             chat_minimized: false,
             chat_enlarged: false,
             pan_mode: false,
@@ -190,8 +198,10 @@ fn main() {
         )
         .init_resource::<SandboxRes>()
         .init_resource::<coast::CoastScene>()
+        .init_resource::<barroom::BarRoom>()
         .init_resource::<summer_camp::SummerScene>()
         .init_resource::<chat::ChatRes>()
+        .init_resource::<night::NightSky>()
         .init_resource::<persist::PersistRes>()
         .init_resource::<local::LocalTown>()
         .init_resource::<buildings::CustomStructurePool>()
@@ -220,6 +230,7 @@ fn main() {
                 quest::setup_quest_marker,
                 critters::setup_critters,
                 nephilim::setup_nephilim,
+                night::setup_night,
             )
                 .chain(),
         )
@@ -235,6 +246,7 @@ fn main() {
                     persist::poll_world_restore,
                     persist::poll_live_agent_sync,
                     input::camera_controls,
+                    input::click_off_inspector,
                     input::map_pointer_input,
                     local::local_commands,
                     step_simulation,
@@ -264,6 +276,7 @@ fn main() {
                     (
                         nephilim::sync_crater,
                         camp::sync_camp,
+                        barroom::sync_barroom,
                         casino::sync_casino,
                         ski::sync_ski,
                         ski::paint_mountain,
@@ -281,6 +294,7 @@ fn main() {
                         coast::move_the_sea,
                         coast_life::live_on_the_coast,
                         summer_camp::stir_the_camp,
+                        night::fall_of_night,
                     )
                         .chain(),
                     render::draw_effects_and_gizmos,

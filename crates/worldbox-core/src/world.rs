@@ -1476,6 +1476,15 @@ pub struct Unit {
     pub avatar_frames: Vec<String>,
     /// 0 = walk-cycle frames; 1..=8 = continuous FPS animation
     pub avatar_fps: u8,
+    /// The Loggers Bar stool they're on, or walking to (`village::bar`).
+    pub seat: Option<u8>,
+    /// Drinks in them, and when the count last changed (Unix seconds).
+    pub drinks: u8,
+    pub drink_at: i64,
+    /// Passed out until then (Unix seconds); 0 if they aren't.
+    pub out_until: i64,
+    /// The last thing they drank: its place on the menu plus one, 0 for nothing lately.
+    pub last_drink: u8,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -1487,6 +1496,11 @@ const HOME_SPOTS: [(f32, f32, &str); 5] = [
 ];
 
 impl Unit {
+    /// Passed out drunk (`village::bar`): they don't move or do anything until they wake.
+    pub fn is_out(&self) -> bool {
+        self.out_until != 0
+    }
+
     pub fn age_years(&self) -> u32 {
         16 + self.age_ticks / (TICKS_PER_YEAR as u32)
     }
@@ -1952,6 +1966,8 @@ pub struct World {
     pub interactions: Vec<InteractionEvent>,
     pub victory: Option<VictoryInfo>,
     pub tick_count: u64,
+    /// The town clock (`daytime`), as whoever runs this world last told it. Not saved.
+    pub town_minute: Option<u16>,
     pub(crate) next_unit_id: u32,
     pub(crate) next_dragon_id: u32,
     pub(crate) next_kingdom_id: u32,
@@ -2130,6 +2146,7 @@ impl World {
             interactions: Vec::new(),
             victory: None,
             tick_count: 0,
+            town_minute: None,
             next_unit_id: 1,
             next_dragon_id: 1,
             next_kingdom_id: 1,
@@ -2261,9 +2278,10 @@ impl World {
         crate::agent::find_walkable_tile(self, preferred).unwrap_or(preferred)
     }
 
-    /// Current in-game minute of day (0..1440), matching the YY/MM/DD HH:MM clock (starts at 08:00).
+    /// The time of day (0..1440): the town clock, or a count of ticks from 08:00 where nobody has
+    /// told this world the time.
     pub fn clock_minute_of_day(&self) -> u16 {
-        ((self.tick_count + 480) % 1440) as u16
+        self.town_minute.unwrap_or(((self.tick_count + 480) % 1440) as u16)
     }
 
     fn seed_starter_civilizations(&mut self) {
@@ -3137,6 +3155,11 @@ impl World {
             avatar_art: None,
             avatar_frames: Vec::new(),
             avatar_fps: 0,
+            seat: None,
+            drinks: 0,
+            drink_at: 0,
+            out_until: 0,
+            last_drink: 0,
         });
         Some(id)
     }
@@ -3530,7 +3553,7 @@ impl World {
         let speaker_name = self.units[unit_idx].name.clone();
         let id = self.next_custom_id;
         self.next_custom_id = self.next_custom_id.saturating_add(1);
-        let clock_hhmm = crate::agent::format_hhmm(((self.tick_count / 20) % 1440) as u16);
+        let clock_hhmm = crate::agent::format_hhmm(self.clock_minute_of_day());
         let msg = ChatMessage {
             id,
             speaker_id,
@@ -5015,7 +5038,7 @@ impl World {
 
     /// Send a unit inside the enterable building or custom house at `(hx, hy)`.
     pub fn enter_home(&mut self, unit_id: u32, hx: usize, hy: usize) -> bool {
-        if hx >= WORLD_W || hy >= WORLD_H {
+        if hx >= WORLD_W || hy >= WORLD_H || self.units.iter().any(|u| u.id == unit_id && u.is_out()) {
             return false;
         }
         let b = self.buildings[hy * WORLD_W + hx];
@@ -5041,6 +5064,7 @@ impl World {
             u.target_x = u.x;
             u.target_y = u.y;
             u.inside_home = Some((hx, hy));
+            u.seat = None;
             u.home_room_x = start_rx;
             u.home_room_y = start_ry;
             u.home_target_x = tx;
@@ -5073,6 +5097,9 @@ impl World {
         let Some((hx, hy)) = self.units[idx].inside_home else {
             return false;
         };
+        if self.units[idx].is_out() {
+            return false;
+        }
         let px = hx as f32 + 0.5;
         let py_porch = (hy as f32 + 1.5).min(WORLD_H as f32 - 2.0);
         let porch_walkable = self.tile(hx, (hy + 1).min(WORLD_H - 1)).is_walkable();
@@ -6268,8 +6295,29 @@ impl World {
                     self.units[i].y = hy as f32 + 0.5;
                     self.units[i].hp = (self.units[i].hp + 0.35).min(self.units[i].max_hp);
 
+                    // Out cold: where they fell is where they stay.
+                    if self.units[i].is_out() {
+                        continue;
+                    }
+                    if self.units[i].seat.is_some() {
+                        match self.interior_plane(hx, hy) {
+                            Some(room) if crate::village::bar::in_bar(self, &self.units[i]) => {
+                                crate::village::bar::step_seated(&mut self.units[i], &room);
+                                continue;
+                            }
+                            _ => self.units[i].seat = None,
+                        }
+                    }
+
+                    // Larry has the bar to see to.
+                    if crate::village::bar::keeps_bar(self, &self.units[i]) {
+                        let taken = crate::village::bar::stools_taken(self);
+                        crate::village::bar::step_keeper(&mut self.units[i], &mut self.rng, &taken);
+                        continue;
+                    }
+
                     let room_plane = self.interior_plane(hx, hy);
-                    let spots = self.home_spots_for(hx, hy);
+                    let spots: &'static [(f32, f32, &'static str)] = self.home_spots_for(hx, hy);
                     let (x_lo, x_hi, y_lo, y_hi) = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
                         (0.03, 0.97, 0.05, 0.96)
                     } else {
@@ -6384,6 +6432,10 @@ impl World {
                     }
                     continue;
                 }
+            }
+
+            if self.units[i].is_out() {
+                continue;
             }
 
             // Outdoor unit periodically visits a nearby peaceful home (skipped for agent-controlled unless REST sets home_timer = 0)

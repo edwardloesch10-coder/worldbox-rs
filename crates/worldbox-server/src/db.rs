@@ -116,6 +116,32 @@ fn agent_seen_map() -> &'static std::sync::RwLock<HashMap<String, (DateTime<Utc>
     SEEN.get_or_init(Default::default)
 }
 
+/// How long a player's page may take to put the menu board up after their AI asks for it, before
+/// it's too late to be what they were after.
+const MENU_FRESH_SECS: i64 = 20;
+
+fn menus_shown() -> &'static std::sync::Mutex<HashMap<Uuid, DateTime<Utc>>> {
+    static SHOWN: std::sync::OnceLock<std::sync::Mutex<HashMap<Uuid, DateTime<Utc>>>> = std::sync::OnceLock::new();
+    SHOWN.get_or_init(Default::default)
+}
+
+/// Asks a character's player's page to put the bar's menu board up on their screen.
+pub fn show_menu(character_id: Uuid) {
+    let now = Utc::now();
+    if let Ok(mut map) = menus_shown().lock() {
+        map.retain(|_, at| (now - *at).num_seconds() < MENU_FRESH_SECS);
+        map.insert(character_id, now);
+    }
+    ring(character_id);
+}
+
+/// When that was last asked for (in milliseconds, so the page can tell one asking from the next);
+/// `None` once it's too long ago to matter.
+pub fn menu_asked(character_id: Uuid) -> Option<i64> {
+    let at = *menus_shown().lock().ok()?.get(&character_id)?;
+    ((Utc::now() - at).num_seconds() < MENU_FRESH_SECS).then(|| at.timestamp_millis())
+}
+
 /// Most lines kept per character.
 pub const MAX_TALK_PER_CHARACTER: usize = 200;
 
@@ -974,12 +1000,14 @@ impl Store {
         }
     }
 
-    /// Adds a line to a character's talk (`from` is `"you"` or `"agent"`) and rings `talk_bell`.
+    /// Adds a line to a character's talk (`from` is `"you"` or `"agent"`; `seen` if there's
+    /// nothing left in it for an AI to do) and rings `talk_bell`.
     pub async fn add_talk(
         &self,
         character_id: Uuid,
         from: &str,
         text: &str,
+        seen: bool,
     ) -> Result<TalkMessage, String> {
         let msg = TalkMessage {
             id: Uuid::new_v4(),
@@ -987,18 +1015,19 @@ impl Store {
             from: from.to_string(),
             text: text.to_string(),
             created_at: Utc::now(),
-            seen: false,
+            seen,
         };
         match self {
             Self::Postgres(pool) => {
                 sqlx::query(
                     "INSERT INTO public.character_talk (id, character_id, from_role, text, seen, created_at) \
-                     VALUES ($1, $2, $3, $4, FALSE, $5)",
+                     VALUES ($1, $2, $3, $4, $5, $6)",
                 )
                 .bind(msg.id)
                 .bind(msg.character_id)
                 .bind(&msg.from)
                 .bind(&msg.text)
+                .bind(msg.seen)
                 .bind(msg.created_at)
                 .execute(pool)
                 .await

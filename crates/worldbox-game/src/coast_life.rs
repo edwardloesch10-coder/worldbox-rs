@@ -2264,7 +2264,7 @@ pub(crate) fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, pics:
                     for k in 0..2 {
                         live(Way::Beam(k as f32 * 0.5), lamp, depth(p.y), pics.reel(images, "beam"), depth(p.y) - 0.0004);
                     }
-                    live(Way::Glow, lamp, 0.0, pics.reel(images, "glow"), depth(p.y) + 0.0004);
+                    live(Way::Glow, lamp, 0.0, pics.reel(images, "glow"), crate::night::SHINING_Z + 0.01);
                 }
             }
         }
@@ -2663,7 +2663,9 @@ pub fn live_on_the_coast(time: Res<Time>, sandbox: Res<SandboxRes>, scene: Res<C
                 let away = a.sin() > 0.0;
                 tf.rotation = Quat::from_rotation_z(d.y.atan2(d.x));
                 sprite.custom_size = Some(v(430.0 * d.length(), 74.0 * (0.62 + 0.5 * a.sin().abs())));
-                tf.translation.z = if away { own - 0.0004 } else { ALOFT - 0.002 };
+                // After dark it shines through the night.
+                let dark = crate::night::darkness_now() > 0.0;
+                tf.translation.z = if dark { crate::night::SHINING_Z } else if away { own - 0.0004 } else { ALOFT - 0.002 };
                 sprite.color = Color::srgba(1.0, 1.0, 1.0, if away { 0.7 } else { 0.9 });
                 Some(0)
             }

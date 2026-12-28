@@ -1,2 +1,4 @@
 
-export function wb_report_critters(s) { if (typeof window !== 'undefined') window.__wbCritters = String(s); }
+export function wb_open_bar_menu() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenBarMenu === 'function') window.__wbOpenBarMenu();
+}

@@ -638,6 +638,8 @@ impl AgentScheduler {
         now_epoch_secs: i64,
         minute_of_day: u16,
     ) -> Vec<AgentStepEvent> {
+        world.town_minute = Some(minute_of_day);
+        crate::village::bar::sober_up(world, now_epoch_secs);
         let mut events = Vec::new();
 
         // 1. Pop all due ad-hoc tasks from the min-heap; expire stale ones, queue ready ones per character.
@@ -701,6 +703,20 @@ impl AgentScheduler {
 
             let ux = (unit_pos.0 as usize).min(WORLD_W - 1);
             let uy = (unit_pos.1 as usize).min(WORLD_H - 1);
+
+            // Passed out: nothing happens until they wake. What's due waits for them (until its TTL).
+            if world.units.iter().any(|u| u.id == unit_id && u.is_out()) {
+                for tid in due_by_char.remove(&char_id).unwrap_or_default() {
+                    if let Some(t) = self.adhoc_tasks.get(&tid) {
+                        self.due_heap.push(DueHeapItem {
+                            execute_at: t.execute_at_epoch_secs,
+                            created_at: t.created_at_epoch_secs,
+                            task_id: t.id.clone(),
+                        });
+                    }
+                }
+                continue;
+            }
 
             // Tier 0: Emergency (fire on or adjacent to character)
             if is_fire_nearby(world, ux, uy) {
@@ -767,6 +783,10 @@ impl AgentScheduler {
                         task.status = AdhocTaskStatus::Running;
                         let action = task.action.clone();
                         let summary = action.summary();
+                        if goes_somewhere(action.kind) && action.target.is_some() {
+                            let door = resolve_action_target(world, &action.target, home);
+                            go_inside(world, unit_id, door);
+                        }
                         self.characters.get_mut(&char_id).unwrap().active =
                             ActiveBehavior::Adhoc {
                                 task_id: task.id.clone(),
@@ -802,8 +822,13 @@ impl AgentScheduler {
                 announced,
             } = self.characters[&char_id].active.clone()
             {
-                let target_tile = resolve_action_target(world, &action.target, home);
-                set_unit_target(world, self.characters[&char_id].unit_id, target_tile);
+                // Something said to somebody is said from where they are, not walked over with.
+                let to = spoken_to(world, &action, &name);
+                let from_here = to.is_some() || (action.kind == AgentActionKind::Say && action.target.is_none());
+                let target_tile = if from_here { (ux, uy) } else { resolve_action_target(world, &action.target, home) };
+                if !from_here {
+                    set_unit_target(world, self.characters[&char_id].unit_id, target_tile);
+                }
 
                 let dist_sq = (ux as isize - target_tile.0 as isize).pow(2)
                     + (uy as isize - target_tile.1 as isize).pow(2);
@@ -816,6 +841,10 @@ impl AgentScheduler {
                         if !msg.trim().is_empty() {
                             self.characters.get_mut(&char_id).unwrap().last_spoken =
                                 Some(msg.clone());
+                            // Into the World Chat, and over their head
+                            if let Some(ui) = world.units.iter().position(|u| u.id == unit_id) {
+                                let _ = world.push_chat_message(ui, to.as_deref(), msg);
+                            }
                             events.push(AgentStepEvent::CharacterSpoke {
                                 character_id: char_id.clone(),
                                 speaker_name: name.clone(),
@@ -883,6 +912,9 @@ impl AgentScheduler {
                 );
                 if !already_in_block {
                     let summary = block.action.summary();
+                    if resident.is_none() && goes_somewhere(block.action.kind) && block.action.target.is_some() {
+                        go_inside(world, unit_id, target_tile);
+                    }
                     self.characters.get_mut(&char_id).unwrap().active = ActiveBehavior::Routine {
                         block_id: block.id.clone(),
                         action: block.action.clone(),
@@ -900,6 +932,18 @@ impl AgentScheduler {
         }
 
         events
+    }
+}
+
+/// Who something's said to, if its target is the name of somebody else in the world.
+pub fn spoken_to(world: &World, action: &AgentAction, speaker: &str) -> Option<String> {
+    match (&action.kind, &action.target) {
+        (AgentActionKind::Say, Some(ActionTarget::Poi(who))) => world
+            .units
+            .iter()
+            .find(|u| u.name.eq_ignore_ascii_case(who.trim()) && !u.name.eq_ignore_ascii_case(speaker))
+            .map(|u| u.name.clone()),
+        _ => None,
     }
 }
 
@@ -1128,6 +1172,26 @@ fn find_safe_tile_away_from_fire(world: &World, x: usize, y: usize) -> Option<(u
     None
 }
 
+fn goes_somewhere(kind: AgentActionKind) -> bool {
+    matches!(kind, AgentActionKind::MoveTo | AgentActionKind::Work | AgentActionKind::Socialize)
+}
+
+/// Sent to a building with rooms inside, a character goes in (everyone in town is kept indoors,
+/// so that's the only way from one place to another). False if that isn't what's there.
+pub(crate) fn go_inside(world: &mut World, unit_id: u32, tile: (usize, usize)) -> bool {
+    let place = world.custom_structures.iter().find(|s| {
+        crate::world::custom_structure_tile_rect(s.x, s.y, s.footprint)
+            .is_some_and(|(x0, y0, x1, y1)| (x0..=x1).contains(&tile.0) && (y0..=y1).contains(&tile.1))
+    });
+    let Some((hx, hy)) = place.map(|s| (s.x, s.y)) else {
+        return false;
+    };
+    if world.units.iter().any(|u| u.id == unit_id && u.inside_home == Some((hx, hy))) {
+        return true;
+    }
+    world.interior_plane(hx, hy).is_some() && world.enter_home(unit_id, hx, hy)
+}
+
 fn set_unit_target(world: &mut World, unit_id: u32, tile: (usize, usize)) {
     if let Some(unit) = world.units.iter_mut().find(|u| u.id == unit_id) {
         unit.target_x = tile.0 as f32 + 0.5;
@@ -1255,6 +1319,8 @@ mod tests {
         assert!(evs
             .iter()
             .any(|e| matches!(e, AgentStepEvent::CharacterSpoke { message, .. } if message == "Fresh iron swords ready!")));
+        let said: Vec<_> = world.chat_messages.iter().map(|m| (m.speaker_name.as_str(), m.text.as_str())).collect();
+        assert_eq!(said, [("Nova", "Fresh iron swords ready!")], "it's in the World Chat, once");
         assert_eq!(sched.characters["char-1"].active.tier_name(), "AD-HOC");
 
         // Step until ad-hoc finishes; it should mark completed and automatically resume Routine

@@ -592,6 +592,12 @@ fn halo(_: usize, x: f32, y: f32) -> f32 {
     ((1.0 - d).max(0.0).powf(1.7) * 6.0).floor() / 6.0
 }
 
+impl SummerScene {
+    pub(crate) fn showing(&self) -> bool {
+        self.showing
+    }
+}
+
 /// Lays the camp out when it shows, and clears it away when it goes.
 pub fn sync_summer(mut commands: Commands, sandbox: Res<SandboxRes>, mut images: ResMut<Assets<Image>>, mut scene: ResMut<SummerScene>) {
     let world = &sandbox.world;
@@ -654,14 +660,14 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, pics: &mut Pictu
             }
             Left::Lamp => {
                 let film = pics.soft(images, "halo", (56, 56), [255, 214, 128], 1, halo);
-                live(Way::Flicker, at + v(0.6, -4.2), 0.0, film, depth(p.y) + 0.0006);
+                live(Way::Flicker, at + v(0.6, -4.2), 0.0, film, crate::night::SHINING_Z);
             }
             Left::Fort => {
                 let film = pics.soft(images, "halo", (56, 56), [255, 214, 128], 1, halo);
-                live(Way::Hearth, at + v(0.0, -1.2), 0.0, film, depth(p.y) + 0.0006);
+                live(Way::Hearth, at + v(0.0, -1.2), 0.0, film, crate::night::SHINING_Z);
             }
             Left::FireRing if p.x < 150.0 => {
-                live(Way::Ember, at + v(0.0, -1.0), 0.0, pics.soft(images, "ember", (24, 14), [255, 122, 48], 1, halo), depth(p.y) + 0.0002);
+                live(Way::Ember, at + v(0.0, -1.0), 0.0, pics.soft(images, "ember", (24, 14), [255, 122, 48], 1, halo), crate::night::SHINING_Z);
                 for k in 0..5 {
                     let film = pics.soft(images, "puff", (18, 18), [206, 204, 200], 1, |_, x, y| {
                         let d = x.hypot(y) + (fbm(x * 3.0, y * 3.0, 1171) - 0.5) * 0.7;
@@ -751,7 +757,7 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, pics: &mut Pictu
     for n in 0..46 {
         let (cx, cy, rx, ry) = shady[n as usize % shady.len()];
         let at = v(cx + (r(n, 10) * 2.0 - 1.0) * rx, cy + (r(n, 11) * 2.0 - 1.0) * ry);
-        live(Way::Firefly, at, r(n, 12), pics.soft(images, "firefly", (9, 9), [226, 250, 130], 1, |_, x, y| if x.hypot(y) < 0.36 { 1.0 } else { (1.0 - x.hypot(y)).max(0.0) * 0.5 }), ALOFT + 0.001);
+        live(Way::Firefly, at, r(n, 12), pics.soft(images, "firefly", (9, 9), [226, 250, 130], 1, |_, x, y| if x.hypot(y) < 0.36 { 1.0 } else { (1.0 - x.hypot(y)).max(0.0) * 0.5 }), crate::night::SHINING_Z);
     }
     for n in 0..34 {
         let c = [[206u8, 128, 56], [222, 176, 78], [168, 92, 52]][n as usize % 3];

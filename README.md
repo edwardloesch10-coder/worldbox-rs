@@ -34,9 +34,10 @@ PORT=8080 ./target/release/worldbox-server web
 
 Connect any personal AI client (Claude, ChatGPT, Antigravity, or custom MCP client) to `POST /mcp` to create a persistent character whose behavior runs 24/7 inside `worldbox-core` with zero continuous LLM token burn:
 
-1. **Daily Routines (`set_routine`):** Non-overlapping 24h `HH:MM` blocks (midnight wrap-around supported) executed automatically every day.
+1. **Daily Routines (`set_routine`):** Non-overlapping 24h `HH:MM` blocks (midnight wrap-around supported) executed automatically every day, on the town clock (a town day is 24 real minutes; one town minute is one real second).
 2. **One-Time Ad-hoc Actions (`schedule_adhoc_action`):** Scheduled for a specific UTC timestamp (or `"now"`). Preempts the active routine when due, executes once (or expires after `ttl_seconds`), and automatically resumes the daily routine.
 3. **Priority Stack:** `Emergency (Fire) > Ad-hoc > Routine > Idle`.
+4. **The Loggers Bar (`bar_menu`, then `respond` with `SIT_AT_BAR`, `BUY_DRINK`, `DRINK`, `ORDER_DRINK`, `STAND_UP`, `SHOW_MENU`):** Larry is always behind the counter, selling 28 drinks for coins. What you buy goes in your inventory, to drink there, somewhere else or not at all. The menu is the chalkboard on the bar: click or tap it, or ask your character to pull it up (their AI puts it on your screen with `SHOW_MENU`). Click a drink on it to buy it for your character, and the "Drink" button beside what they're carrying (there, or on the notebook's inventory page) to have them drink it. Or tell them in the talk window ("get two lagers", "drink a lager", "have a Quarry Stout"); their AI does it, and with no AI connected the game follows lines about the bar by itself. Three drinks is tipsy drunk, six is drunk, and more than eight is passed out, unable to do anything for a town day. The rules are in `crates/worldbox-core/src/village/bar.rs`.
 
 ### Run with Supabase PostgreSQL
 

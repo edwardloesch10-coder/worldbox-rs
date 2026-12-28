@@ -433,19 +433,46 @@ pub fn camera_controls(
     }
 
     // Locate-on-Map camera focus for any AI agent clicked in the Agent Town drawer
-    if let Some(target_name) = sandbox.pending_focus_unit.take() {
+    if let Some(asked) = sandbox.pending_focus_unit.take() {
+        // "Name@in" / "Name@out" waits until they've got into the bar, or out of it.
+        let (target_name, there) = match asked.rsplit_once('@') {
+            Some((name, "in")) => (name.to_string(), Some(true)),
+            Some((name, "out")) => (name.to_string(), Some(false)),
+            _ => (asked.clone(), None),
+        };
+        let who = sandbox.world.units.iter().find(|u| u.name.eq_ignore_ascii_case(&target_name));
+        let wait = there.is_some() && who.is_some_and(|u| Some(worldbox_core::village::bar::in_bar(&sandbox.world, u)) != there);
         let found = sandbox
             .world
             .units
             .iter()
-            .find(|u| u.name.eq_ignore_ascii_case(&target_name))
-            .map(|u| (u.x, u.y, u.id, u.kingdom_id));
-        if let Some((ux, uy, uid, kid)) = found {
+            .find(|u| !wait && u.name.eq_ignore_ascii_case(&target_name))
+            .map(|u| {
+                let at_bar = worldbox_core::village::bar::in_bar(&sandbox.world, u);
+                (u.x, u.y, u.id, u.kingdom_id, u.inside_home, (u.home_room_x, u.home_room_y), at_bar, u.seat)
+            });
+        if wait {
+            sandbox.pending_focus_unit = Some(asked);
+        }
+        if let Some((ux, uy, uid, kid, inside, room, at_bar, seat)) = found {
             let pos = tile_to_world_vec(ux, uy);
             cam_tf.translation.x = pos.x;
             cam_tf.translation.y = pos.y;
             proj.scale = 0.45;
             sandbox.selected_unit = Some(uid);
+            // Indoors, open the building up and look at them (or at the counter, in the bar; on a
+            // phone, at their stool).
+            if let Some((hx, hy)) = inside {
+                sandbox.selected_home = inside;
+                let (mut rx, ry) = if at_bar { worldbox_core::village::bar::COUNTER } else { room };
+                if let (true, Some(s)) = (is_mobile_vp, seat) {
+                    let menu = (worldbox_core::village::bar::MENU_BOARD.0 + 24) as f32 / 1280.0;
+                    let x = worldbox_core::village::bar::stool_spot(s).0 .0;
+                    rx = x + (menu - x).clamp(-0.04, 0.04);
+                }
+                let p = crate::buildings::indoor_unit_world_pos_for_sandbox(&sandbox, hx, hy, rx, ry);
+                sandbox.pending_focus_tile = Some(p);
+            }
             sandbox.selected_dragon = None;
             sandbox.selected_kingdom = kid;
             sandbox.show_inspector = true;
@@ -808,12 +835,78 @@ pub fn camera_controls(
         let max_x = (bounds.x * 0.5 - half.x).max(0.0);
         let max_y = (bounds.y * 0.5 - half.y).max(0.0);
         cam_tf.translation.x = cam_tf.translation.x.clamp(-max_x, max_x);
-        cam_tf.translation.y = cam_tf.translation.y.clamp(-max_y, max_y);
+        // (On a phone the top of a room can come down from under the chat and the bar up there.)
+        let room = is_mobile_vp && crate::buildings::active_expanded_home(&sandbox).is_some();
+        cam_tf.translation.y = cam_tf.translation.y.clamp(-max_y, max_y + if room { half.y * 0.5 } else { 0.0 });
     } else {
         cam_tf.translation.x = cam_tf.translation.x.clamp(-bounds.x * 0.5, bounds.x * 0.5);
         cam_tf.translation.y = cam_tf.translation.y.clamp(-bounds.y * 0.5, bounds.y * 0.5);
     }
     sandbox.zoom_scale = proj.scale;
+}
+
+/// How far a press can stray and still be a click, in pixels.
+const CLICK_SLOP: f32 = 8.0;
+
+/// Clicking or tapping anywhere off the inspector puts it away. (If the click is on somebody,
+/// `map_pointer_input`, which runs next, brings it back to show them.)
+pub fn click_off_inspector(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    touch_state: Res<TouchInputState>,
+    panel_q: Query<(&ComputedNode, &GlobalTransform, &ViewVisibility), With<crate::ui::InspectorPanel>>,
+    mut sandbox: ResMut<SandboxRes>,
+    mut was_open: Local<bool>,
+    // Where a press off the open inspector began, and whose finger it was (none for the mouse)
+    mut press: Local<Option<(Option<u64>, Vec2)>>,
+) {
+    sandbox.inspector_clicked_off = false;
+    let on_panel = |pos: Vec2| {
+        panel_q.iter().any(|(computed, gt, vis)| {
+            let k = computed.inverse_scale_factor();
+            let (half, center) = (computed.size() * k * 0.5, gt.translation().truncate() * k);
+            vis.get() && half.x > 0.5 && (pos.x - center.x).abs() <= half.x && (pos.y - center.y).abs() <= half.y
+        })
+    };
+    let cursor = windows.get_single().ok().and_then(|w| w.cursor_position());
+
+    let began = match touch_state.just_pressed.first() {
+        Some(&(id, pos)) => Some((Some(id), pos)),
+        None if mouse.just_pressed(MouseButton::Left) => cursor.map(|pos| (None, pos)),
+        None => None,
+    };
+    if let Some((who, pos)) = began {
+        // (Open before the press, so a button that opens it doesn't shut it again.)
+        let on_it = sandbox.show_inspector && on_panel(pos);
+        sandbox.press_on_inspector = on_it;
+        *press = (*was_open && !on_it).then_some((who, pos));
+    }
+    // A second finger makes it a pinch
+    if touch_state.active.len() > 1 {
+        *press = None;
+    }
+    if let Some((who, from)) = *press {
+        let ended = match who {
+            Some(id) => touch_state.ended_this_frame.iter().find(|(tid, _)| *tid == id).map(|(_, pos)| *pos),
+            None if mouse.just_released(MouseButton::Left) => cursor.or(Some(from)),
+            None => None,
+        };
+        let strayed = match who {
+            Some(id) => touch_state.get_active(id),
+            None => cursor,
+        }
+        .is_some_and(|pos| pos.distance(from) >= CLICK_SLOP);
+        if strayed {
+            *press = None;
+        } else if let Some(to) = ended {
+            *press = None;
+            if to.distance(from) < CLICK_SLOP && sandbox.show_inspector {
+                sandbox.show_inspector = false;
+                sandbox.inspector_clicked_off = true;
+            }
+        }
+    }
+    *was_open = sandbox.show_inspector;
 }
 
 /// Maps mouse clicks/drags and touch taps on the open world to GodPower painting or Unit/Kingdom inspection.
@@ -871,6 +964,7 @@ pub fn map_pointer_input(
     if (!is_touch_tap && over_ui)
         || (!is_touch_tap && sandbox.pointer_over_chat)
         || (is_touch_tap && touch_state.touch_on_chat)
+        || sandbox.press_on_inspector
         || cursor.y < top_guard
         || cursor.y > window.height() - bot_guard
     {
@@ -911,6 +1005,14 @@ pub fn map_pointer_input(
             if let Some((ehx, ehy)) = crate::buildings::active_expanded_home(&sandbox) {
                 let sz = crate::buildings::expanded_room_size(&sandbox.world, ehx, ehy);
                 let half = sz * 0.5;
+                // The menu standing on the bar
+                if crate::barroom::bar_is_open(&sandbox)
+                    && worldbox_core::village::bar::on_menu_board(world_pos.x / sz.x + 0.5, 0.5 - world_pos.y / sz.y)
+                {
+                    crate::barroom::wb_open_bar_menu();
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
                 // Check indoor residents inside this room first
                 let mut hit_indoor: Option<(u32, Option<u32>)> = None;
                 let mut best_in_d2 = 16.0f32 * 16.0f32;
@@ -992,6 +1094,7 @@ pub fn map_pointer_input(
                 sandbox.selected_tile = Some((hx, hy));
                 let owner = sandbox.world.owner[sandbox.world.idx(hx, hy)];
                 sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { uk };
+                sandbox.show_inspector |= sandbox.inspector_clicked_off;
                 clear_drag_if_released(&mut sandbox);
                 return;
             }
@@ -1017,6 +1120,7 @@ pub fn map_pointer_input(
                 sandbox.selected_tile = Some((gx, gy));
                 let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
                 sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { uk };
+                sandbox.show_inspector |= sandbox.inspector_clicked_off;
                 clear_drag_if_released(&mut sandbox);
                 return;
             }

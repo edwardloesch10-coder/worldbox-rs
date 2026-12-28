@@ -855,6 +855,12 @@ pub struct SkiScene {
     pictures: Option<Pictures>,
 }
 
+impl SkiScene {
+    pub(crate) fn is_showing(&self) -> bool {
+        self.showing.is_some()
+    }
+}
+
 #[derive(Clone)]
 struct Pictures {
     things: Vec<(ResortThing, Handle<Image>, Vec2)>,
