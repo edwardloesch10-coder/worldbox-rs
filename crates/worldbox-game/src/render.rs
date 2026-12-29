@@ -621,7 +621,7 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
                     let ring_r = if expanded_home == Some((hx, hy)) { 9.0 } else { 7.5 };
                     draw_gizmo_ring(&mut gizmos, pos, ring_r, 24, Color::srgb(1.0, 0.88, 0.18));
                 }
-            } else if expanded_home.is_none() {
+            } else if expanded_home.is_none() && worldbox_core::village::car_lot::at_the_wheel(u).is_none() {
                 draw_gizmo_ring(
                     &mut gizmos,
                     tile_to_world(u.x, u.y) + Vec2::new(0.0, 2.0),

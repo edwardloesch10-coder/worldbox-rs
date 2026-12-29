@@ -1,7 +1,7 @@
 //! Pure-Rust zero-cost pixel-art selfie & world snapshot PNG renderer.
 //! Renders directly from the in-memory `World` arrays in ~5-15ms with zero browser/GPU overhead.
 
-use worldbox_core::village::{coast, ski_resort, summer_camp};
+use worldbox_core::village::{coast, gun_shop, ski_resort, summer_camp};
 use worldbox_core::{
     parse_pixel_art, Race, TileKind, Unit, World, MAX_ITEM_ART_DIM, MAX_STRUCT_ART_DIM, WORLD_H,
     WORLD_W,
@@ -628,6 +628,15 @@ pub fn render_portrait_png(world: &World, character_name: &str) -> Result<Option
     out.encode_png().map(Some)
 }
 
+/// The armour a character has on, over them where they've been drawn `w` x `h`, standing at
+/// `(sx, sy)`.
+fn draw_worn(canvas: &mut Canvas, u: &Unit, sx: i32, sy: i32, w: i32, h: i32) {
+    let Some(art) = gun_shop::worn_art(gun_shop::worn(u)) else { return };
+    if let Ok(art) = parse_pixel_art(&art, worldbox_core::MAX_AVATAR_ART_DIM) {
+        canvas.blit_nearest(&art.pixels, art.width, art.height, sx - w / 2, sy - h * 3 / 4, w, h, VIEW_H as i32);
+    }
+}
+
 /// Draws a selfie and says where in it the character is: (centre x, centre y, a good square
 /// size round them), if they were drawn.
 fn render_selfie(
@@ -772,6 +781,7 @@ fn render_selfie(
                     canvas.blit_nearest(&u_px, 24, 32, sx - 15, sy - 30, 30, 40, VIEW_H as i32);
                     (30, 40)
                 };
+                draw_worn(&mut canvas, u, sx, sy, uw, uh);
                 if let Some(hid) = u.held_item_id {
                     if let Some(it) = u.custom_items.iter().find(|it| it.id == hid) {
                         if let Ok(art) = parse_pixel_art(&it.art, MAX_ITEM_ART_DIM) {
@@ -1117,6 +1127,7 @@ fn render_selfie(
             (base_uw, base_uh)
         };
 
+        draw_worn(&mut canvas, u, sx, sy, uw, uh);
         // Held custom item
         if let Some(hid) = u.held_item_id {
             if let Some(it) = u.custom_items.iter().find(|it| it.id == hid) {

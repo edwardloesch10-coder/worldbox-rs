@@ -37,7 +37,7 @@ const HUTS: [Hut; 10] = [
 ];
 
 /// Where the ways in all meet: the middle of the field.
-const HUB: (isize, isize) = (112, 80);
+pub(super) const HUB: (isize, isize) = (112, 80);
 
 /// The trail in from an edge, from where it starts to the field.
 pub(super) fn trail(edge: Edge, start: (isize, isize)) -> Vec<(isize, isize)> {

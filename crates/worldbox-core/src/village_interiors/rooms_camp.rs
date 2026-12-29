@@ -113,7 +113,7 @@ fn leaf(r: &mut HiResRoom, x: isize, y: isize, k: usize) {
 }
 
 /// A tussock of grass, its foot at (x, y).
-fn grass(r: &mut HiResRoom, x: f32, y: f32, tall: f32, salt: usize) {
+pub(super) fn grass(r: &mut HiResRoom, x: f32, y: f32, tall: f32, salt: usize) {
     for k in 0..6 {
         let lean = (k as f32 - 2.5) * 2.6 + roll(k, salt) * 3.0;
         let up = tall * (0.6 + roll(k, salt + 9) * 0.5);
@@ -123,7 +123,7 @@ fn grass(r: &mut HiResRoom, x: f32, y: f32, tall: f32, salt: usize) {
 }
 
 /// A fern, its crown at (x, y) and its fronds `s` long.
-fn fern(r: &mut HiResRoom, x: f32, y: f32, s: f32) {
+pub(super) fn fern(r: &mut HiResRoom, x: f32, y: f32, s: f32) {
     if !r.render_pixels {
         return;
     }
@@ -149,7 +149,7 @@ fn fern(r: &mut HiResRoom, x: f32, y: f32, s: f32) {
     }
 }
 
-fn flower(r: &mut HiResRoom, x: f32, y: f32, col: Rgba) {
+pub(super) fn flower(r: &mut HiResRoom, x: f32, y: f32, col: Rgba) {
     stroke(r, &[(x, y), (x + 1.0, y - 11.0)], 1.0, 0.8, LEAF_DK);
     for (dx, dy) in [(-3.0f32, 0.0f32), (3.0, 0.0), (0.0, -3.0), (0.0, 3.0)] {
         r.ellipse_px(x + 1.0 + dx, y - 13.0 + dy, 2.2, 2.2, col);
@@ -158,7 +158,7 @@ fn flower(r: &mut HiResRoom, x: f32, y: f32, col: Rgba) {
 }
 
 /// Foxgloves: a spire of bells.
-fn foxglove(r: &mut HiResRoom, x: f32, y: f32, tall: f32) {
+pub(super) fn foxglove(r: &mut HiResRoom, x: f32, y: f32, tall: f32) {
     if !r.render_pixels {
         return;
     }
@@ -344,7 +344,7 @@ fn banner(r: &mut HiResRoom, x: isize, y: isize, s: &str, col: Rgba) {
 }
 
 /// Paper flags on a string along the wall, some of them still up.
-fn bunting(r: &mut HiResRoom, x0: isize, x1: isize, y: isize, salt: usize) {
+pub(super) fn bunting(r: &mut HiResRoom, x0: isize, x1: isize, y: isize, salt: usize) {
     if !r.render_pixels {
         return;
     }
@@ -368,7 +368,7 @@ fn bunting(r: &mut HiResRoom, x0: isize, x1: isize, y: isize, salt: usize) {
 }
 
 /// A child's drawing, pinned up.
-fn drawing(r: &mut HiResRoom, x: isize, y: isize, k: usize) {
+pub(super) fn drawing(r: &mut HiResRoom, x: isize, y: isize, k: usize) {
     if !r.render_pixels {
         return;
     }
@@ -472,7 +472,7 @@ fn bunk(r: &mut HiResRoom, tx: isize, ty: isize, top: Rgba, low: Rgba) {
 }
 
 /// A camper's trunk, stickers and all.
-fn trunk(r: &mut HiResRoom, tx: isize, ty: isize, col: Rgba) {
+pub(super) fn trunk(r: &mut HiResRoom, tx: isize, ty: isize, col: Rgba) {
     r.mark_tiles(tx, ty, 3, 2, CellState::Occupied);
     if !r.render_pixels {
         return;
@@ -518,6 +518,9 @@ fn bag(r: &mut HiResRoom, a: (f32, f32), b: (f32, f32), col: Rgba) {
 /// One of the mess hall's long tables, a bench down each side, still laid.
 fn mess_table(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, salt: usize) {
     r.mark_tiles(tx, ty, tw, 4, CellState::Occupied);
+    for y in [ty * 16 + 4, ty * 16 + 56] {
+        super::furniture::seats_along(r, "bench", tx, y, tw);
+    }
     if !r.render_pixels {
         return;
     }
@@ -616,8 +619,9 @@ fn paddle(r: &mut HiResRoom, a: (f32, f32), b: (f32, f32), col: Rgba) {
 }
 
 /// An upright piano, half its keys gone.
-fn piano(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn piano(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 6, 3, CellState::Occupied);
+    r.seat("piano stool", tx * 16 + 47, ty * 16 + 42);
     if !r.render_pixels {
         return;
     }
@@ -660,7 +664,7 @@ fn chore_wheel(r: &mut HiResRoom, cx: f32, cy: f32) {
 }
 
 /// An easel's worth of poster paint, dried up in its pots.
-fn paint_pots(r: &mut HiResRoom, x: isize, y: isize, n: isize) {
+pub(super) fn paint_pots(r: &mut HiResRoom, x: isize, y: isize, n: isize) {
     if !r.render_pixels {
         return;
     }
@@ -998,7 +1002,7 @@ fn otter(r: &mut HiResRoom, x: f32, y: f32, left: bool, find: Rgba) {
     }
 }
 
-fn squirrel(r: &mut HiResRoom, x: f32, y: f32, left: bool) {
+pub(super) fn squirrel(r: &mut HiResRoom, x: f32, y: f32, left: bool) {
     if !r.render_pixels {
         return;
     }
@@ -1017,7 +1021,7 @@ fn squirrel(r: &mut HiResRoom, x: f32, y: f32, left: bool) {
     r.ellipse_px(x + f * 9.0, y - 11.0, 2.2, 2.2, [142, 96, 50, 255]);
 }
 
-fn frog(r: &mut HiResRoom, x: f32, y: f32) {
+pub(super) fn frog(r: &mut HiResRoom, x: f32, y: f32) {
     if !r.render_pixels {
         return;
     }

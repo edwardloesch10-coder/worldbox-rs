@@ -1,16 +1,21 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::village::bar;
+use worldbox_core::village::{bar, gun_shop};
 use worldbox_core::{ItemKind, ItemRarity, Race, Traits, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
 use crate::persist::PersistRes;
 use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::SandboxRes;
+
+/// How tall a character's own picture stands, in world units, and how much bigger everybody is
+/// drawn in a room that fills the view.
+pub(crate) const AVATAR_TALL: f32 = 13.6;
+pub(crate) const INDOORS_SCALE: f32 = 1.08;
 
 pub const UNIT_W: usize = 12;
 pub const UNIT_H: usize = 16;
@@ -43,6 +48,8 @@ pub struct UnitSpriteBank {
 }
 
 pub struct UnitVisual {
+    /// Whose it is: in another world, the same number is somebody else.
+    pub name: String,
     pub root: Entity,
     pub shadow: Entity,
     pub boat: Entity,
@@ -57,6 +64,7 @@ pub struct UnitVisual {
     pub chat_dot: Entity,
     pub held_custom: Entity,
     pub held_custom_aura: Entity,
+    pub worn: Entity,
     pub last_x: f32,
     pub last_y: f32,
     pub vis_wx: f32,
@@ -72,6 +80,8 @@ pub struct UnitVisualPool {
     pub map: HashMap<u32, UnitVisual>,
     pub custom_item_cache: HashMap<String, Handle<Image>>,
     pub custom_avatar_cache: HashMap<String, (Handle<Image>, Vec2)>,
+    /// Armour as it's worn (`gun_shop::worn_art`), by what's on the body, the head and the arm.
+    pub worn_cache: HashMap<[Option<usize>; 3], Handle<Image>>,
 }
 
 pub(crate) fn make_rgba_image(
@@ -1102,12 +1112,12 @@ pub fn sync_unit_sprites(
         }
     }
 
-    let alive_ids: HashSet<u32> = world.units.iter().map(|u| u.id).collect();
+    let alive: HashMap<u32, &str> = world.units.iter().map(|u| (u.id, u.name.as_str())).collect();
     let dead_ids: Vec<u32> = pool
         .map
-        .keys()
-        .copied()
-        .filter(|id| !alive_ids.contains(id))
+        .iter()
+        .filter(|(id, vis)| alive.get(id) != Some(&vis.name.as_str()))
+        .map(|(id, _)| *id)
         .collect();
     for id in dead_ids {
         if let Some(vis) = pool.map.remove(&id) {
@@ -1178,7 +1188,7 @@ pub fn sync_unit_sprites(
             0.0
         };
         let expanded_home = crate::buildings::active_expanded_home(&sandbox);
-        let at_the_bar = u.inside_home.is_some() && bar::in_bar(world, u);
+        let behind_counter = u.inside_home.is_some() && crate::barroom::is_behind_counter(world, u, interp_ry);
         let (target_wx, base_wy, target_wz, root_visible, root_scale, anim_x, anim_y) =
             if let Some((hx, hy)) = u.inside_home {
                 if let Some((ehx, ehy)) = expanded_home {
@@ -1193,9 +1203,9 @@ pub fn sync_unit_sprites(
                         (
                             pos.x,
                             pos.y,
-                            21.0 + interp_ry * 0.6 + if at_the_bar && interp_ry < bar::COUNTER_BACK { crate::barroom::BEHIND } else { 0.0 },
+                            21.0 + interp_ry * 0.6 + if behind_counter { crate::barroom::BEHIND } else { 0.0 },
                             true,
-                            1.08f32,
+                            INDOORS_SCALE,
                             interp_rx * 80.0,
                             interp_ry * 50.0,
                         )
@@ -1322,8 +1332,8 @@ pub fn sync_unit_sprites(
                 Some((handle, it.hold_style.as_str(), it.anim_motion.as_str(), it.rarity))
             });
         // While a drink's going down, it's what's in hand; on the floor, nothing is.
-        let settled = u.seat.map_or(true, |s| {
-            let (x, y) = bar::stool_spot(s).0;
+        let settled = worldbox_core::village::seats::seat_of(world, u).map_or(true, |s| {
+            let (x, y) = s.at;
             (interp_rx - x).abs() < 0.006 && (interp_ry - y).abs() < 0.006
         });
         let sip = pool.map.get_mut(&u.id).and_then(|v| v.drinking.look(u.drinks, u.is_out(), settled, elapsed));
@@ -1339,6 +1349,21 @@ pub fn sync_unit_sprites(
                 }
                 pool.custom_item_cache.get(art).map(|h| (h.clone(), "tool", "none", ItemRarity::Common))
             }
+        };
+
+        // Armour from the gun shop
+        let worn_img: Option<Handle<Image>> = if u.worn == [0; 3] {
+            None
+        } else {
+            let on = gun_shop::worn(u);
+            if !pool.worn_cache.contains_key(&on) {
+                if let Some(h) = gun_shop::worn_art(on)
+                    .and_then(|art| crate::buildings::pixel_art_to_image(&mut images, &art, worldbox_core::MAX_AVATAR_ART_DIM))
+                {
+                    pool.worn_cache.insert(on, h);
+                }
+            }
+            pool.worn_cache.get(&on).cloned()
         };
 
         // Evaluate active character emote/pose/interaction animation (dance, jump, yoga, wave, spin, high_five, hug, bow, toast, spar, cheer, custom)
@@ -1586,7 +1611,7 @@ pub fn sync_unit_sprites(
                         worldbox_core::parse_pixel_art(expr, worldbox_core::MAX_AVATAR_ART_DIM)
                             .ok()?;
                     let aspect = parsed.width as f32 / parsed.height.max(1) as f32;
-                    let h_world = 13.6f32;
+                    let h_world = AVATAR_TALL;
                     let w_world = (h_world * aspect).clamp(8.5, 16.0);
                     let handle = make_rgba_image(&mut images, parsed.width, parsed.height, parsed.pixels);
                     let entry = (handle, Vec2::new(w_world, h_world));
@@ -1671,6 +1696,21 @@ pub fn sync_unit_sprites(
             if let Ok(mut tf) = tf_q.get_mut(vis.emote_badge) {
                 let badge_bob = (elapsed * 3.6 + u.id as f32 * 0.9).sin() * 0.9;
                 tf.translation = Vec3::new(5.2, 7.6 + badge_bob, 0.095);
+            }
+            if let Ok(mut v) = vis_q.get_mut(vis.worn) {
+                v.set_if_neq(if worn_img.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+            }
+            if let Some(img) = worn_img {
+                if let Ok(mut sp) = sp_q.get_mut(vis.worn) {
+                    sp.image = img;
+                    sp.custom_size = Some(custom_avatar.as_ref().map_or(unit_size, |a| a.1));
+                    sp.flip_x = flip;
+                }
+                if let Ok(mut tf) = tf_q.get_mut(vis.worn) {
+                    tf.translation = Vec3::new(0.0, if frame_idx == 1 { 0.8 } else { 0.0 }, 0.04);
+                    tf.rotation = eff_rot;
+                    tf.scale = eff_scale;
+                }
             }
             let badge_key = if emo_key == "happy" {
                 task_badge.unwrap_or(emo_key)
@@ -1866,6 +1906,7 @@ pub fn sync_unit_sprites(
             let mut chat_e = Entity::PLACEHOLDER;
             let mut held_custom_e = Entity::PLACEHOLDER;
             let mut held_custom_aura_e = Entity::PLACEHOLDER;
+            let mut worn_e = Entity::PLACEHOLDER;
 
             let root = commands
                 .spawn((
@@ -2041,6 +2082,13 @@ pub fn sync_unit_sprites(
                             hc_vis,
                         ))
                         .id();
+                    worn_e = parent
+                        .spawn((
+                            Sprite { custom_size: Some(unit_size), ..default() },
+                            Transform::from_xyz(0.0, 0.0, 0.04),
+                            Visibility::Hidden,
+                        ))
+                        .id();
                     held_custom_e = parent
                         .spawn((
                             Sprite {
@@ -2118,6 +2166,7 @@ pub fn sync_unit_sprites(
             pool.map.insert(
                 u.id,
                 UnitVisual {
+                    name: u.name.clone(),
                     root,
                     shadow: shadow_e,
                     boat: boat_e,
@@ -2132,6 +2181,7 @@ pub fn sync_unit_sprites(
                     chat_dot: chat_e,
                     held_custom: held_custom_e,
                     held_custom_aura: held_custom_aura_e,
+                    worn: worn_e,
                     last_x: anim_x,
                     last_y: anim_y,
                     vis_wx: target_wx,

@@ -10,6 +10,7 @@
 pub mod bar;
 mod camp_art;
 mod casino_art;
+pub mod casino;
 pub mod casino_town;
 pub mod coast;
 mod coast_art;
@@ -21,11 +22,17 @@ mod ski_art;
 pub mod ski_mountain;
 pub mod ski_resort;
 pub mod decor;
+pub mod bank;
+pub mod car_art;
+pub mod car_lot;
+pub mod gun_shop;
 pub mod resident_art;
 pub mod residents;
+pub mod seats;
 pub mod summer_camp;
 mod town_extras;
 use town_extras as te;
+pub mod travel;
 pub mod ways;
 pub use ways::{highway_row, links, way_out, ways_from, Edge, Link, Spot};
 
@@ -221,7 +228,16 @@ impl Canvas {
             'X' => (3, [0b101, 0b101, 0b010, 0b101, 0b101]),
             'Y' => (3, [0b101, 0b101, 0b010, 0b010, 0b010]),
             'Z' => (3, [0b111, 0b001, 0b010, 0b100, 0b111]),
+            '0' => (3, [0b111, 0b101, 0b101, 0b101, 0b111]),
+            '1' => (2, [0b01, 0b11, 0b01, 0b01, 0b01]),
             '2' => (3, [0b111, 0b001, 0b111, 0b100, 0b111]),
+            '4' => (3, [0b101, 0b101, 0b111, 0b001, 0b001]),
+            '5' => (3, [0b111, 0b100, 0b111, 0b001, 0b111]),
+            '6' => (3, [0b111, 0b100, 0b111, 0b101, 0b111]),
+            '7' => (3, [0b111, 0b001, 0b010, 0b010, 0b010]),
+            '8' => (3, [0b111, 0b101, 0b111, 0b101, 0b111]),
+            '9' => (3, [0b111, 0b101, 0b111, 0b001, 0b111]),
+            '%' => (3, [0b101, 0b001, 0b010, 0b100, 0b101]),
             '3' => (3, [0b111, 0b001, 0b011, 0b001, 0b111]),
             _ => (2, [0; 5]),
         }

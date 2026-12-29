@@ -57,7 +57,7 @@ const PLACES: [Place; 10] = [
 ];
 
 /// Where the ways into each world meet, in its own tiles.
-fn hub(which: Which) -> (isize, isize) {
+pub(super) fn hub(which: Which) -> (isize, isize) {
     match which {
         (0, 0) => (160, 119),
         (1, 0) => (78, 92),

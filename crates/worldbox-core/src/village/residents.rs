@@ -369,14 +369,14 @@ pub const RESIDENTS: [Resident; 15] = [
     Resident {
         name: "Banker Bill",
         home: "Pioneer Bank",
-        bio: "Runs the Pioneer Bank, as his father and grandfather did. Knows every account in town to the penny and has never once approved a loan on the first ask.",
+        bio: "Runs the Pioneer Bank, as his father and grandfather did. Knows every account in town to the penny and reads every loan paper twice before he signs it.",
         personality: "Buttoned-up, polite and very careful with money, other people's most of all. Dry humor, loves a good interest rate, and gets nervous when anyone says 'risk'.",
         wakes: "06:30",
         sleeps: "21:30",
         lines: &[
             "Interest compounds, friend. So does regret.",
             "The vault's locked. I checked. Then I checked again.",
-            "A penny saved is a penny I can lend back to you at four percent.",
+            "A penny saved is a penny I can lend back to you at five percent.",
             "Pioneer Bank: trusted since 1889. Mostly.",
             "No, we don't do 'crypto'. We do coins. Real ones. In the vault.",
             "I balanced the books twice this morning. They were already balanced.",
@@ -472,10 +472,15 @@ fn mix(mut z: u64) -> u64 {
 pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usize)> {
     let (hx, hy) = home_building(world, idx)?;
     keep_inside(world, unit_id, hx, hy);
-    if RESIDENTS[idx].name == super::bar::KEEPER {
-        if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
-            super::bar::mind_the_bar(u);
-        }
+    let mind: fn(&mut crate::world::Unit) = match RESIDENTS[idx].name {
+        super::bar::KEEPER => super::bar::mind_the_bar,
+        super::gun_shop::KEEPER => super::gun_shop::mind_the_shop,
+        super::bank::KEEPER => super::bank::mind_the_bank,
+        super::car_lot::KEEPER => super::car_lot::mind_the_lot,
+        _ => return Some((hx, hy)),
+    };
+    if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
+        mind(u);
     }
     Some((hx, hy))
 }
@@ -717,6 +722,32 @@ mod tests {
             ("Banker Bill", "Pioneer Bank"),
         ] {
             assert_eq!(in_place(place), [name]);
+        }
+    }
+
+    #[test]
+    fn nobody_is_left_standing_in_the_furniture() {
+        // Wherever a save left them, everyone is on open floor a moment later, with a way to the door.
+        let mut world = town();
+        let (_sched, ids) = move_everyone_in(&mut world);
+        for (x, y) in [(0.5, 0.445), (0.1, 0.1), (0.85, 0.3), (0.3, 0.6)] {
+            for &uid in &ids {
+                let u = world.units.iter_mut().find(|u| u.id == uid).unwrap();
+                (u.home_room_x, u.home_room_y) = (x, y);
+                (u.home_target_x, u.home_target_y) = (x, y);
+            }
+            world.tick();
+            for (i, &uid) in ids.iter().enumerate() {
+                let u = world.units.iter().find(|u| u.id == uid).unwrap();
+                if ["Larry", "Hillbilly Harry", "Banker Bill"].contains(&RESIDENTS[i].name) {
+                    continue; // They have a counter to stand behind.
+                }
+                let (hx, hy) = home_building(&world, i).unwrap();
+                let room = world.interior_plane(hx, hy).unwrap();
+                assert!(room.is_ground_norm(u.home_room_x, u.home_room_y), "{} is in the furniture", RESIDENTS[i].name);
+                let open = room.nearest_walkable_norm(u.home_room_x, u.home_room_y).unwrap();
+                assert!((open.0 - u.home_room_x).hypot(open.1 - u.home_room_y) < 0.03, "{} is walled in", RESIDENTS[i].name);
+            }
         }
     }
 

@@ -4,6 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
+use worldbox_core::village::travel::{Go, Mark};
+use worldbox_core::village::Spot;
 use worldbox_core::village::residents::{is_resident_name, RESIDENT_USER_ID};
 use worldbox_core::{
     format_hhmm, parse_hhmm, validate_and_normalize_routine, RoutineBlockInput,
@@ -15,6 +17,7 @@ use crate::db::{
     DEFAULT_WORLD_ID,
 };
 use crate::sim::{action_from_json, action_to_params_json, WorldManager};
+use crate::travel_view;
 
 /// The town's own residents' names are theirs: nobody else can take one.
 fn check_resident_name(user_id: &str, name: &str) -> Result<(), String> {
@@ -218,6 +221,11 @@ async fn dispatch_tool(
                 .take(32)
                 .collect::<String>();
             check_resident_name(user_id, &char_name)?;
+            // (Somebody who's off somewhere else on the map is still that town's, and there's one each.)
+            let mine = store.characters_of_user(user_id).await?;
+            if let Some(c) = mine.iter().find(|c| c.world_id != world_id && crate::sheet::town_of(c) == world_id && c.appearance.pointer("/sheet/trip").is_some()) {
+                return Err(format!("{} is yours already, and is off at {}. Use respond with action_type TRAVEL_TO and params.target_poi \"town\" to bring them back.", c.name, Spot::from_world_id(&c.world_id).name()));
+            }
             let race = args
                 .get("race")
                 .and_then(Value::as_str)
@@ -411,12 +419,63 @@ async fn dispatch_tool(
             let runtime = worlds.get_or_start(&rec.world_id, None).await?;
 
             let now_or_later = args.get("execute_at").and_then(Value::as_str).unwrap_or("now");
-            if args.get("action_type").and_then(Value::as_str).is_some_and(is_show_menu) {
+            if let Some((board, text)) = args.get("action_type").and_then(Value::as_str).and_then(board_shown) {
                 if !now_or_later.eq_ignore_ascii_case("now") {
-                    return Err("The menu can only be put up now: pass execute_at 'now'.".to_string());
+                    return Err("That can only be put up now: pass execute_at 'now'.".to_string());
                 }
-                crate::db::show_menu(rec.id);
-                return Ok(json!({ "text": MENU_IS_UP }));
+                crate::db::show_board(rec.id, board);
+                return Ok(json!({ "text": text }));
+            }
+            if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(casino_action) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Things at the casinos can only be done now: pass execute_at 'now'.".to_string());
+                }
+                let params = args.get("params").unwrap_or(&Value::Null);
+                let s = |keys: &[&str]| keys.iter().find_map(|k| params.get(*k)).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
+                let amount = ["amount", "bet", "quantity", "coins", "gems"].iter().find_map(|k| params.get(*k)).unwrap_or(&Value::Null);
+                let gems = s(&["currency"]).trim().to_ascii_lowercase().starts_with("gem");
+                let ask = crate::casino_view::Ask::one(what, &s(&["game", "casino", "target_poi"]), &s(&["on"]), amount, gems)?;
+                return worlds.casino_act(char_id, &ask).await;
+            }
+            if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(bank_action) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Things at the bank can only be done now: pass execute_at 'now'.".to_string());
+                }
+                let params = args.get("params").unwrap_or(&Value::Null);
+                let amount = ["amount", "coins", "quantity"].iter().find_map(|k| params.get(*k)).unwrap_or(&Value::Null);
+                let ask = crate::bank_view::Ask::one(what, amount)?;
+                return worlds.ready_for(char_id, Some(Spot::TOWN)).await?.bank_act(char_id, &ask).await;
+            }
+            if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(car_action) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Things with cars can only be done now: pass execute_at 'now'.".to_string());
+                }
+                let params = args.get("params").unwrap_or(&Value::Null);
+                let s = |keys: &[&str]| keys.iter().find_map(|k| params.get(*k).and_then(Value::as_str)).unwrap_or("").to_string();
+                let ask = crate::car_view::Ask::one(what, &s(&["car", "item", "vehicle"]), &s(&["target_poi", "to", "place"]))?;
+                return worlds.car_act(char_id, &ask).await;
+            }
+            if args.get("action_type").and_then(Value::as_str).is_some_and(is_sit) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Sitting down can only be done now: pass execute_at 'now'.".to_string());
+                }
+                let params = args.get("params").unwrap_or(&Value::Null);
+                let s = |keys: &[&str]| keys.iter().find_map(|k| params.get(*k).and_then(Value::as_str)).unwrap_or("");
+                return worlds.sit(char_id, s(&["seat", "item"]), s(&["target_poi", "place"])).await;
+            }
+            if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(shop_action) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Weapons and armour can only be bought, sold or used now: pass execute_at 'now'.".to_string());
+                }
+                let params = args.get("params").unwrap_or(&Value::Null);
+                let item = ["item", "gear", "weapon", "armour", "armor"].iter().find_map(|k| params.get(*k).and_then(Value::as_str)).unwrap_or("");
+                let ask = crate::shop_view::Ask {
+                    what: what.to_string(),
+                    item: item.to_string(),
+                    and_use: params.get("equip").and_then(Value::as_bool).unwrap_or(false),
+                };
+                let there = crate::casino_view::needs_shop(what).then_some(Spot::TOWN);
+                return worlds.ready_for(char_id, there).await?.shop_act(char_id, &ask).await;
             }
             if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(bar_action) {
                 if !now_or_later.eq_ignore_ascii_case("now") {
@@ -424,7 +483,8 @@ async fn dispatch_tool(
                 }
                 let mut ask = bar_ask(args.get("params").unwrap_or(&Value::Null));
                 ask.what = what.to_string();
-                return runtime.bar_act(char_id, &ask).await;
+                let there = crate::casino_view::needs_bar(what).then_some(Spot::TOWN);
+                return worlds.ready_for(char_id, there).await?.bar_act(char_id, &ask).await;
             }
             if now_or_later.eq_ignore_ascii_case("now") {
                 if let Some(why) = runtime
@@ -434,6 +494,34 @@ async fn dispatch_tool(
                 {
                     return Err(why);
                 }
+                // Going to somewhere else on the map means going there first; the rest is walking.
+                let kind = args.get("action_type").and_then(Value::as_str).unwrap_or("").trim().to_ascii_uppercase();
+                let place = args.pointer("/params/target_poi").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                let sent = is_travel(&kind);
+                if sent || kind == "MOVE_TO" && !place.is_empty() {
+                    let here = Spot::from_world_id(&rec.world_id);
+                    let go = match travel_view::place(&place, here, &worlds.town_places(&rec).await) {
+                        Ok(go) => Some(go),
+                        Err(_) if crate::casino_view::casino_named(&place.to_lowercase()).is_some() && !runtime.has_place(&place).await => {
+                            let house = crate::casino_view::casino_named(&place.to_lowercase()).unwrap();
+                            return worlds.casino_act(char_id, &crate::casino_view::Ask::Go(house)).await;
+                        }
+                        Err(why) if sent => return Err(format!("{why} The travel tool lists everywhere there is.")),
+                        Err(_) => None,
+                    };
+                    // (Going to a building right here is a job for their day, like any other.)
+                    let near = match &go {
+                        None => true,
+                        Some(Go::To(spot, Mark::Inside(_))) => *spot == here,
+                        Some(Go::InTown(_) | Go::Home) => here.is_town(),
+                        Some(_) => false,
+                    };
+                    if let (Some(go), true) = (go, sent || !near) {
+                        return worlds.go(char_id, &go).await;
+                    }
+                }
+            } else if args.get("action_type").and_then(Value::as_str).is_some_and(is_travel) {
+                return Err("Travelling can only be done now: pass execute_at 'now'.".to_string());
             }
 
             let execute_at_raw = args
@@ -529,10 +617,15 @@ async fn dispatch_tool(
                 .collect();
 
             Ok(json!({
-                "character": rec,
+                "character": without_ledger(&rec),
                 "town_time": town_time(),
                 "live_state": live,
                 "drinking": runtime.bar_brief(&rec).await,
+                "gear": runtime.shop_brief(&rec).await,
+                "cars": runtime.car_brief(&rec).await,
+                "seats": runtime.seat_brief(&rec).await,
+                "bank": runtime.bank_brief(&rec).await,
+                "casino": runtime.casino_brief(&rec).await,
                 "routine_blocks": routine,
                 "pending_adhoc_tasks": pending_adhoc,
                 "your_players_quest": crate::sheet::active_quest_brief(&rec),
@@ -562,6 +655,8 @@ async fn dispatch_tool(
                 let nap = (until - now).min(std::time::Duration::from_secs(5));
                 let _ = tokio::time::timeout(nap, rung).await;
             };
+            // (They may have gone somewhere, or spent something, while it was waiting.)
+            let rec = require_owned_character(store, rec.id, user_id).await?;
             let runtime = worlds.get_or_start(&rec.world_id, None).await?;
             let live = runtime.character_snapshot(rec.id).await;
             let places: Vec<String> = runtime
@@ -584,13 +679,19 @@ async fn dispatch_tool(
                 "your_players_quest": crate::sheet::active_quest_brief(&rec),
                 "live_state": live,
                 "drinking": runtime.bar_brief(&rec).await,
-                "places_in_town": places,
+                "gear": runtime.shop_brief(&rec).await,
+                "cars": runtime.car_brief(&rec).await,
+                "seats": runtime.seat_brief(&rec).await,
+                "bank": runtime.bank_brief(&rec).await,
+                "casino": runtime.casino_brief(&rec).await,
+                "where_you_are": travel_view::brief(&rec.world_id),
+                "places_here": places,
                 "next": if lines.is_empty() && !crate::sheet::active_quest_brief(&rec).is_null() {
                     "No new messages. Your player is following the quest in your_players_quest: take a step towards it (respond with action_type MOVE_TO and params.target_poi set to its place, if it names one), then keep listening."
                 } else if lines.is_empty() {
                     "No new messages. Call wait_for_messages again to keep listening."
                 } else {
-                    "Do what your player asked and answer them in ONE call to respond (action_type + params to act at once, e.g. MOVE_TO with params.target_poi set to a place in places_in_town, or SAY with params.message; reply to tell them what you did). respond then listens for their next message and returns it, so just keep calling respond. Use set_routine for a standing daily plan."
+                    "Do what your player asked and answer them in ONE call to respond (action_type + params to act at once, e.g. MOVE_TO with params.target_poi set to a place in places_here, TRAVEL_TO with params.target_poi set to anywhere on the map, or SAY with params.message; reply to tell them what you did). respond then listens for their next message and returns it, so just keep calling respond. Use set_routine for a standing daily plan."
                 }
             }))
         }
@@ -614,10 +715,20 @@ async fn dispatch_tool(
                 done.insert(
                     "action".into(),
                     match act {
-                        Ok(v) if bar_action(action_type).is_some() => json!({
+                        Ok(v) if is_travel(action_type) || is_sit(action_type) || matches!(car_action(action_type), Some("drive" | "park")) || action_type.eq_ignore_ascii_case("MOVE_TO") && v["at"]["outdoors"].as_bool() == Some(true) => json!({ "text": v["text"], "now_in": v["at"]["place"].as_str().unwrap_or("town") }),
+                        Ok(v) if casino_action(action_type).is_some() || !v["casino"].is_null() && v["text"].is_string() && action_type.eq_ignore_ascii_case("MOVE_TO") => json!({
+                            "text": v["text"], "coins_in_pocket": v["gold"], "gems": v["gems"], "hand_to_play": !v["casino"]["hand"].is_null(),
+                        }),
+                        Ok(v) if bank_action(action_type).is_some() => json!({
+                            "text": v["text"], "coins_in_pocket": v["gold"], "savings": v["bank"]["savings"], "owed": v["bank"]["owed"],
+                        }),
+                        Ok(v) if v["cost"].as_i64().is_some_and(|c| c < 0) => json!({
+                            "text": v["text"], "coins_earned": -v["cost"].as_i64().unwrap_or(0), "coins_left": v["gold"],
+                        }),
+                        Ok(v) if bar_action(action_type).is_some() || shop_action(action_type).is_some() || car_action(action_type).is_some() => json!({
                             "text": v["text"], "coins_spent": v["cost"], "coins_left": v["gold"],
                         }),
-                        Ok(v) if is_show_menu(action_type) => v["text"].clone(),
+                        Ok(v) if board_shown(action_type).is_some() => v["text"].clone(),
                         Ok(_) => json!(format!("{} started", action_type)),
                         Err(e) => json!(format!("{} failed: {}", action_type, e)),
                     },
@@ -670,6 +781,89 @@ async fn dispatch_tool(
                 "effects": "3 drinks and you're tipsy drunk, 6 and you're drunk, more than 8 and you pass out and can't move for a town day (24 real minutes). Once you stop, one wears off every 4 town hours."
             }))
         }
+        "gun_shop" => {
+            let rec = talk_character(&args, user_id, store).await?;
+            let runtime = worlds.get_or_start(&rec.world_id, None).await?;
+            let stock: Vec<Value> = crate::shop_view::stock()
+                .into_iter()
+                .map(|g| json!({ "name": g["name"], "kind": g["kind"], "coins": g["price"], "sells_back_for": g["sells_for"], "does": g["does"], "rarity": g["rarity_label"], "worn_or_held": g["slot"], "note": g["note"] }))
+                .collect();
+            Ok(json!({
+                "shop": worldbox_core::village::gun_shop::SHOP,
+                "keeper": worldbox_core::village::gun_shop::KEEPER,
+                "stock": stock,
+                "coins": crate::sheet::gold_of(&rec),
+                "you": runtime.shop_brief(&rec).await,
+                "how": "If your player asked to see what's for sale, don't list it: use respond with action_type SHOW_GUN_SHOP, which puts the price board up on their screen, where they can click things to buy them for you. To do things yourself, use respond with action_type BUY_GEAR with params.item (goes to the gun shop first if need be; it goes in your inventory, or straight into use with params.equip true), EQUIP with params.item (hold a weapon or put armour on, anywhere), UNEQUIP with params.item, or SELL_GEAR with params.item (Harry gives half the price for anything he sells, and nothing for anything else; \"all weapons\" or \"everything\" sells the lot, so only when that's what you were told). You can hold one weapon, and wear one thing on your body, one on your head and a shield, all at once."
+            }))
+        }
+        "car_dealership" => {
+            let rec = talk_character(&args, user_id, store).await?;
+            let runtime = worlds.get_or_start(&rec.world_id, None).await?;
+            let stock: Vec<Value> = crate::car_view::stock()
+                .into_iter()
+                .map(|c| json!({ "name": c["name"], "kind": c["kind"], "coins": c["price"], "sells_back_for": c["sells_for"], "goes": c["does"], "note": c["note"] }))
+                .collect();
+            Ok(json!({
+                "shop": worldbox_core::village::car_lot::SHOP,
+                "keeper": worldbox_core::village::car_lot::KEEPER,
+                "stock": stock,
+                "coins": crate::sheet::gold_of(&rec),
+                "you": runtime.car_brief(&rec).await,
+                "how": "If your player asked to see the cars, don't list them: use respond with action_type SHOW_CARS, which puts Dave's price board up on their screen, where they can click cars to buy them for you. To do things yourself, use respond with action_type BUY_CAR with params.car (you go to the dealership first if need be; one of each at most), SELL_CAR with params.car (Dave gives half its price), DRIVE with params.target_poi (anywhere TRAVEL_TO goes: a place on the map, a building, a side, town, or nothing for a drive around) and params.car if you have several, or PARK_CAR. The cars you own are kept at the dealership in town: you pick one up from there to drive it, and it goes back when you park, walk off or go indoors in town. Driving's faster than walking, most of all on roads. Nobody drives after three drinks. Only buy or sell when your player says to.",
+            }))
+        }
+        "bank" => {
+            use worldbox_core::village::bank;
+            let rec = talk_character(&args, user_id, store).await?;
+            let runtime = worlds.get_or_start(&rec.world_id, None).await?;
+            let account = crate::bank_view::load(&rec.appearance["sheet"]["bank"]).settled(Utc::now().timestamp());
+            Ok(json!({
+                "bank": bank::BANK,
+                "keeper": bank::KEEPER,
+                "you": runtime.bank_brief(&rec).await,
+                "coins_in_pocket": crate::sheet::gold_of(&rec),
+                "passbook": account.book.iter().rev().map(|e| json!({ "what": e.what, "change": bank::coins(e.change) })).collect::<Vec<_>>(),
+                "how": "If your player asked about the bank, don't list all this: use respond with action_type SHOW_BANK, which puts the bank's board up on their screen, where they can do it all themselves. To do things yourself, use respond with action_type OPEN_ACCOUNT, DEPOSIT, WITHDRAW, TAKE_LOAN or REPAY_LOAN, with params.amount in whole coins (or 'all' to deposit, withdraw or repay everything). You go to the bank first if need be. Only borrow when your player says to.",
+                "terms": format!(
+                    "A town day is {} real minutes. Savings earn {}% a town day on up to {} coins, for up to {} town days between visits to the bank. One loan at a time, of up to 'limit' coins; {}% of it is added each town day (the first at once), and it's due in {} town days. Paying on time raises the limit by {}, up to {}. An overdue loan is taken out of savings, and the limit starts again.",
+                    bank::DAY_SECS / 60, bank::SAVINGS_PCT, bank::EARNS_UP_TO, bank::EARNS_FOR_HOURS / 24, bank::LOAN_PCT, bank::LOAN_DAYS, bank::FIRST_LOAN, bank::MOST_LENT
+                ),
+            }))
+        }
+        "casino" => {
+            use worldbox_core::village::casino;
+            let rec = talk_character(&args, user_id, store).await?;
+            let runtime = worlds.get_or_start(&rec.world_id, None).await?;
+            Ok(json!({
+                "where": "Lucky Bend, the casino town on the River Bend map. You go there and back by yourself when you do one of these things.",
+                "houses": casino::HOUSES.iter().map(|h| json!({
+                    "name": h.name, "games": h.games.iter().map(|g| g.0.key()).collect::<Vec<_>>(),
+                    "bets": "Any number of coins or gems you have",
+                })).collect::<Vec<_>>(),
+                "games": {
+                    "slots": "Three reels. Leave 'on' out.",
+                    "roulette": "on: red, black, odd, even, low, high (1 to 1), first/second/third dozen (2 to 1), or a number, 0 or 00 (35 to 1).",
+                    "blackjack": "You're dealt a hand; then HIT, STAND or DOUBLE_DOWN. The dealer draws on 16, and on a 17 with an ace counted as eleven. A blackjack pays 6 to 5.",
+                    "craps": "on: pass, don't pass, field or any seven.",
+                    "wheel": format!("on: {}. They pay what they say to 1 (the star and the bear 40).", casino::WHEEL.iter().map(|w| w.0).collect::<Vec<_>>().join(", ")),
+                    "poker": "Three card poker: you see your cards, then PLAY_HAND (puts up the same again) or FOLD.",
+                },
+                "the_house_keeps": casino::Game::ALL.iter().map(|g| (g.key().to_string(), json!(format!("{}% of what's bet, over time", g.house_edge())))).collect::<serde_json::Map<_, _>>(),
+                "gems": format!("Gems can't be bought. The Golden Bear's cage gives {} coins for each one you have.", casino::GEM_FETCHES),
+                "you": runtime.casino_brief(&rec).await,
+                "coins_in_pocket": crate::sheet::gold_of(&rec),
+                "how": "If your player asked what there is to play, don't list all this: use respond with action_type SHOW_CASINO, which puts the games up on their screen, where they can play them all themselves. To play yourself, use respond with action_type BET with params.game, params.amount, params.currency ('coins' or 'gems') and params.on for roulette, craps and the wheel; then HIT, STAND, DOUBLE_DOWN, PLAY_HAND or FOLD if you've been dealt a hand. SELL_GEMS takes params.amount. GO_TO_CASINO and GO_BACK_TO_TOWN make the trip. Only gamble when your player says to, and only as much as they say: every game favours the house, so nobody should expect to come out ahead.",
+            }))
+        }
+        "travel" => {
+            let rec = talk_character(&args, user_id, store).await?;
+            Ok(json!({
+                "you_are_in": travel_view::brief(&rec.world_id),
+                "places": travel_view::places(&rec.world_id),
+                "how": "If your player asked to see the map, don't list all this: use respond with action_type SHOW_MAP, which puts the map up on their screen, where they can pick a place to send you. To go yourself, use respond with action_type TRAVEL_TO and params.target_poi set to a place, a building in one, north/south/east/west (the next place that way), 'town', or 'explore' for a look round where you are. You go by the real roads and trails, come in where they do, and walk from there; everything you carry comes with you. Only go when your player says to or would like you to.",
+            }))
+        }
         "reply_to_owner" => {
             let rec = talk_character(&args, user_id, store).await?;
             let text: String = args
@@ -691,6 +885,17 @@ async fn dispatch_tool(
     }
 }
 
+/// A character's record without the bank's own books or the casinos' (`bank` and `casino` say how
+/// they stand).
+fn without_ledger(rec: &CharacterRecord) -> CharacterRecord {
+    let mut rec = rec.clone();
+    if let Some(sheet) = rec.appearance.get_mut("sheet").and_then(Value::as_object_mut) {
+        sheet.remove("bank");
+        sheet.remove("casino");
+    }
+    rec
+}
+
 /// What an action at the bar is called there, if that's what it is.
 fn bar_action(action_type: &str) -> Option<&'static str> {
     match action_type.trim().to_ascii_uppercase().as_str() {
@@ -703,10 +908,91 @@ fn bar_action(action_type: &str) -> Option<&'static str> {
     }
 }
 
-/// Putting the menu board up on the player's screen, for them to look at and buy from.
-fn is_show_menu(action_type: &str) -> bool {
-    matches!(action_type.trim().to_ascii_uppercase().as_str(), "SHOW_MENU" | "SHOW_BAR_MENU" | "OPEN_MENU")
+/// What an action at the casinos is called there, if that's what it is.
+fn casino_action(action_type: &str) -> Option<&'static str> {
+    match action_type.trim().to_ascii_uppercase().as_str() {
+        "GO_TO_CASINO" => Some("go"),
+        "BET" | "PLACE_BET" | "GAMBLE" => Some("bet"),
+        "HIT" => Some("hit"),
+        "STAND" => Some("stand"),
+        "DOUBLE_DOWN" => Some("double"),
+        "PLAY_HAND" => Some("play"),
+        "FOLD" => Some("fold"),
+        "SELL_GEMS" => Some("sell_gems"),
+        // (Not to be had, and they're told so.)
+        "BUY_GEMS" => Some("buy_gems"),
+        "GO_BACK_TO_TOWN" | "LEAVE_CASINO" => Some("home"),
+        _ => None,
+    }
 }
+
+/// What an action at the bank is called there, if that's what it is.
+fn bank_action(action_type: &str) -> Option<&'static str> {
+    match action_type.trim().to_ascii_uppercase().as_str() {
+        "OPEN_ACCOUNT" | "OPEN_BANK_ACCOUNT" => Some("open"),
+        "DEPOSIT" => Some("deposit"),
+        "WITHDRAW" => Some("withdraw"),
+        "TAKE_LOAN" | "BORROW" => Some("borrow"),
+        "REPAY_LOAN" | "REPAY" => Some("repay"),
+        _ => None,
+    }
+}
+
+/// What an action with weapons and armour is called at the gun shop, if that's what it is.
+fn shop_action(action_type: &str) -> Option<&'static str> {
+    match action_type.trim().to_ascii_uppercase().as_str() {
+        "BUY_GEAR" | "BUY_WEAPON" | "BUY_ARMOUR" | "BUY_ARMOR" => Some("buy"),
+        "EQUIP" => Some("equip"),
+        "UNEQUIP" => Some("unequip"),
+        "SELL_GEAR" | "SELL_WEAPON" | "SELL_ARMOUR" | "SELL_ARMOR" => Some("sell"),
+        _ => None,
+    }
+}
+
+/// What an action with cars is called at the dealership, if that's what it is.
+fn car_action(action_type: &str) -> Option<&'static str> {
+    match action_type.trim().to_ascii_uppercase().as_str() {
+        "BUY_CAR" => Some("buy"),
+        "SELL_CAR" => Some("sell"),
+        "DRIVE" | "DRIVE_TO" => Some("drive"),
+        "PARK_CAR" | "PARK" => Some("park"),
+        _ => None,
+    }
+}
+
+/// Whether an action's sitting down on whatever there is.
+fn is_sit(action_type: &str) -> bool {
+    matches!(action_type.trim().to_ascii_uppercase().as_str(), "SIT" | "SIT_DOWN")
+}
+
+/// Putting the menu, the price board or the bank's board up on the player's screen, for them to look
+/// at and use: which it is, and what to tell the AI.
+fn board_shown(action_type: &str) -> Option<(crate::db::Board, &'static str)> {
+    match action_type.trim().to_ascii_uppercase().as_str() {
+        "SHOW_MENU" | "SHOW_BAR_MENU" | "OPEN_MENU" => Some((crate::db::Board::BarMenu, MENU_IS_UP)),
+        "SHOW_GUN_SHOP" | "SHOW_GUNS" | "SHOW_WEAPONS" => Some((crate::db::Board::GunShop, PRICES_ARE_UP)),
+        "SHOW_CARS" | "SHOW_CAR_DEALERSHIP" => Some((crate::db::Board::Cars, CARS_ARE_UP)),
+        "SHOW_CASINO" | "SHOW_CASINO_GAMES" => Some((crate::db::Board::Casino, GAMES_ARE_UP)),
+        "SHOW_MAP" | "OPEN_MAP" => Some((crate::db::Board::Map, MAP_IS_UP)),
+        "SHOW_BANK" | "SHOW_ACCOUNT" => Some((crate::db::Board::Bank, BANK_IS_UP)),
+        _ => None,
+    }
+}
+
+/// Whether an action's going somewhere on the map.
+fn is_travel(action_type: &str) -> bool {
+    matches!(action_type.trim().to_ascii_uppercase().as_str(), "TRAVEL_TO" | "TRAVEL" | "GO_TO")
+}
+
+const MAP_IS_UP: &str = "The map is up on your player's screen. They can pick any place on it to send you there. Don't list the places in your reply.";
+
+const CARS_ARE_UP: &str = "Dave's price board is up on your player's screen, with pictures of every car. They can click one to buy it for you. Don't list the cars in your reply.";
+
+const GAMES_ARE_UP: &str = "The casinos' board is up on your player's screen, with every game. They can place bets, play hands and sell gems there: you go to Lucky Bend and play them. Don't list what's on it in your reply.";
+
+const BANK_IS_UP: &str = "The bank's board is up on your player's screen, with your savings and any loan. They can put coins in, take them out, borrow or pay back there: you go to the bank, and Banker Bill sees to it. Don't list what's on it in your reply.";
+
+const PRICES_ARE_UP: &str = "Harry's price board is up on your player's screen. They can click a weapon or armour to buy it for you: you go to the gun shop, and it goes in your inventory, to hold or put on whenever you're asked. Don't list what's on it in your reply.";
 
 const MENU_IS_UP: &str = "The menu board is up on your player's screen. They can click a drink to buy it for you: you go to the bar, and it goes in your inventory, to drink then or later or not at all. Don't list the menu in your reply.";
 
@@ -858,7 +1144,7 @@ pub fn tool_definitions() -> Value {
                     "character_id": { "type": "string" },
                     "execute_at": { "type": "string", "description": "RFC3339 UTC timestamp (e.g. 2026-12-08T16:30:00Z) or 'now'" },
                     "ttl_seconds": { "type": "integer", "default": 900 },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "EXPLORE", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU"] },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "EXPLORE", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "TRAVEL_TO", "SHOW_MAP", "SIT", "BUY_CAR", "SELL_CAR", "DRIVE", "PARK_CAR", "SHOW_CARS"] },
                     "params": {
                         "type": "object",
                         "properties": {
@@ -913,7 +1199,7 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "character_id": { "type": "string", "description": "Optional if you have only one character" },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "SAY", "STOP", "CHILL", "EXPLORE", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU"], "description": "The last six are for the Loggers Bar. When your player asks for the menu (wherever you are), that's SHOW_MENU: it puts the menu board up on their screen, where they can click drinks to buy them for you. When they say to buy or get a drink, that's BUY_DRINK: it goes in your inventory, to drink there or anywhere, or not at all. DRINK drinks one from your inventory, and ORDER_DRINK buys one and drinks it at once, for when they say to have one and you aren't carrying any; see bar_menu" },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "TRAVEL_TO", "SHOW_MAP", "DRIVE", "PARK_CAR", "BUY_CAR", "SELL_CAR", "SHOW_CARS", "SIT", "STAND_UP", "SAY", "STOP", "CHILL", "EXPLORE", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST", "SIT_AT_BAR", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "BUY_GEAR", "EQUIP", "UNEQUIP", "SELL_GEAR", "SHOW_GUN_SHOP", "OPEN_ACCOUNT", "DEPOSIT", "WITHDRAW", "TAKE_LOAN", "REPAY_LOAN", "SHOW_BANK", "GO_TO_CASINO", "BET", "HIT", "STAND", "DOUBLE_DOWN", "PLAY_HAND", "FOLD", "SELL_GEMS", "GO_BACK_TO_TOWN", "SHOW_CASINO"], "description": "TRAVEL_TO goes anywhere on the map: params.target_poi is a place (Frost Hollow, Dry Gulch, Cold Crown...), a building in one, north/south/east/west, or town; you go by road, trail or the coast and take everything with you. When your player asks to see the map or where you can go, that's SHOW_MAP, which puts it up on their screen for them to pick from; see travel. DRIVE does the same in one of your own cars, from the Car Dealership where they're kept (params.car if you have several; leave params.target_poi out for a drive around), and PARK_CAR sends it back; when your player asks what cars there are, that's SHOW_CARS, which puts Dave's price board up on their screen for them to click and buy from; BUY_CAR and SELL_CAR take params.car; see car_dealership. SIT sits you on any seat in the game: params.seat is the kind (sofa, armchair, bench, pew, booth, chair, stool...) or left out for the nearest, and params.target_poi a building or place if it's to be there; STAND_UP gets you up. The last ten are for the casinos at Lucky Bend: when your player asks what there is to play, or wants to gamble without saying what on and how much, that's SHOW_CASINO, which puts the games up on their screen for them to play; BET places a bet with params.game, params.amount, params.currency and params.on, and only when your player says to; HIT, STAND and DOUBLE_DOWN play a blackjack hand, PLAY_HAND and FOLD a poker one; SELL_GEMS sells gems for coins at the cage (gems can't be bought); GO_TO_CASINO and GO_BACK_TO_TOWN make the trip; see casino. The six before them are for Pioneer Bank: when your player asks about the bank, interest or loans without saying how much to put in, take out or borrow, that's SHOW_BANK, which puts the bank's board up on their screen for them to do it on; DEPOSIT puts coins in savings (opening an account if need be), WITHDRAW takes them out, TAKE_LOAN borrows and REPAY_LOAN pays it back, each with params.amount; see bank. The five before them are for the Gun Shop: when your player asks what weapons, guns or armour there are, that's SHOW_GUN_SHOP, which puts Hillbilly Harry's price board up on their screen for them to click and buy from; BUY_GEAR buys a weapon or armour into your inventory, EQUIP holds a weapon or puts armour on, UNEQUIP puts it away, and SELL_GEAR sells it back to Harry for coins; see gun_shop. The five before those are for the Loggers Bar. When your player asks for the menu (wherever you are), that's SHOW_MENU: it puts the menu board up on their screen, where they can click drinks to buy them for you. When they say to buy or get a drink, that's BUY_DRINK: it goes in your inventory, to drink there or anywhere, or not at all. DRINK drinks one from your inventory, and ORDER_DRINK buys one and drinks it at once, for when they say to have one and you aren't carrying any; see bar_menu" },
                     "params": {
                         "type": "object",
                         "properties": {
@@ -923,7 +1209,15 @@ pub fn tool_definitions() -> Value {
                             "message": { "type": "string", "description": "What to say (SAY), heard in the town's World Chat" },
                             "drink": { "type": "string", "description": "A drink's name from bar_menu, or just a sort, like beer (BUY_DRINK, DRINK, ORDER_DRINK)" },
                             "quantity": { "type": "integer", "description": "How many to buy (BUY_DRINK, 1-12)" },
-                            "stool": { "type": "integer", "description": "Which stool, 1-6 (SIT_AT_BAR; default the nearest free one)" }
+                            "stool": { "type": "integer", "description": "Which stool, 1-6 (SIT_AT_BAR; default the nearest free one)" },
+                            "item": { "type": "string", "description": "A weapon's or piece of armour's name from gun_shop, or just a sort, like shotgun or armour (BUY_GEAR, EQUIP, UNEQUIP, SELL_GEAR)" },
+                            "car": { "type": "string", "description": "A car's name from car_dealership, or just a sort, like truck (BUY_CAR, SELL_CAR, DRIVE)" },
+                            "seat": { "type": "string", "description": "What to sit on, like sofa, bench, pew or booth (SIT; default the nearest free seat)" },
+                            "equip": { "type": "boolean", "description": "Hold it or put it on as soon as it's bought (BUY_GEAR; default false)" },
+                            "amount": { "type": ["integer", "string"], "description": "How many whole coins, or 'all' (DEPOSIT, WITHDRAW, TAKE_LOAN, REPAY_LOAN; leave it out of REPAY_LOAN to pay back as much as you can). Or how much to bet (BET), or how many gems (SELL_GEMS)" },
+                            "game": { "type": "string", "enum": ["slots", "roulette", "blackjack", "craps", "wheel", "poker"], "description": "Which game (BET)" },
+                            "on": { "type": "string", "description": "What the bet's on, at roulette, craps or the wheel, e.g. red, 17, pass, bear (BET)" },
+                            "currency": { "type": "string", "enum": ["coins", "gems"], "description": "What's being bet (BET; default coins)" }
                         }
                     },
                     "reply": { "type": "string", "description": "What to tell your player in the game's chat window" },
@@ -935,6 +1229,56 @@ pub fn tool_definitions() -> Value {
         {
             "name": "bar_menu",
             "description": "What Larry sells at the Loggers Bar and for how many coins, how many coins you have, how drunk you are, and how to sit down, buy drinks and drink them. This is for you to read: to put the menu up on your player's screen, use respond with action_type SHOW_MENU.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character_id": { "type": "string", "description": "Optional if you have only one character" }
+                }
+            }
+        },
+        {
+            "name": "gun_shop",
+            "description": "What Hillbilly Harry sells at the Gun Shop (weapons and armour) and for how many coins, what you own and are using, and how to buy, sell, hold and wear things. This is for you to read: to put his price board up on your player's screen, use respond with action_type SHOW_GUN_SHOP.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character_id": { "type": "string", "description": "Optional if you have only one character" }
+                }
+            }
+        },
+        {
+            "name": "car_dealership",
+            "description": "What cars Dave sells at the Car Dealership and for how many coins, how fast each goes, which ones you own, and how to buy, sell and drive them. This is for you to read: to put his price board up on your player's screen, use respond with action_type SHOW_CARS.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character_id": { "type": "string", "description": "Optional if you have only one character" }
+                }
+            }
+        },
+        {
+            "name": "bank",
+            "description": "Your account at Pioneer Bank: savings and the interest on them, any loan and when it's due, how much Banker Bill will lend you, your passbook, and how to put coins in, take them out, borrow and pay back. This is for you to read: to put the bank's board up on your player's screen, use respond with action_type SHOW_BANK.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character_id": { "type": "string", "description": "Optional if you have only one character" }
+                }
+            }
+        },
+        {
+            "name": "casino",
+            "description": "The casinos at Lucky Bend: which games there are, what they pay and how much of it the house keeps, how to bet coins or gems and sell gems, and any hand you've been dealt. This is for you to read: to put the games up on your player's screen, use respond with action_type SHOW_CASINO.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "character_id": { "type": "string", "description": "Optional if you have only one character" }
+                }
+            }
+        },
+        {
+            "name": "travel",
+            "description": "Everywhere there is to go on the map: what's in each place, how far it is, where you are now and the ways out. This is for you to read: to go somewhere, use respond with action_type TRAVEL_TO and params.target_poi; to put the map up on your player's screen, SHOW_MAP.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

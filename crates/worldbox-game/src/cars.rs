@@ -1,0 +1,189 @@
+//! Cars as they're drawn: whoever's out driving is shown as their car, with their name over it, and
+//! the ones people keep at the Car Dealership stand in its bays while the showroom's open.
+
+use std::collections::HashMap;
+
+use bevy::prelude::*;
+use worldbox_core::village::car_art::{self, View};
+use worldbox_core::village::car_lot::{self, BAY, BAYS, IN_THE_ROOM, STOCK};
+
+use crate::buildings::{active_expanded_home, INTERIOR_ROOM_H, INTERIOR_ROOM_W};
+use crate::sprites::{make_rgba_image, UnitVisualPool};
+use crate::SandboxRes;
+
+/// How long a car is out on the map, in world units (somebody on foot is 12.6 tall), and how many
+/// pixels its picture is.
+const ON_THE_ROAD: f32 = 27.0;
+const PIXELS: usize = 81;
+/// How far under the middle of somebody their feet are.
+const FEET: f32 = 6.3;
+
+/// Somebody's car out on the road.
+struct OnTheRoad {
+    root: Entity,
+    shell: Entity,
+    name: String,
+    /// Which car it is, how it's seen and whether its nose is to the left.
+    looks: (usize, View, bool),
+    was: Vec2,
+    /// The way it's been going lately.
+    heading: Vec2,
+}
+
+#[derive(Resource, Default)]
+pub struct Cars {
+    pictures: HashMap<(usize, View), Handle<Image>>,
+    out: HashMap<u32, OnTheRoad>,
+    /// What's standing in the bays, and what of it is drawn.
+    kept: Vec<(String, usize)>,
+    parked: Vec<Entity>,
+}
+
+/// How a car going this way is seen. It has to turn a good way before it's seen differently, so
+/// it doesn't flicker on a slant.
+fn seen(heading: Vec2, was: (View, bool)) -> (View, bool) {
+    if heading.length() < 0.02 {
+        return was;
+    }
+    let (x, y) = (heading.x.abs(), heading.y.abs());
+    let side = if was.0 == View::Side { x * 1.5 > y } else { x > y * 1.5 };
+    match (side, heading.y > 0.0) {
+        (true, _) if x < 0.01 => was,
+        (true, _) => (View::Side, heading.x < 0.0),
+        (false, true) => (View::Going, was.1),
+        (false, false) => (View::Coming, was.1),
+    }
+}
+
+fn label(parent: &mut ChildBuilder, name: &str, y: f32) {
+    let wide = (name.chars().count().clamp(2, 16) as f32 * 4.4 + 6.0).max(20.0);
+    parent.spawn((Sprite { color: Color::srgba(0.11, 0.12, 0.15, 0.82), custom_size: Some(Vec2::new(wide, 9.5)), ..default() }, Transform::from_xyz(0.0, y, 0.07)));
+    parent.spawn((
+        Text2d::new(name.to_string()),
+        TextFont { font_size: 15.0, ..default() },
+        TextColor(Color::srgb(0.99, 0.96, 0.86)),
+        Transform::from_xyz(0.0, y + 0.2, 0.08).with_scale(Vec3::splat(0.45)),
+    ));
+}
+
+/// Shows everybody who's driving in their car, in place of them on foot.
+pub fn sync_cars(
+    mut commands: Commands,
+    time: Res<Time>,
+    sandbox: Res<SandboxRes>,
+    people: Res<UnitVisualPool>,
+    mut images: ResMut<Assets<Image>>,
+    mut cars: ResMut<Cars>,
+    mut tf_q: Query<&mut Transform>,
+    mut vis_q: Query<&mut Visibility>,
+    mut sp_q: Query<&mut Sprite>,
+) {
+    let cars = &mut *cars;
+    let indoors = active_expanded_home(&sandbox).is_some();
+    let mut seen_now = Vec::new();
+    for u in &sandbox.world.units {
+        let Some(i) = car_lot::at_the_wheel(u).filter(|_| u.hp > 0.0) else { continue };
+        let Some(them) = people.map.get(&u.id).filter(|v| v.name == u.name) else { continue };
+        seen_now.push(u.id);
+        if let Ok(mut v) = vis_q.get_mut(them.root) {
+            v.set_if_neq(Visibility::Hidden);
+        }
+        let at = Vec2::new(them.vis_wx, them.vis_wy);
+        if cars.out.get(&u.id).is_some_and(|c| c.name != u.name) {
+            commands.entity(cars.out.remove(&u.id).unwrap().root).despawn_recursive();
+        }
+        let car = cars.out.entry(u.id).or_insert_with(|| {
+            let mut shell = Entity::PLACEHOLDER;
+            let root = commands
+                .spawn((Transform::from_xyz(at.x, at.y, 2.3), Visibility::Hidden))
+                .with_children(|p| {
+                    shell = p.spawn(Sprite::default()).id();
+                    label(p, &u.name, 15.5);
+                })
+                .id();
+            OnTheRoad { root, shell, name: u.name.clone(), looks: (usize::MAX, View::Side, false), was: at, heading: Vec2::ZERO }
+        });
+        let step = at - car.was;
+        car.was = at;
+        // (Set down somewhere else altogether, that's no way it was going.)
+        if step.length() < 40.0 {
+            car.heading = car.heading.lerp(step, (time.delta_secs() * 9.0).min(1.0));
+        }
+        let (view, left) = seen(car.heading, (car.looks.1, car.looks.2));
+        let (w, h) = car_art::size(view, PIXELS);
+        let size = Vec2::new(w as f32, h as f32) * (ON_THE_ROAD / PIXELS as f32);
+        if car.looks != (i, view, left) {
+            let image = cars.pictures.entry((i, view)).or_insert_with(|| {
+                let p = car_art::picture(&STOCK[i], view, PIXELS, true);
+                make_rgba_image(&mut images, p.width, p.height, p.pixels)
+            });
+            // (Just made, it isn't there to be changed till the next frame.)
+            if let Ok(mut sp) = sp_q.get_mut(car.shell) {
+                (sp.image, sp.custom_size, sp.flip_x) = (image.clone(), Some(size), view == View::Side && left);
+                car.looks = (i, view, left);
+            }
+        }
+        let going = car.heading.length() > 0.05;
+        let jolt = if going { (time.elapsed_secs() * 21.0 + u.id as f32).sin() * 0.22 } else { 0.0 };
+        if let Ok(mut tf) = tf_q.get_mut(car.root) {
+            // (Drawn over anybody on foot who's no nearer than it is.)
+            tf.translation = Vec3::new(at.x, at.y, 2.02 + (0.5 - at.y / crate::render::WORLD_SPRITE_H) * 0.5);
+        }
+        if let Ok(mut tf) = tf_q.get_mut(car.shell) {
+            tf.translation = Vec3::new(0.0, size.y / 2.0 - FEET + jolt, 0.05);
+        }
+        if let Ok(mut v) = vis_q.get_mut(car.root) {
+            v.set_if_neq(if indoors || car.looks.0 == usize::MAX { Visibility::Hidden } else { Visibility::Visible });
+        }
+    }
+    cars.out.retain(|id, car| {
+        let stays = seen_now.contains(id);
+        if !stays {
+            commands.entity(car.root).despawn_recursive();
+        }
+        stays
+    });
+
+    // The bays, in the showroom
+    let kept = if crate::barroom::cars_are_open(&sandbox) { car_lot::in_the_bays(&sandbox.world) } else { Vec::new() };
+    if kept == cars.kept {
+        return;
+    }
+    for e in cars.parked.drain(..) {
+        commands.entity(e).despawn_recursive();
+    }
+    let (w, h) = car_art::size(View::Side, IN_THE_ROOM);
+    let k = INTERIOR_ROOM_W / worldbox_core::INTERIOR_W as f32;
+    for ((whose, i), (x, y)) in kept.iter().zip(BAYS) {
+        let p = car_art::picture(&STOCK[*i], View::Side, IN_THE_ROOM, false);
+        let image = make_rgba_image(&mut images, p.width, p.height, p.pixels);
+        // The middle of the bay, in the room; the car stands on the front of it.
+        let (mx, bottom) = ((x + BAY.0 / 2.0) * 16.0 * k - INTERIOR_ROOM_W / 2.0, INTERIOR_ROOM_H / 2.0 - (y + BAY.1 - 0.3) * 16.0 * k);
+        let tall = h as f32 * k;
+        let car = commands
+            .spawn((Sprite { image, custom_size: Some(Vec2::new(w as f32 * k, tall)), ..default() }, Transform::from_xyz(mx, bottom + tall / 2.0, 20.6 + y * 0.004)))
+            .with_children(|p| label(p, whose, -tall / 2.0 + 4.0))
+            .id();
+        cars.parked.push(car);
+    }
+    cars.kept = kept;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_car_is_seen_the_way_its_going() {
+        let on = |x: f32, y: f32, was| seen(Vec2::new(x, y), was);
+        let side = (View::Side, false);
+        assert_eq!(on(1.0, 0.0, side), side);
+        assert_eq!(on(-1.0, 0.1, side), (View::Side, true));
+        assert_eq!(on(0.0, 1.0, side), (View::Going, false));
+        assert_eq!(on(0.1, -1.0, side), (View::Coming, false));
+        assert_eq!(on(0.0, 0.0, (View::Going, true)), (View::Going, true), "stopped, it stays as it was");
+        // On a slant, it goes on being seen as it was.
+        assert_eq!(on(0.7, 0.7, side), side);
+        assert_eq!(on(0.7, 0.7, (View::Going, false)).0, View::Going);
+    }
+}

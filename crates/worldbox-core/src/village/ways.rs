@@ -279,6 +279,14 @@ fn scatter(spot: Spot, salt: u32) -> u32 {
     h
 }
 
+/// The same sort of scatter from a couple of numbers, for things that needn't be steady.
+pub(crate) fn scatter_of(a: u64, b: u64) -> u32 {
+    let mut h = (a ^ b.wrapping_mul(0x9e37_79b9_7f4a_7c15)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 29;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    (h >> 32) as u32
+}
+
 /// Is there no way between these two neighbours? (The Nephilim Forest, Dry Gulch and the
 /// logging town in Walnut Grove have one way in each.)
 fn shut(a: Spot, b: Spot) -> bool {
@@ -318,7 +326,7 @@ pub fn links() -> Vec<Link> {
 }
 
 /// The tile where a way meets the given edge of the map.
-fn crossing(edge: Edge, along: usize) -> (usize, usize) {
+pub(super) fn crossing(edge: Edge, along: usize) -> (usize, usize) {
     match edge {
         Edge::West => (0, along),
         Edge::East => (WORLD_W - 1, along),
@@ -385,6 +393,26 @@ pub(super) fn lay_ways_out_of_town(world: &mut World) {
     }
     // The highway goes on west past the end of the map.
     lay_to_edge(world, Edge::West, highway_row(), 4, TileKind::Road);
+}
+
+/// What sort of a place an area is, in a few words.
+pub fn about(spot: Spot) -> String {
+    let is = |slug: &str| spot.slug() == Some(slug);
+    if in_forest(spot) {
+        format!("deep in the {FOREST_NAME}, with nothing built on it yet")
+    } else if is(super::logging_town::LOGGING_AREA_SLUG) {
+        "an abandoned logging town in a field of stumps".to_string()
+    } else if is(super::casino_town::CASINO_AREA_SLUG) {
+        format!("where the lights of {} never go out", super::casino_town::TOWN_NAME)
+    } else if super::ski_resort::part_of(spot).is_some() {
+        format!("on the snows of {}, an abandoned ski resort", super::ski_resort::RESORT_NAME)
+    } else if super::coast::part_of(spot).is_some() {
+        format!("on the coast, looking out over the {}", super::coast::OCEAN_NAME)
+    } else if is(super::summer_camp::CAMP_AREA_SLUG) {
+        format!("home of {}, an abandoned summer camp", super::summer_camp::CAMP_NAME)
+    } else {
+        "open country, with nothing built on it yet".to_string()
+    }
 }
 
 /// Makes the empty world for the area at `spot`: the same land as the town's (a meadow ragged
@@ -501,21 +529,7 @@ pub fn seed_area(world: &mut World, spot: Spot) {
     world.push_event(format!(
         "* {} — {}. Ways out: {}.",
         spot.name(),
-        if forest {
-            format!("deep in the {FOREST_NAME}, with nothing built on it yet")
-        } else if logging {
-            "an abandoned logging town in a field of stumps".to_string()
-        } else if casino {
-            format!("where the lights of {} never go out", super::casino_town::TOWN_NAME)
-        } else if resort.is_some() {
-            format!("on the snows of {}, an abandoned ski resort", super::ski_resort::RESORT_NAME)
-        } else if coast.is_some() {
-            format!("on the coast, looking out over the {}", super::coast::OCEAN_NAME)
-        } else if camp {
-            format!("home of {}, an abandoned summer camp", super::summer_camp::CAMP_NAME)
-        } else {
-            "open country, with nothing built on it yet".to_string()
-        },
+        about(spot),
         exits,
     ));
     if !forest && ways.iter().any(|w| in_forest(w.2)) {

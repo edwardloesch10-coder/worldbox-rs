@@ -1,9 +1,11 @@
-//! The Loggers Bar as it's drawn: the counter goes over whoever's behind it, so Larry stands
-//! behind his bar and not on it, and the menu on it can be opened by clicking or tapping it. Also
-//! how a drink goes down: a sip at a time until the glass is empty, and then it's gone.
+//! The Loggers Bar, the Gun Shop, the bank and the Car Dealership as they're drawn: the counter goes over whoever's
+//! behind it, so Larry, Harry, Bill and Dave stand behind theirs and not on them, and the menu or board
+//! on it can be opened by clicking or tapping it, as can the casinos' machines and tables. Also how
+//! a drink goes down: a sip at a time until the glass is empty, and then it's gone.
 
 use bevy::prelude::*;
-use worldbox_core::village::bar;
+use worldbox_core::village::{bank, bar, car_lot, casino, gun_shop};
+use worldbox_core::{Unit, World};
 
 use crate::buildings::{active_expanded_home, INTERIOR_ROOM_H, INTERIOR_ROOM_W};
 use crate::SandboxRes;
@@ -13,39 +15,118 @@ use crate::SandboxRes;
 export function wb_open_bar_menu() {
   if (typeof window !== 'undefined' && typeof window.__wbOpenBarMenu === 'function') window.__wbOpenBarMenu();
 }
+export function wb_open_gun_shop() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenGunShop === 'function') window.__wbOpenGunShop();
+}
+export function wb_open_bank() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenBank === 'function') window.__wbOpenBank();
+}
+export function wb_open_cars() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenCars === 'function') window.__wbOpenCars();
+}
+export function wb_open_casino(game) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenCasino === 'function') window.__wbOpenCasino(game);
+}
 "#)]
 extern "C" {
     /// Has the page show Larry's menu.
     pub fn wb_open_bar_menu();
+    /// And Harry's price board.
+    pub fn wb_open_gun_shop();
+    /// And the bank's board.
+    pub fn wb_open_bank();
+    /// And Dave's price board.
+    pub fn wb_open_cars();
+    /// And the casinos' board, at a game (by its key; "" for the cage).
+    pub fn wb_open_casino(game: &str);
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_bar_menu() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_gun_shop() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_bank() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_cars() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_casino(_game: &str) {}
 
 /// In front of those behind the counter, and behind those in front of it (who are at 21 and up).
 const COUNTER_Z: f32 = 20.95;
 /// How far back to draw those behind it.
 pub const BEHIND: f32 = -0.5;
 
+/// The counters, once they've been put up: the bar's, the gun shop's, the bank's and the car dealer's.
 #[derive(Resource, Default)]
-pub struct BarRoom(Option<Entity>);
+pub struct Counters([Option<Entity>; 4]);
 
 /// Whether it's the bar that's open, with this building's room filling the window.
 pub fn bar_is_open(sandbox: &SandboxRes) -> bool {
     active_expanded_home(sandbox).is_some_and(|home| bar::bar_at(&sandbox.world) == Some(home))
 }
 
-/// Puts the front of the counter up while the bar is open.
-pub fn sync_barroom(
+/// The same of the gun shop.
+pub fn shop_is_open(sandbox: &SandboxRes) -> bool {
+    active_expanded_home(sandbox).is_some_and(|home| gun_shop::shop_at(&sandbox.world) == Some(home))
+}
+
+/// And of the bank.
+pub fn bank_is_open(sandbox: &SandboxRes) -> bool {
+    active_expanded_home(sandbox).is_some_and(|home| bank::bank_at(&sandbox.world) == Some(home))
+}
+
+/// And of the Car Dealership.
+pub fn cars_are_open(sandbox: &SandboxRes) -> bool {
+    active_expanded_home(sandbox).is_some_and(|home| car_lot::shop_at(&sandbox.world) == Some(home))
+}
+
+/// What there is to play at this spot in the casino that's open: a game's key, or "" for the cage.
+pub fn casino_game_at(sandbox: &SandboxRes, room_x: f32, room_y: f32) -> Option<&'static str> {
+    let (hx, hy) = active_expanded_home(sandbox)?;
+    let house = sandbox.world.custom_structures.iter().find(|c| (c.x, c.y) == (hx, hy))?;
+    casino::game_at(&house.name, room_x, room_y).map(|g| g.map_or("", |g| g.key()))
+}
+
+/// Whether somebody this far down the room they're in is behind a shop's counter.
+pub fn is_behind_counter(world: &World, u: &Unit, room_y: f32) -> bool {
+    (room_y < bar::COUNTER_BACK && bar::in_bar(world, u))
+        || (room_y < gun_shop::COUNTER_BACK && gun_shop::in_shop(world, u))
+        || (room_y < bank::COUNTER_BACK && bank::in_bank(world, u))
+        || (car_lot::behind(u.home_room_x, room_y) && car_lot::in_shop(world, u))
+}
+
+/// Where to look to see the counter, if they're in a shop with one (or their table, in a casino).
+pub fn counter_in_view(world: &World, u: &Unit) -> Option<(f32, f32)> {
+    if bar::in_bar(world, u) {
+        Some(bar::COUNTER)
+    } else if bank::in_bank(world, u) {
+        Some(bank::COUNTER)
+    } else if gun_shop::in_shop(world, u) {
+        Some(gun_shop::COUNTER)
+    } else if car_lot::in_shop(world, u) {
+        Some(car_lot::COUNTER)
+    } else {
+        casino::in_view(world, u)
+    }
+}
+
+/// Puts the front of a counter up while its room is open.
+pub fn sync_counters(
     mut commands: Commands,
     sandbox: Res<SandboxRes>,
     mut images: ResMut<Assets<Image>>,
-    mut room: ResMut<BarRoom>,
+    mut counters: ResMut<Counters>,
     mut vis: Query<&mut Visibility>,
 ) {
-    let open = bar_is_open(&sandbox);
-    match room.0 {
+    let shops = [
+        (bar_is_open(&sandbox), worldbox_core::bar_front as fn() -> _),
+        (shop_is_open(&sandbox), worldbox_core::gun_front as fn() -> _),
+        (bank_is_open(&sandbox), worldbox_core::bank_front as fn() -> _),
+        (cars_are_open(&sandbox), worldbox_core::car_front as fn() -> _),
+    ];
+    for (slot, (open, front)) in counters.0.iter_mut().zip(shops) { match *slot {
         None if open => {
-            let ((x, y), (w, h), px) = worldbox_core::bar_front();
+            let ((x, y), (w, h), px) = front();
             // World units to a pixel of the room's picture
             let k = Vec2::new(INTERIOR_ROOM_W / worldbox_core::INTERIOR_W as f32, INTERIOR_ROOM_H / worldbox_core::INTERIOR_H as f32);
             let size = Vec2::new(w as f32, h as f32) * k;
@@ -56,7 +137,7 @@ pub fn sync_barroom(
                     Transform::from_xyz(corner.x + size.x / 2.0, corner.y - size.y / 2.0, COUNTER_Z),
                 ))
                 .id();
-            room.0 = Some(e);
+            *slot = Some(e);
         }
         Some(e) => {
             if let Ok(mut v) = vis.get_mut(e) {
@@ -64,7 +145,7 @@ pub fn sync_barroom(
             }
         }
         None => {}
-    }
+    } }
 }
 
 /// How long each sip takes, how long the empty glass is held, and how long it takes to go.

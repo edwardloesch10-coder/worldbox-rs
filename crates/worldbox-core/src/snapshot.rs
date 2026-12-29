@@ -15,7 +15,7 @@ use crate::world::{
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
 const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
-const SNAPSHOT_VERSION: u8 = 17;
+const SNAPSHOT_VERSION: u8 = 19;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -201,7 +201,7 @@ impl World {
             }
             w.u8(u.avatar_fps);
             // v16: the bar
-            w.u8(u.seat.unwrap_or(u8::MAX));
+            w.u16(u.seat.unwrap_or(u16::MAX));
             w.u8(u.drinks);
             w.u8(u.last_drink);
             w.u64(u.drink_at as u64);
@@ -210,6 +210,13 @@ impl World {
             for v in [u.home_room_x, u.home_room_y, u.home_target_x, u.home_target_y] {
                 w.f32(v);
             }
+            // v18: what they have on
+            for id in u.worn {
+                w.u32(id);
+            }
+            // v19: their cars, and the one they have out
+            w.u16(u.cars);
+            w.u8(u.driving);
         }
 
         // Dragons
@@ -672,9 +679,10 @@ impl World {
                 (None, Vec::new(), 0)
             };
             let (seat, drinks, last_drink, drink_at, out_until) = if ver >= 16 {
-                let seat = r.u8()?;
+                // (From v19 on there's more than the bar's six stools to sit on.)
+                let seat = if ver >= 19 { r.u16()? } else { Some(r.u8()?).filter(|s| *s != u8::MAX).map_or(u16::MAX, u16::from) };
                 let (drinks, last) = (r.u8()?, r.u8()?);
-                ((seat != u8::MAX).then_some(seat), drinks, last, r.u64()? as i64, r.u64()? as i64)
+                ((seat != u16::MAX).then_some(seat), drinks, last, r.u64()? as i64, r.u64()? as i64)
             } else {
                 (None, 0, 0, 0, 0)
             };
@@ -685,6 +693,13 @@ impl World {
                     *v = if at.is_finite() { at.clamp(0.0, 1.0) } else { 0.5 };
                 }
             }
+            let mut worn = [0u32; 3];
+            if ver >= 18 {
+                for id in &mut worn {
+                    *id = r.u32()?;
+                }
+            }
+            let (cars, driving) = if ver >= 19 { (r.u16()?, r.u8()?) } else { (0, 0) };
 
             units.push(Unit {
                 id,
@@ -721,6 +736,9 @@ impl World {
                 agent_controlled,
                 custom_items,
                 held_item_id,
+                worn,
+                cars,
+                driving,
                 active_anim,
                 emotion,
                 avatar_art,

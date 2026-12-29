@@ -145,16 +145,31 @@
     if (join <= 0) return id;
     return localStorage.getItem(`wb_way_home:${id}`) || id.slice(0, join);
   };
-  // The character's unit, when the world on screen is their town and they're in it.
+  // A place on the map's world (the server's sheet.rs `world_of`), where a character may be instead
+  // of in town: `rec.at` says so, and `rec.place` what it's called.
+  const areaWorld = (town, slug) => (slug ? `${town.slice(0, 48 - 2 - slug.length)}__${slug}` : town);
+  const slugOf = (world) => (world && world.lastIndexOf("__") > 0 ? world.slice(world.lastIndexOf("__") + 2) : "");
+  const atOf = (town, rec) => ({
+    world: rec.at || town, away: !!rec.at, place: rec.at ? rec.place || "River Bend" : null,
+    slug: slugOf(rec.at) || null, outdoors: !!rec.at && slugOf(rec.at) !== "river-bend",
+  });
+  // The character's unit, when the world on screen is the one they're in.
   function unitOf(town, id) {
     const s = state();
-    if (!s || s.world !== town) return null;
+    if (!s || !s.world || townOf(s.world) !== town) return null;
     return (s.players || {})[id] || null;
   }
   const placesFor = (town) => {
     const s = state();
     return s && s.world === town ? s.places || [] : [];
   };
+
+  // How they stand with the casinos, for when they aren't on screen.
+  function tableOf(sheet) {
+    const t = sheet.casino || {};
+    const up = (k) => (t[k] ? (t[k].back || 0) - (t[k].bet || 0) : 0);
+    return { in_casino: null, hand: t.hand || null, last: t.last || null, rounds: t.rounds || 0, up: { coins: up("coins"), gems: up("gems") } };
+  }
 
   function sheetView(town, rec) {
     const sheet = rec.sheet;
@@ -192,6 +207,12 @@
       stats: unit ? unit.stats : null,
       inventory: unit ? unit.inventory : null,
       bar: unit ? unit.bar : null,
+      shop: unit ? unit.shop : null,
+      bank: unit ? unit.bank : null,
+      casino: unit ? unit.casino : tableOf(sheet),
+      cars: unit ? unit.cars : rec.cars || null,
+      sitting: unit ? unit.sitting : null,
+      at: atOf(town, rec),
       quests,
       active_quest: aq ? aq.id : null,
       portrait_at: rec.portrait_at || null,
@@ -208,11 +229,17 @@
   function readSheet(town, rec) {
     const unit = unitOf(town, rec.id);
     const finished = advanceQuests(rec.sheet, unit, placesFor(town));
-    // What's been drunk and what's carried is kept too, for when the page is reloaded.
+    // What's been drunk and carried, held and worn is kept too, for when the page is reloaded.
     const bar = unit && unit.bar;
     const barChanged = bar && (bar.drinks || bar.carrying.length || rec.bar) && JSON.stringify(bar) !== JSON.stringify(rec.bar);
     if (barChanged) rec.bar = bar;
-    if (finished.length || barChanged) saveChar(town, rec);
+    const shop = unit && unit.shop;
+    const shopChanged = shop && (shop.owned.length || rec.shop) && JSON.stringify(shop) !== JSON.stringify(rec.shop);
+    if (shopChanged) rec.shop = shop;
+    const cars = unit && unit.cars;
+    const carsChanged = cars && (cars.owned.length || rec.cars) && JSON.stringify(cars) !== JSON.stringify(rec.cars);
+    if (carsChanged) rec.cars = cars;
+    if (finished.length || barChanged || shopChanged || carsChanged) saveChar(town, rec);
     if (!rec.portrait_url && unit) requestPortrait(town, rec);
     return sheetView(town, rec);
   }
@@ -267,15 +294,15 @@
   const spawnAsked = new Map();
   window.__wbOnLocalState = () => {
     const s = state();
-    if (!s || !s.world || s.world.includes("__")) return;
-    const placed = s.players || {};
-    charsIn(s.world).forEach((rec, n) => {
-      if (placed[rec.id]) return;
+    if (!s || !s.world) return;
+    const placed = s.players || {}, town = townOf(s.world);
+    charsIn(town).forEach((rec, n) => {
+      if (placed[rec.id] || atOf(town, rec).world !== s.world) return;
       const key = `${s.world}:${s.seed}:${rec.id}`;
       const at = spawnAsked.get(key) || 0;
       if (Date.now() - at < 3000) return;
       spawnAsked.set(key, Date.now());
-      send({ op: "spawn", world: s.world, id: rec.id, name: rec.name, race: rec.race, bio: rec.bio || "", n, bar: rec.bar || null });
+      send({ op: "spawn", world: s.world, id: rec.id, name: rec.name, race: rec.race, bio: rec.bio || "", n, bar: rec.bar || null, shop: rec.shop || null, cars: rec.cars || null, bank: rec.sheet.bank || null, casino: rec.sheet.casino || null, from: typeof rec.from === "string" ? rec.from : undefined });
     });
     // The start screen's backdrop is the town's map.
     const bg = document.querySelector("#pc-start .bg");
@@ -286,7 +313,8 @@
     }
   };
 
-  // ── The bar (worldbox-server bar_view.rs): the game does it, the coins are kept here ──
+  // ── The bar, the gun shop, the bank and the casinos (worldbox-server bar_view.rs, shop_view.rs,
+  // bank_view.rs, car_view.rs, casino_view.rs): the game does it, the coins, gems and accounts are kept here ──
   let barAsks = 0;
   let till = Promise.resolve();
   async function askGame(cmd, key) {
@@ -296,23 +324,87 @@
       await sleep(30);
       const got = window.__wbLocalBar[key];
       if (got !== undefined) {
-        if (key !== "menu") delete window.__wbLocalBar[key];
+        if (key !== "menu" && key !== "stock" && key !== "cars" && key !== "casino") delete window.__wbLocalBar[key];
         return JSON.parse(got);
       }
     }
     throw new Error("The bar isn't answering");
   }
+  // Puts the world a character's in on screen, and waits for them to be in it.
+  async function onScreen(town, rec) {
+    const { world, away, place } = atOf(town, rec);
+    if (away) localStorage.setItem(`wb_way_home:${world}`, town);
+    if (window.__wbGoToWorld) window.__wbGoToWorld(world, away ? `${place} (${town})` : town);
+    for (let i = 0; i < 300; i++) {
+      const s = state();
+      if (s && s.world === world && (s.players || {})[rec.id]) return;
+      await sleep(50);
+    }
+    throw new Error("The road's shut");
+  }
+  // Takes a character to a place on the map, or back to town, with what they have on them.
+  async function travel(town, id, slug, place, cars) {
+    const unit = unitOf(town, id), rec = charsIn(town).find((c) => c.id === id);
+    if (unit && unit.bar && unit.bar.passed_out) return `${rec.name} has passed out and can't go anywhere.`;
+    if (unit) { rec.bar = unit.bar; rec.shop = unit.shop; rec.cars = cars || unit.cars; }
+    // (Where they've come from, for which road they come in by. It's only so until they're there.)
+    rec.from = slugOf(rec.at);
+    if (slug) { rec.at = areaWorld(town, slug); rec.place = place; } else { delete rec.at; delete rec.place; }
+    saveChar(town, rec);
+    await onScreen(town, rec);
+    const fresh = charsIn(town).find((c) => c.id === id) || rec;
+    delete fresh.from;
+    saveChar(town, fresh);
+    return "";
+  }
   // One at a time, so the same coins can't be spent twice.
   function askBar(cmd, town, rec) {
     const turn = till.then(async () => {
-      const before = charsIn(town).find((c) => c.id === rec.id) || rec;
-      const got = await askGame(Object.assign({ gold: before.sheet.gold || 0 }, cmd), `ask${++barAsks}`);
+      let before = charsIn(town).find((c) => c.id === rec.id) || rec;
+      // (Somebody away from town can only do things while where they are is on screen.)
+      if (!unitOf(town, rec.id) && (before.at || ["casino", "go", "car", "sit"].includes(cmd.op))) await onScreen(town, before);
+      const ask = (cmd) => askGame(Object.assign({
+        name: before.name, gold: before.sheet.gold || 0, gems: before.sheet.gems || 0, bank: before.sheet.bank || null, casino: before.sheet.casino || null,
+        seed: crypto.getRandomValues(new Uint32Array(1))[0] * 1048576 + (crypto.getRandomValues(new Uint32Array(1))[0] >>> 12),
+      }, cmd), `ask${++barAsks}`);
+      // (Off to another map for it, maybe by way of town for a car: each leg says what's next.)
+      let got = await ask(cmd), next = cmd;
+      const said = [];
+      let trip = false;
+      for (let leg = 0; got.travel && leg < 4; leg++) {
+        const to = got.travel, by = got, from = slugOf(before.at);
+        if (by.before) said.push(by.before);
+        trip = trip || to === "go";
+        const no = await travel(town, rec.id, to === "casino" ? "river-bend" : by.slug || "", to === "casino" ? "River Bend" : by.place, by.cars);
+        before = charsIn(town).find((c) => c.id === rec.id) || rec;
+        if (no) got = { error: no };
+        else if (to === "home") {
+          const u = unitOf(town, rec.id) || {}, car = by.cars && by.cars.driving;
+          got = { text: `${rec.name} ${car ? `drove the ${car} back` : "came back"} to town.`, trip: true, cost: 0, bar: u.bar, shop: u.shop, bank: u.bank, casino: u.casino, cars: u.cars };
+        } else if (to === "go") {
+          got = await ask({ op: "arrive", id: rec.id, from, then: by.then, car: (by.cars && by.cars.driving) || null, ...(typeof by.sit === "string" ? { sit: by.sit } : {}) });
+        } else {
+          if (by.again) next = Object.assign({ id: rec.id }, by.again);
+          got = await ask(next);
+          if (to === "casino" && got.text) got.text = `${rec.name} took the trip to Lucky Bend. ${got.text}`;
+        }
+      }
+      if (cmd.op === "talk" && got.error) got = { text: got.error };
+      if (got.text && said.length) got.text = `${said.join(" ")} ${got.text}`;
+      if (trip) got.trip = true;
       if (got.bar) {
         const fresh = charsIn(town).find((c) => c.id === rec.id) || rec;
         fresh.sheet.gold = (fresh.sheet.gold || 0) - (got.cost || 0);
         fresh.bar = got.bar;
+        if (got.shop) fresh.shop = got.shop;
+        if (got.cars) fresh.cars = got.cars;
+        if (typeof got.gems === "number") fresh.sheet.gems = got.gems;
+        if (got.tables && (got.tables.rounds || got.tables.hand)) fresh.sheet.casino = got.tables;
+        if (got.books && (got.books.open || fresh.sheet.bank)) fresh.sheet.bank = got.books;
         saveChar(town, fresh);
         got.gold = fresh.sheet.gold;
+        got.gems = fresh.sheet.gems || 0;
+        got.at = atOf(town, fresh);
       }
       return got;
     });
@@ -320,6 +412,12 @@
     return turn;
   }
   const barMenu = () => ((window.__wbLocalBar || {}).menu ? Promise.resolve(JSON.parse(window.__wbLocalBar.menu)) : askGame({ op: "bar_menu" }, "menu"));
+
+  const gunStock = () => ((window.__wbLocalBar || {}).stock ? Promise.resolve(JSON.parse(window.__wbLocalBar.stock)) : askGame({ op: "gun_shop" }, "stock"));
+
+  const carStock = () => ((window.__wbLocalBar || {}).cars ? Promise.resolve(JSON.parse(window.__wbLocalBar.cars)) : askGame({ op: "car_lot" }, "cars"));
+
+  const casinoGames = () => ((window.__wbLocalBar || {}).casino ? Promise.resolve(JSON.parse(window.__wbLocalBar.casino)) : askGame({ op: "casino_games" }, "casino"));
 
   // ── The requests ──
   const json = (body, status = 200) =>
@@ -333,8 +431,11 @@
     if (path === "/api/worlds" && method === "POST") return json({ ok: true });
     if (path === "/api/health") return json({ ok: true });
     if (path === "/api/bar-menu") return json({ menu: await barMenu() });
+    if (path === "/api/casino") return json(await casinoGames());
+    if (path === "/api/cars") return json({ stock: await carStock() });
+    if (path === "/api/gun-shop") return json({ stock: await gunStock() });
     if ((m = path.match(/^\/api\/worlds\/([^/]+)\/my-characters\/?$/))) {
-      const town = decodeURIComponent(m[1]);
+      const town = townOf(decodeURIComponent(m[1]));
       if (method === "POST") {
         const name = String(body.name || "").trim().slice(0, 32);
         if (!name) return text("Give your character a name.");
@@ -359,7 +460,7 @@
       return json({ world_id: town, characters: list.map((r) => readSheet(town, r)) });
     }
     if ((m = path.match(/^\/api\/worlds\/([^/]+)\/my-characters\/([^/]+)(\/[a-z.]+)?$/))) {
-      const town = decodeURIComponent(m[1]);
+      const town = townOf(decodeURIComponent(m[1]));
       const id = decodeURIComponent(m[2]);
       const rest = m[3] || "";
       const rec = charsIn(town).find((c) => c.id === id);
@@ -384,13 +485,41 @@
           .catch(() => ({ error: "The bar isn't answering. Try again in a moment." }));
         return got.error ? text(got.error) : json(got);
       }
+      if (rest === "/shop" && method === "POST") {
+        const got = await askBar({ op: "gear", id, do: String(body.do || ""), item: String(body.item || "") }, town, rec)
+          .catch(() => ({ error: "The gun shop isn't answering. Try again in a moment." }));
+        return got.error ? text(got.error) : json(got);
+      }
+      if ((rest === "/car" || rest === "/sit") && method === "POST") {
+        const short = (v) => String(v || "").slice(0, 80);
+        const got = await askBar(rest === "/car" ? { op: "car", id, do: short(body.do), item: short(body.item), to: short(body.to) } : { op: "sit", id, seat: short(body.seat), to: short(body.to) }, town, rec)
+          .catch(() => ({ error: "That didn't work just now. Try again in a moment." }));
+        return got.error ? text(got.error) : json(got);
+      }
+      if (rest === "/bank" && method === "POST") {
+        const got = await askBar({ op: "bank", id, do: String(body.do || ""), amount: body.amount === undefined ? null : body.amount }, town, rec)
+          .catch(() => ({ error: "The bank isn't answering. Try again in a moment." }));
+        return got.error ? text(got.error) : json(got);
+      }
+      if (rest === "/casino" && method === "POST") {
+        const got = await askBar({
+          op: "casino", id, do: String(body.do || ""), game: String(body.game || ""), on: String(body.on || ""),
+          amount: body.amount === undefined ? null : body.amount, in_gems: !!body.gems,
+        }, town, rec).catch(() => ({ error: "The casino isn't answering. Try again in a moment." }));
+        return got.error ? text(got.error) : json(got);
+      }
+      if (rest === "/travel" && method === "POST") {
+        const got = await askBar({ op: "go", id, to: String(body.to || "").slice(0, 80) }, town, rec)
+          .catch(() => ({ error: "The road isn't open just now. Try again in a moment." }));
+        return got.error ? text(got.error) : json(got);
+      }
       if (rest === "/talk") {
         const lines = talk.get(id) || [];
         if (method === "POST") {
           const t = String(body.text || "").trim().slice(0, 1000);
           if (!t) return text("Type something first");
           const line = (from, said, seen) => ({ id: crypto.randomUUID(), character_id: id, from, text: said, created_at: nowIso(), seen });
-          // There's never an AI here, but anything about the bar the game sees to itself.
+          // There's never an AI here, but anything about going somewhere, sitting down, cars, the casinos, the bank, the gun shop or the bar the game sees to itself.
           const got = await askBar({ op: "talk", id, text: t }, town, rec).catch(() => ({}));
           const msg = line("you", t, !!got.text);
           lines.push(msg);
@@ -398,7 +527,8 @@
           if (!got.text) return json({ message: msg });
           const reply = line("agent", got.text, false);
           lines.push(reply);
-          return json({ message: msg, reply, show_menu: !!got.show_menu, bar: got.bar || null, gold: got.gold });
+          return json({ message: msg, reply, show_map: !!got.show_map, show_menu: !!got.show_menu, show_shop: !!got.show_shop, show_cars: !!got.show_cars, cars: got.cars || null, sitting: got.sitting || null, bar: got.bar || null, show_bank: !!got.show_bank, shop: got.shop || null, bank: got.bank || null, gold: got.gold,
+            show_casino: typeof got.show_casino === "string" ? got.show_casino : null, casino: got.casino || null, gems: got.gems, at: got.at || null, trip: !!got.trip });
         }
         const now = () => talk.get(id) || [];
         const until = Date.now() + Math.min(25, Number(url.searchParams.get("wait") || 0)) * 1000;

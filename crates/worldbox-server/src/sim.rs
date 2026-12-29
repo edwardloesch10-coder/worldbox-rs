@@ -10,6 +10,8 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 use worldbox_core::daytime;
+use worldbox_core::village::travel::{self, Go, Mark};
+use worldbox_core::village::{car_lot, seats, Spot};
 use worldbox_core::village::residents::{self, TownTalk, RESIDENTS, RESIDENT_USER_ID};
 use worldbox_core::{
     format_hhmm, validate_and_normalize_routine, ActionTarget, ActiveBehavior, AdhocTask,
@@ -377,7 +379,7 @@ impl WorldManager {
             .ensure_world(&id, custom_name)
             .await
             .map_err(WorldStartError::Internal)?;
-        let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone()).await;
+        let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone(), Default::default()).await;
         self.worlds
             .write()
             .await
@@ -399,16 +401,19 @@ impl WorldManager {
 
         // If already running, flush and stop the previous runtime instance so restart is a true reload.
         let prev = self.worlds.write().await.remove(&id);
+        // (Whoever was on the way somewhere goes on from where they'd got to.)
+        let mut walks = worldbox_core::agent::Walks::default();
         if let Some(old_rt) = prev {
             old_rt.stop_flag.store(true, Ordering::Relaxed);
             old_rt.flush_snapshot(false).await;
+            walks = old_rt.scheduler.read().await.walks();
         }
 
         // Enforce strict MAX_OPEN_WORLDS cap before starting this room.
         let evicted = self.evict_lru_if_full_locked(Some(&id)).await;
 
         let rec = self.store.ensure_world(&id, custom_name).await?;
-        let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone()).await;
+        let rt = WorldRuntime::start(rec.id.clone(), rec.seed.max(1) as u64, self.store.clone(), walks).await;
         self.worlds
             .write()
             .await
@@ -428,6 +433,364 @@ impl WorldManager {
         self.get_or_start_passive(raw_world_id, custom_name)
             .await
             .map_err(|e| e.to_string())
+    }
+
+    /// Makes sure there's room to open the place somebody's going: if as many are open as may be, the
+    /// one that's been quiet longest is put away (as it would be in a minute or two anyhow), so long
+    /// as nobody's looking at it. It opens again whenever it's wanted.
+    async fn make_way(&self, dest: &str, keep: &[&str]) {
+        let _guard = self.start_lock.lock().await;
+        // (An area shut to save room isn't shut to somebody going there.)
+        if dest.contains("__") {
+            self.stopped_worlds.write().await.remove(dest);
+        }
+        let quiet = {
+            let mut map = self.worlds.write().await;
+            if map.contains_key(dest) || map.len() < max_open_worlds() {
+                return;
+            }
+            let id = map
+                .iter()
+                .filter(|(k, rt)| !keep.contains(&k.as_str()) && rt.tx.receiver_count() == 0)
+                .min_by_key(|(k, rt)| (!k.contains("__"), rt.last_activity_seq.load(Ordering::Relaxed)))
+                .map(|(k, _)| k.clone());
+            id.and_then(|id| map.remove(&id))
+        };
+        if let Some(rt) = quiet {
+            rt.stop_flag.store(true, Ordering::Relaxed);
+            rt.flush_snapshot(false).await;
+        }
+    }
+
+    /// Takes a character to another place on the map, or back to the town they came from, with all
+    /// they have on them. They come in by the road or trail that leads there (or, at Lucky Bend and
+    /// in town, are where they're wanted). Answers whether they went (they may be there already).
+    pub async fn travel(&self, character_id: Uuid, spot: Spot, into: Option<&str>) -> Result<bool, String> {
+        // (Nothing's bought or bet by somebody halfway there.)
+        let _till = TILL.lock().await;
+        let mut rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+        let town = crate::sheet::town_of(&rec);
+        let dest = crate::sheet::world_of(&town, spot);
+        if rec.world_id == dest {
+            return Ok(false);
+        }
+        let shut = |_| format!("The road to {} is shut just now. Try again in a minute.", crate::travel_view::name(spot));
+        let from = self.get_or_start(&rec.world_id, None).await.map_err(shut)?;
+        self.make_way(&dest, &[&dest, &rec.world_id]).await;
+        let to = self.get_or_start(&dest, None).await.map_err(shut)?;
+        let others = self.store.list_characters_in_world(&dest).await?;
+        if others.iter().any(|c| c.id != rec.id && c.name.eq_ignore_ascii_case(&rec.name)) {
+            return Err(format!("There's another {} there already.", rec.name));
+        }
+        let _from = from.comings_and_goings.write().await;
+        let _to = to.comings_and_goings.write().await;
+        let unit = from.unit_of(&rec).await.ok_or_else(|| format!("{} isn't in the world right now.", rec.name))?;
+        if let Some(why) = worldbox_core::village::bar::cant_move(&unit, Utc::now().timestamp()) {
+            return Err(why);
+        }
+
+        // Where they'll be there, and where they lived in town for when they're back.
+        if rec.appearance.get("sheet").is_none() {
+            crate::sheet::spend(&mut rec, 0);
+        }
+        let old_unit = unit.id;
+        if !spot.is_town() {
+            // (Going on from one place to another, it's still the one trip.)
+            if rec.appearance.pointer("/sheet/trip").is_none() {
+                rec.appearance["sheet"]["trip"] = json!({ "town": town, "home_x": rec.home_x, "home_y": rec.home_y });
+            }
+            let door = if travel::open_country(spot) { travel::way_in(Spot::from_world_id(&rec.world_id), spot).map(|w| w.1) } else { None };
+            let (x, y) = door.unwrap_or_else(|| travel::middle(spot));
+            (rec.home_x, rec.home_y) = (x as i32, y as i32);
+        } else if let Some(trip) = rec.appearance["sheet"].as_object_mut().and_then(|s| s.remove("trip")) {
+            let n = |k: &str, or: i32| trip.get(k).and_then(Value::as_i64).map_or(or, |v| v as i32);
+            (rec.home_x, rec.home_y) = (n("home_x", rec.home_x), n("home_y", rec.home_y));
+        }
+        rec.world_id = dest;
+        let unit_id = {
+            let mut world = to.world.write().await;
+            let left: Vec<u32> = world.units.iter().filter(|u| u.name.eq_ignore_ascii_case(&rec.name)).map(|u| u.id).collect();
+            let id = world
+                .bring_in(unit, rec.home_x.max(1) as usize, rec.home_y.max(1) as usize)
+                .ok_or_else(|| "There's no room for anybody else there.".to_string())?;
+            for old in left {
+                world.take_out(old);
+            }
+            if let Some(u) = world.units.iter_mut().find(|u| u.id == id) {
+                u.agent_controlled = travel::open_country(spot);
+            }
+            id
+        };
+        rec.unit_id = Some(unit_id as i32);
+        if let Err(e) = self.store.move_character(rec.clone()).await {
+            to.world.write().await.take_out(unit_id);
+            return Err(e);
+        }
+        {
+            let mut world = from.world.write().await;
+            let mut sched = from.scheduler.write().await;
+            world.take_out(old_unit);
+            let cid = character_id.to_string();
+            sched.gone(&cid);
+        }
+        to.register_or_update_character(&rec).await?;
+        if let Some(name) = into {
+            // (Straight in at the door they're going to, rather than the nearest.)
+            to.set_down(character_id, name).await;
+        }
+        to.keep_inside().await;
+        for rt in [&to, &from] {
+            *rt.dirty.write().await = true;
+            rt.flush_snapshot(true).await;
+        }
+        Ok(true)
+    }
+
+    /// A character's world, once they're where what they're about to do is done.
+    pub async fn ready_for(&self, character_id: Uuid, place: Option<Spot>) -> Result<Arc<WorldRuntime>, String> {
+        if let Some(spot) = place {
+            self.travel(character_id, spot, None).await?;
+        }
+        let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+        self.get_or_start(&rec.world_id, None).await
+    }
+
+    /// The names of the buildings in a character's town.
+    pub async fn town_places(&self, rec: &CharacterRecord) -> Vec<String> {
+        match self.get_or_start(&crate::sheet::town_of(rec), None).await {
+            Ok(rt) => rt.world.read().await.custom_structures.iter().map(|c| c.name.clone()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// Sends a character somewhere: to a place on the map or a building in it, out by one of the
+    /// roads, home to town, outside, or off to have a look round. They go by the ways there are.
+    pub async fn go(&self, character_id: Uuid, go: &Go) -> Result<Value, String> {
+        let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+        let name = rec.name.clone();
+        let here = Spot::from_world_id(&rec.world_id);
+        let rt = self.get_or_start(&rec.world_id, None).await?;
+        let unit = rt.unit_of(&rec).await.ok_or_else(|| format!("{name} isn't in the world right now."))?;
+        if let Some(why) = worldbox_core::village::bar::cant_move(&unit, Utc::now().timestamp()) {
+            return Err(why);
+        }
+        // (Nobody takes the wheel after a few drinks.)
+        let tipsy = unit.drinks >= worldbox_core::village::bar::TIPSY;
+        let left = if tipsy { rt.out_of_car(character_id).await } else { None };
+        let car = car_lot::driving(&unit).filter(|_| !tipsy).map(|i| car_lot::STOCK[i].name);
+        let went = car.map_or("went".to_string(), |c| format!("drove the {c}"));
+        let go = match go {
+            Go::Way(edge) => match crate::travel_view::way(here, *edge)? {
+                Spot::TOWN => Go::Home,
+                spot => Go::To(spot, Mark::All),
+            },
+            other => other.clone(),
+        };
+        let text = match go {
+            Go::Home if here.is_town() => {
+                let door = {
+                    let world = rt.world.read().await;
+                    let far = |c: &worldbox_core::CustomStructure| (c.x as i32 - rec.home_x).pow(2) + (c.y as i32 - rec.home_y).pow(2);
+                    world.custom_structures.iter().min_by_key(|c| far(c)).map(|c| (c.x, c.y))
+                };
+                let door = door.unwrap_or_default();
+                if !(car.is_some() && rt.walk_to(character_id, door).await) && !rt.put_inside(character_id, door).await {
+                    return Err(format!("{name} is in town already."));
+                }
+                format!("{name} {went} home.")
+            }
+            Go::Home => {
+                self.travel(character_id, Spot::TOWN, None).await?;
+                car.map_or(format!("{name} came back to town."), |c| format!("{name} drove the {c} back to town."))
+            }
+            Go::InTown(place) => {
+                let back = self.travel(character_id, Spot::TOWN, Some(&place)).await?;
+                if !back {
+                    let on_foot = unit.inside_home.is_none() || car.is_some();
+                    let door = rt.door_of(&place).await.ok_or_else(|| format!("There's no {place} in town."))?;
+                    if !(on_foot && rt.walk_to(character_id, door).await) {
+                        rt.put_inside(character_id, door).await;
+                    }
+                }
+                let by = car.filter(|_| back).map_or(went, |c| format!("drove the {c} back"));
+                format!("{name} {}{by} to {}{}.", if back && car.is_none() { "came back to town and " } else { "" }, if place.starts_with("The ") || place.contains("'s ") { "" } else { "the " }, place)
+            }
+            Go::To(spot, mark) => {
+                let into = match mark {
+                    Mark::Inside(b) if !travel::open_country(spot) => Some(b),
+                    _ => None,
+                };
+                let went = self.travel(character_id, spot, into).await?;
+                let there = self.ready_for(character_id, None).await?;
+                if let (false, Some(b)) = (went, into) {
+                    there.set_down(character_id, b).await;
+                    format!("{name} {went} to the {b}.")
+                } else if !went && mark == Mark::All {
+                    format!("{name} is in {} already.", spot.name())
+                } else {
+                    if travel::open_country(spot) {
+                        let to = match mark {
+                            Mark::All => Some(travel::middle(spot)),
+                            Mark::At(x, y) => Some((x, y)),
+                            Mark::Inside(b) => there.door_of(b).await,
+                        };
+                        let off = match to {
+                            Some(to) => there.walk_to(character_id, to).await,
+                            None => false,
+                        };
+                        if !off {
+                            return Err(format!("{name} couldn't find a way there."));
+                        }
+                    }
+                    travel::told(&name, here, spot, mark, car)
+                }
+            }
+            Go::Outside => {
+                let Some((x, y)) = unit.inside_home else { return Err(format!("{name} is outside already.")) };
+                rt.walk_to(character_id, (x, y + 3)).await;
+                format!("{name} went outside.")
+            }
+            Go::Explore => {
+                if !rt.roam(character_id).await {
+                    return Err(format!("{name} couldn't find a way through."));
+                }
+                match car {
+                    Some(c) => format!("{name} took the {c} out for a drive round {}.", crate::travel_view::name(here)),
+                    None => format!("{name} went off to have a look round {}.", crate::travel_view::name(here)),
+                }
+            }
+            Go::Way(_) => unreachable!(),
+        };
+        let text = left.map_or(text.clone(), |c| format!("{name} has had too much to drink to drive, so the {c} went back to the dealership. {text}"));
+        let rt = self.ready_for(character_id, None).await?;
+        let mut out = rt.at_the_till(character_id, |_, _, _, _| Ok((0, text))).await?;
+        out["trip"] = json!(true); // (the page goes along with them)
+        Ok(out)
+    }
+
+    /// Sends a character somewhere in one of their cars (`ask.to` as for [`Self::go`], or nowhere in
+    /// particular). It's picked up from the dealership first, unless they're out in it already.
+    pub async fn drive(&self, character_id: Uuid, ask: &crate::car_view::Ask) -> Result<Value, String> {
+        let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+        let name = rec.name.clone();
+        let here = Spot::from_world_id(&rec.world_id);
+        let unit = self.get_or_start(&rec.world_id, None).await?.unit_of(&rec).await.ok_or_else(|| format!("{name} isn't in the world right now."))?;
+        if let Some(why) = worldbox_core::village::bar::cant_move(&unit, Utc::now().timestamp()) {
+            return Err(why);
+        }
+        let which = car_lot::could_drive(&unit, &ask.item)?;
+        let go = match ask.to.trim() {
+            "" => Go::Explore,
+            to => crate::travel_view::place(to, here, &self.town_places(&rec).await)?,
+        };
+        let go = match go {
+            Go::Way(edge) => match crate::travel_view::way(here, edge)? {
+                Spot::TOWN => Go::Home,
+                spot => Go::To(spot, Mark::All),
+            },
+            Go::Outside => Go::Explore,
+            // (Somewhere round here, once they've been back for the car.)
+            Go::Explore if !here.is_town() && car_lot::driving(&unit) != Some(which) => Go::To(here, Mark::All),
+            other => other,
+        };
+        let mut fetched = String::new();
+        if car_lot::driving(&unit) != Some(which) {
+            let car = car_lot::STOCK[which].name;
+            if self.travel(character_id, Spot::TOWN, None).await? {
+                fetched = format!("{name} went back to town for the {car}. ");
+            }
+            self.ready_for(character_id, None).await?.take_out(character_id, car).await?;
+        }
+        let mut done = match self.go(character_id, &go).await {
+            Ok(done) => done,
+            Err(why) => {
+                // (Not left sitting in it in the showroom.)
+                if let Ok(rt) = self.ready_for(character_id, Some(Spot::TOWN)).await {
+                    rt.out_of_car(character_id).await;
+                }
+                return Err(why);
+            }
+        };
+        if let Some(text) = done["text"].as_str().filter(|_| !fetched.is_empty()) {
+            done["text"] = json!(format!("{fetched}{text}"));
+        }
+        Ok(done)
+    }
+
+    /// Something else to do with cars, wherever it's done.
+    pub async fn car_act(&self, character_id: Uuid, ask: &crate::car_view::Ask) -> Result<Value, String> {
+        if ask.what == "drive" {
+            return self.drive(character_id, ask).await;
+        }
+        let rt = self.ready_for(character_id, ask.needs_shop().then_some(Spot::TOWN)).await?;
+        rt.car_act(character_id, ask).await
+    }
+
+    /// Has a character go on foot from here on, if they were in a car.
+    pub async fn on_foot(&self, character_id: Uuid) {
+        if let Ok(rt) = self.ready_for(character_id, None).await {
+            rt.out_of_car(character_id).await;
+        }
+    }
+
+    /// Has a character sit down on a kind of seat (or any): in the building or the place `to` names,
+    /// going there first, or wherever's nearest.
+    pub async fn sit(&self, character_id: Uuid, want: &str, to: &str) -> Result<Value, String> {
+        let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+        let rt = self.get_or_start(&rec.world_id, None).await?;
+        let here = Spot::from_world_id(&rec.world_id);
+        let (text, trip) = if to.trim().is_empty() {
+            (rt.sit(character_id, want, None).await?, false)
+        } else {
+            let called = worldbox_core::village::bar::plain(to);
+            let called = called.strip_prefix("the ").unwrap_or(&called).to_string();
+            let named = rt.world.read().await.custom_structures.iter().map(|c| c.name.clone()).find(|n| format!(" {} ", worldbox_core::village::bar::plain(n)).contains(&format!(" {called} ")));
+            if let Some(b) = named {
+                (rt.sit(character_id, want, Some(&b)).await?, false)
+            } else {
+                // Off there, and to sit when they've got there
+                let go = crate::travel_view::place(to, here, &self.town_places(&rec).await)?;
+                let went = self.go(character_id, &go).await?;
+                let there = self.ready_for(character_id, None).await?;
+                let indoors = match self.store.get_character(character_id).await? {
+                    Some(rec) => there.unit_of(&rec).await.is_some_and(|u| u.inside_home.is_some()),
+                    None => false,
+                };
+                let sat = if indoors { there.sit(character_id, want, None).await? } else {
+                    there.scheduler.write().await.sit_when_there(&character_id.to_string(), want);
+                    format!("{} will sit down there.", rec.name)
+                };
+                (format!("{} {sat}", went["text"].as_str().unwrap_or_default()), true)
+            }
+        };
+        let rt = self.ready_for(character_id, None).await?;
+        let mut out = rt.at_the_till(character_id, |_, _, _, _| Ok((0, text))).await?;
+        if trip {
+            out["trip"] = json!(true);
+        }
+        Ok(out)
+    }
+
+    /// Something at Lucky Bend's casinos, making the trip there first if need be; or the trip back.
+    pub async fn casino_act(&self, character_id: Uuid, ask: &crate::casino_view::Ask) -> Result<Value, String> {
+        use crate::casino_view::Ask;
+        let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+        if *ask == Ask::Home {
+            if !self.travel(character_id, Spot::TOWN, None).await? {
+                return Err(format!("{} is in town already.", rec.name));
+            }
+            let rt = self.ready_for(character_id, None).await?;
+            let text = format!("{} came back to town.", rec.name);
+            return rt.at_the_till(character_id, |_, _, _, _| Ok((0, text))).await;
+        }
+        ask.check(&rec.name, &crate::casino_view::load(&rec.appearance["sheet"]["casino"]), &purse_of(&rec))?;
+        let went = self.travel(character_id, lucky_bend(), None).await?;
+        let rt = self.ready_for(character_id, None).await?;
+        let mut done = rt.casino_act(character_id, ask).await?;
+        if let (true, Some(text)) = (went, done["text"].as_str()) {
+            done["text"] = json!(format!("{} took the trip to Lucky Bend. {}", rec.name, text));
+        }
+        Ok(done)
     }
 
     pub async fn active_agent_counts(&self) -> std::collections::HashMap<String, usize> {
@@ -460,6 +823,21 @@ impl WorldManager {
     }
 }
 
+/// One order at a time, so the same coins can't be spent twice.
+pub static TILL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What somebody has to spend, and how they stand with those who keep a note of it.
+pub struct Till {
+    pub gold: i64,
+    pub gems: i64,
+    pub account: worldbox_core::village::bank::Account,
+    pub table: worldbox_core::village::casino::Table,
+}
+
+fn purse_of(rec: &CharacterRecord) -> worldbox_core::village::casino::Purse {
+    worldbox_core::village::casino::Purse { coins: crate::sheet::gold_of(rec), gems: crate::sheet::gems_of(rec) }
+}
+
 pub struct WorldRuntime {
     pub world_id: String,
     pub store: Store,
@@ -477,6 +855,9 @@ pub struct WorldRuntime {
     last_motion_fp: AtomicU64,
     stop_flag: AtomicBool,
     talk: std::sync::Mutex<TownTalk>,
+    /// Held while somebody's leaving for another world or arriving from one, so that what's read of
+    /// who is here isn't acted on after they've gone (which would put them back, in two places).
+    comings_and_goings: RwLock<()>,
     pub tx: broadcast::Sender<BroadcastMessage>,
 }
 
@@ -490,7 +871,7 @@ impl WorldRuntime {
         );
     }
 
-    pub async fn start(world_id: String, seed: u64, store: Store) -> Arc<Self> {
+    pub async fn start(world_id: String, seed: u64, store: Store, walks: worldbox_core::agent::Walks) -> Arc<Self> {
         let (tx, _rx) = broadcast::channel(256);
 
         let (initial_world, initial_speed, initial_theme, restored_tick, needs_initial_save) =
@@ -532,7 +913,12 @@ impl WorldRuntime {
             world_id: world_id.clone(),
             store,
             world: RwLock::new(initial_world),
-            scheduler: RwLock::new(AgentScheduler::new()),
+            scheduler: RwLock::new({
+                let mut sched = AgentScheduler::new();
+                sched.open_country = travel::open_country(Spot::from_world_id(&world_id));
+                sched.walk_on_from(walks);
+                sched
+            }),
             sim_speed: RwLock::new(initial_speed),
             theme_line: RwLock::new(initial_theme),
             last_saved_tick: RwLock::new(restored_tick),
@@ -545,15 +931,21 @@ impl WorldRuntime {
             last_motion_fp: AtomicU64::new(init_motion_fp),
             stop_flag: AtomicBool::new(false),
             talk: std::sync::Mutex::new(TownTalk::new(init_talk_seed)),
+            comings_and_goings: RwLock::new(()),
             tx,
         });
 
         runtime.seed_town_residents().await;
         runtime.sync_from_db().await;
-        {
-            let mut world = runtime.world.write().await;
-            ensure_all_units_inside_building(&mut world);
+        // (Everybody else who's here goes on with what they were doing, too.)
+        for ch in runtime.store.list_characters_in_world(&runtime.world_id).await.unwrap_or_default() {
+            if ch.user_id != RESIDENT_USER_ID {
+                if let Err(e) = runtime.register_or_update_character(&ch).await {
+                    eprintln!("[{}] {} couldn't be placed: {}", runtime.world_id, ch.name, e);
+                }
+            }
         }
+        runtime.keep_inside().await;
         if needs_initial_save {
             runtime.flush_snapshot(true).await;
         }
@@ -810,6 +1202,7 @@ impl WorldRuntime {
     /// (such as SKILL.md's `join_agent_world`, `schedule_agent_adhoc`, `set_agent_routine`) into
     /// this authoritative WorldRuntime.
     pub async fn sync_from_db(&self) {
+        let _nobody_leaves = self.comings_and_goings.read().await;
         let (chars_res, routines_res, pending_res) = tokio::join!(
             self.store.list_characters_in_world(&self.world_id),
             self.store.list_routines_in_world(&self.world_id),
@@ -941,7 +1334,10 @@ impl WorldRuntime {
                     }
                 }
             }
-            world.step_live_routines(&agent_specs);
+            // (The day somebody's planned is for town, not for out in the country.)
+            if !travel::open_country(Spot::from_world_id(&self.world_id)) {
+                world.step_live_routines(&agent_specs);
+            }
         }
 
         for (task_id, char_id, speaker, action_type, action_params, msg) in executed_records {
@@ -1036,8 +1432,49 @@ impl WorldRuntime {
             Some((rec.home_x.max(1) as usize, rec.home_y.max(1) as usize)),
             vec![],
         )?;
-        ensure_all_units_inside_building(&mut world);
-        Ok((agent.unit_id, agent.home.0, agent.home.1))
+        let made = (agent.unit_id, agent.home.0, agent.home.1);
+        ensure_all_units_inside_building(&mut world, &sched);
+        Ok(made)
+    }
+
+    /// Puts whoever ought to be indoors there.
+    async fn keep_inside(&self) {
+        let mut world = self.world.write().await;
+        let sched = self.scheduler.read().await;
+        ensure_all_units_inside_building(&mut world, &sched);
+    }
+
+    /// Puts a character in a building here, by its name.
+    async fn set_down(&self, character_id: Uuid, building: &str) -> bool {
+        match self.door_of(building).await {
+            Some(door) => self.put_inside(character_id, door).await,
+            None => false,
+        }
+    }
+
+    async fn door_of(&self, building: &str) -> Option<(usize, usize)> {
+        self.world.read().await.custom_structures.iter().find(|c| c.name.eq_ignore_ascii_case(building)).map(|c| (c.x, c.y))
+    }
+
+    async fn put_inside(&self, character_id: Uuid, door: (usize, usize)) -> bool {
+        let mut world = self.world.write().await;
+        let sched = self.scheduler.read().await;
+        let Some(unit) = sched.characters.get(&character_id.to_string()).map(|c| c.unit_id) else { return false };
+        worldbox_core::agent::go_inside(&mut world, unit, door)
+    }
+
+    /// Sends a character off on foot to somewhere in this place.
+    async fn walk_to(&self, character_id: Uuid, to: (usize, usize)) -> bool {
+        let mut world = self.world.write().await;
+        let mut sched = self.scheduler.write().await;
+        sched.walk(&mut world, &character_id.to_string(), to)
+    }
+
+    /// Sends a character off to have a look round.
+    async fn roam(&self, character_id: Uuid) -> bool {
+        let mut world = self.world.write().await;
+        let mut sched = self.scheduler.write().await;
+        sched.roam(&mut world, &character_id.to_string())
     }
 
     pub async fn apply_routine(
@@ -1122,20 +1559,82 @@ impl WorldRuntime {
 
     /// Does something at the bar for a character, paying Larry out of their coins.
     pub async fn bar_act(&self, character_id: Uuid, ask: &crate::bar_view::Ask) -> Result<Value, String> {
-        self.at_the_bar(character_id, |world, unit_id, gold, now| crate::bar_view::act(world, unit_id, ask, gold, now)).await
+        self.at_the_till(character_id, |world, unit_id, till, now| crate::bar_view::act(world, unit_id, ask, till.gold, now)).await
     }
 
-    /// Does what a line typed to a character asks of the bar; `None` if there's no such asking
-    /// in it, or nobody in the world to do it.
-    pub async fn bar_answer(&self, character_id: Uuid, said: &str) -> Result<Option<Value>, String> {
+    /// The same at the gun shop, paying Harry.
+    pub async fn shop_act(&self, character_id: Uuid, ask: &crate::shop_view::Ask) -> Result<Value, String> {
+        self.at_the_till(character_id, |world, unit_id, till, now| crate::shop_view::act(world, unit_id, ask, till.gold, now)).await
+    }
+
+    /// And at the dealership, with Dave.
+    pub async fn car_act(&self, character_id: Uuid, ask: &crate::car_view::Ask) -> Result<Value, String> {
+        self.at_the_till(character_id, |world, unit_id, till, now| crate::car_view::act(world, unit_id, ask, till.gold, now)).await
+    }
+
+    /// Has somebody get in one of their cars at the dealership here. Which it was.
+    async fn take_out(&self, character_id: Uuid, item: &str) -> Result<usize, String> {
+        let mut world = self.world.write().await;
+        let sched = self.scheduler.read().await;
+        let unit = sched.characters.get(&character_id.to_string()).map(|c| c.unit_id).ok_or("They aren't in the world right now.")?;
+        car_lot::take_out(&mut world, unit, item, Utc::now().timestamp())
+    }
+
+    /// Out of whatever car they're in, which goes back to the dealership. What it was.
+    async fn out_of_car(&self, character_id: Uuid) -> Option<&'static str> {
+        let mut world = self.world.write().await;
+        let sched = self.scheduler.read().await;
+        let unit = sched.characters.get(&character_id.to_string())?.unit_id;
+        world.units.iter_mut().find(|u| u.id == unit).and_then(car_lot::put_back).map(|i| car_lot::STOCK[i].name)
+    }
+
+    /// Has somebody sit down here: on this kind of seat, or in this building, or anywhere.
+    async fn sit(&self, character_id: Uuid, want: &str, building: Option<&str>) -> Result<String, String> {
+        let mut world = self.world.write().await;
+        let mut sched = self.scheduler.write().await;
+        let place = building.and_then(|b| world.custom_structures.iter().find(|c| c.name == b).map(|c| (c.x, c.y)));
+        sched.sit(&mut world, &character_id.to_string(), want, place, Utc::now().timestamp())
+    }
+
+    /// And at the bank, with Bill: coins in or out of their account, and loans.
+    pub async fn bank_act(&self, character_id: Uuid, ask: &crate::bank_view::Ask) -> Result<Value, String> {
+        self.at_the_till(character_id, |world, unit_id, till, now| crate::bank_view::act(world, unit_id, &mut till.account, ask, till.gold, now)).await
+    }
+
+    /// And at the casinos, for coins or gems (`WorldManager::casino_act` sees they're there).
+    async fn casino_act(&self, character_id: Uuid, ask: &crate::casino_view::Ask) -> Result<Value, String> {
+        // Chance here is the operating system's, not the world's own: nobody can work out what's next.
+        let seed = Uuid::new_v4().as_u128();
+        let seed = (seed >> 64) as u64 ^ seed as u64;
+        self.at_the_till(character_id, |world, unit_id, till, now| {
+            let mut purse = worldbox_core::village::casino::Purse { coins: till.gold, gems: till.gems };
+            let text = crate::casino_view::act(world, unit_id, &mut till.table, &mut purse, ask, seed, now)?;
+            till.gems = purse.gems;
+            Ok((till.gold - purse.coins, text))
+        })
+        .await
+    }
+
+    /// Does what a line typed to a character asks of the bank, the gun shop or the bar; `None` if there's
+    /// no such asking in it, or nobody in the world to do it.
+    pub async fn counter_answer(&self, character_id: Uuid, said: &str) -> Result<Option<Value>, String> {
         let mut heard = true;
         let done = self
-            .at_the_bar(character_id, |world, unit_id, gold, now| match crate::bar_view::answer(world, unit_id, said, gold, now) {
-                Some(a) => Ok((a.cost, a.text)),
-                None => {
-                    heard = false;
-                    Err(String::new())
+            .at_the_till(character_id, |world, unit_id, till, now| {
+                let gold = till.gold;
+                if let Some(done) = crate::bank_view::answer(world, unit_id, &mut till.account, said, gold, now) {
+                    return Ok(done);
                 }
+                if let Some(done) = crate::car_view::answer(world, unit_id, said, gold, now) {
+                    return Ok(done);
+                }
+                if let Some(done) = crate::shop_view::answer(world, unit_id, said, gold, now) {
+                    return Ok(done);
+                }
+                crate::bar_view::answer(world, unit_id, said, gold, now).map(|a| (a.cost, a.text)).ok_or_else(|| {
+                    heard = false;
+                    String::new()
+                })
             })
             .await;
         match done {
@@ -1146,43 +1645,60 @@ impl WorldRuntime {
     }
 
     /// Something that spends a character's coins on what it does in the world: `act` is given the
-    /// world, their unit, what they have and the time, and says what it cost and what happened.
-    async fn at_the_bar(
+    /// world, their unit, what they have (gems and their accounts it can change) and the time, and
+    /// says what it cost and what happened.
+    async fn at_the_till(
         &self,
         character_id: Uuid,
-        act: impl FnOnce(&mut World, u32, i64, i64) -> Result<(i64, String), String>,
+        act: impl FnOnce(&mut World, u32, &mut Till, i64) -> Result<(i64, String), String>,
     ) -> Result<Value, String> {
-        // One order at a time, so the same coins can't be spent twice.
-        static TILL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _till = TILL.lock().await;
         let mut rec = self
             .store
             .get_character(character_id)
             .await?
             .ok_or_else(|| "No such character".to_string())?;
+        if rec.world_id != self.world_id {
+            return Err(format!("{} has just gone somewhere else. Try again.", rec.name));
+        }
         let unit_id = match self.unit_of(&rec).await {
             Some(u) => u.id,
             None => return Err(format!("{} isn't in the world right now.", rec.name)),
         };
         let gold = crate::sheet::gold_of(&rec);
-        let (cost, text, view) = {
+        let kept = crate::bank_view::load(&rec.appearance["sheet"]["bank"]);
+        let kept_table = crate::casino_view::load(&rec.appearance["sheet"]["casino"]);
+        let kept_gems = crate::sheet::gems_of(&rec);
+        let mut till = Till { gold, gems: kept_gems, account: kept.clone(), table: kept_table.clone() };
+        let (cost, text, bar, shop, bank, casino, cars, sitting) = {
             let mut world = self.world.write().await;
             let now = Utc::now().timestamp();
-            let (cost, text) = act(&mut world, unit_id, gold, now)?;
+            let (cost, text) = act(&mut world, unit_id, &mut till, now)?;
             let view = world
                 .units
                 .iter()
                 .find(|u| u.id == unit_id)
-                .map(|u| crate::bar_view::view(&world, u, now))
-                .unwrap_or(Value::Null);
-            (cost, text, view)
+                .map(|u| (crate::bar_view::view(&world, u, now), crate::shop_view::view(&world, u), crate::bank_view::view(&world, u, &till.account, now), crate::casino_view::view(&world, u, &till.table), crate::car_view::view(&world, u), json!(seats::sitting(&world, u))))
+                .unwrap_or_default();
+            (cost, text, view.0, view.1, view.2, view.3, view.4, view.5)
         };
         *self.dirty.write().await = true;
-        if cost > 0 {
+        let at = crate::sheet::at(&rec);
+        if cost != 0 || till.account != kept || till.table != kept_table || till.gems != kept_gems {
             crate::sheet::spend(&mut rec, cost);
+            crate::sheet::set_gems(&mut rec, till.gems);
+            if till.account != kept {
+                rec.appearance["sheet"]["bank"] = crate::bank_view::save(&till.account);
+            }
+            if till.table != kept_table {
+                rec.appearance["sheet"]["casino"] = crate::casino_view::save(&till.table);
+            }
             self.store.upsert_character(rec).await?;
         }
-        Ok(json!({ "text": text, "cost": cost, "gold": gold - cost, "bar": view }))
+        Ok(json!({
+            "text": text, "cost": cost, "gold": gold - cost, "gems": till.gems, "gems_cost": kept_gems - till.gems,
+            "bar": bar, "shop": shop, "bank": bank, "casino": casino, "cars": cars, "sitting": sitting, "at": at,
+        }))
     }
 
     /// How a character stands with the bar, for its AI; what they can do there if they're in it.
@@ -1201,6 +1717,95 @@ impl WorldRuntime {
             v["note"] = json!("You're in the Loggers Bar. Larry sells drinks: call bar_menu to see them, then respond with SIT_AT_BAR, BUY_DRINK (goes in your inventory) or DRINK. SHOW_MENU puts the menu up on your player's screen.");
         } else if u.drinks >= worldbox_core::village::bar::TIPSY {
             v["note"] = json!(format!("You're {}: talk and act like it.", worldbox_core::village::bar::state(&u)));
+        }
+        v
+    }
+
+    /// What a character has from the gun shop, for its AI, and what it can do there if it's in it.
+    pub async fn shop_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        let mut v = crate::shop_view::view(&*self.world.read().await, &u);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("in_town");
+        }
+        if v["in_shop"] == json!(true) {
+            v["note"] = json!("You're in the Gun Shop. Hillbilly Harry sells weapons and armour: call gun_shop to see them, then respond with BUY_GEAR (goes in your inventory), EQUIP, UNEQUIP or SELL_GEAR (he gives half its price). SHOW_GUN_SHOP puts his price board up on your player's screen.");
+        }
+        v
+    }
+
+    /// Which cars a character has, for its AI, and what it can do with them.
+    pub async fn car_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        let mut v = crate::car_view::view(&*self.world.read().await, &u);
+        if let Some(o) = v.as_object_mut() {
+            o.remove("in_town");
+        }
+        if v["in_shop"] == json!(true) {
+            v["note"] = json!("You're in the Car Dealership. Dave sells cars: call car_dealership to see them, then respond with BUY_CAR or SELL_CAR (he gives half its price). SHOW_CARS puts his price board up on your player's screen. Your cars are kept here: DRIVE takes one out, to anywhere on the map.");
+        } else if u.cars != 0 {
+            v["note"] = json!("Your cars are kept at the Car Dealership in town. Respond with DRIVE (params.target_poi: where to, or nothing for a drive around; params.car: which) to go by car, which is faster than walking, and PARK_CAR to send it back.");
+        }
+        v
+    }
+
+    /// Whether a character's sitting down, and on what, for its AI.
+    pub async fn seat_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        let world = self.world.read().await;
+        let mut free: Vec<&str> = u.inside_home.map_or(Vec::new(), |b| seats::in_building(&world, b).iter().map(|s| s.what).collect());
+        free.sort();
+        free.dedup();
+        json!({ "sitting": seats::sitting(&world, &u), "to_sit_on_here": free, "note": "Respond with SIT (params.seat: the kind, like sofa, bench, pew or booth, or nothing for the nearest; params.target_poi: a building, if it's to be there) to sit on any seat in the game, and STAND_UP to get up." })
+    }
+
+    /// How a character stands with the bank, for its AI, and what it can do there.
+    pub async fn bank_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        let account = crate::bank_view::load(&rec.appearance["sheet"]["bank"]);
+        let mut v = crate::bank_view::view(&*self.world.read().await, &u, &account, Utc::now().timestamp());
+        if let Some(o) = v.as_object_mut() {
+            for k in ["in_town", "book", "to_clear", "day_minutes"] {
+                o.remove(k);
+            }
+        }
+        if v["overdue"] == json!(true) {
+            v["note"] = json!("Your bank loan is overdue: it's taken out of anything you put in savings, and Bill will lend you less next time. Pay it with REPAY_LOAN.");
+        } else if v["in_bank"] == json!(true) {
+            v["note"] = json!("You're in Pioneer Bank. Banker Bill keeps savings and lends coins: call bank for how it works, then respond with OPEN_ACCOUNT, DEPOSIT, WITHDRAW, TAKE_LOAN or REPAY_LOAN. SHOW_BANK puts the bank's board up on your player's screen.");
+        }
+        v
+    }
+
+    /// Whether there's a building here that goes by that name.
+    pub async fn has_place(&self, name: &str) -> bool {
+        let name = name.trim().to_lowercase().replace('_', " ");
+        let name = name.strip_prefix("the ").unwrap_or(&name);
+        !name.is_empty() && self.world.read().await.custom_structures.iter().any(|c| c.name.to_lowercase().contains(name))
+    }
+
+    /// How a character stands with the casinos, for its AI, and what it can do there.
+    pub async fn casino_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        let table = crate::casino_view::load(&rec.appearance["sheet"]["casino"]);
+        let mut v = crate::casino_view::view(&*self.world.read().await, &u, &table);
+        let hand = table.hand.as_ref().map(|h| {
+            use worldbox_core::village::casino::{card_name, Game};
+            let names = |c: &[u8]| c.iter().map(|&c| card_name(c)).collect::<Vec<_>>();
+            json!({
+                "game": h.game.name(), "bet": worldbox_core::village::casino::money(h.bet, h.gems), "yours": names(&h.yours), "dealer_shows": names(&h.dealers),
+                "waiting_on": if h.game == Game::Poker { "PLAY_HAND or FOLD" } else { "HIT, STAND or DOUBLE_DOWN" },
+            })
+        });
+        let last = table.last.as_ref().map(|r| r.text.clone());
+        if let Some(o) = v.as_object_mut() {
+            o.remove("rounds");
+            o.insert("hand".into(), json!(hand));
+            o.insert("last".into(), json!(last));
+        }
+        v["gems"] = json!(crate::sheet::gems_of(rec));
+        if Spot::from_world_id(&rec.world_id) == lucky_bend() {
+            v["note"] = json!("You're in Lucky Bend, the casino town. Call casino for the games and what they pay. GO_BACK_TO_TOWN takes you home, and so does anything done at the bar, the gun shop or the bank.");
         }
         v
     }
@@ -1231,7 +1836,7 @@ impl WorldRuntime {
                 }
             }
 
-            ensure_all_units_inside_building(&mut world);
+            ensure_all_units_inside_building(&mut world, &sched);
 
             // Match browser simulation pace: 20 ticks/sec at 1x (= 2 ticks per 100ms step)
             let ticks_to_run = if world.victory.is_some() {
@@ -1628,7 +2233,7 @@ fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
         u.name.hash(&mut h);
         u.emotion.hash(&mut h);
         (u.seat, u.drinks, u.drink_at, u.out_until, u.last_drink).hash(&mut h);
-        u.held_item_id.hash(&mut h);
+        (u.held_item_id, u.worn, u.cars, u.driving).hash(&mut h);
         u.custom_items.len().hash(&mut h);
         for it in &u.custom_items {
             it.id.hash(&mut h);
@@ -1719,11 +2324,21 @@ fn compute_motion_fp(world: &World) -> u64 {
 /// Ensures every alive character in the world is inside an enterable building (and stays there
 /// without timing out). Town residents always go to their assigned building; other characters go
 /// to the nearest enterable building.
-fn ensure_all_units_inside_building(world: &mut World) {
+/// Where Lucky Bend is on the map.
+pub fn lucky_bend() -> Spot {
+    Spot::from_slug(worldbox_core::village::casino_town::CASINO_AREA_SLUG).unwrap()
+}
+
+/// In town, everybody's kept indoors but whoever's been sent out; in open country nobody is.
+fn ensure_all_units_inside_building(world: &mut World, sched: &AgentScheduler) {
+    if sched.open_country {
+        return;
+    }
+    let out = sched.out_of_doors();
     let outside: Vec<(u32, String, f32, f32)> = world
         .units
         .iter()
-        .filter(|u| u.hp > 0.0 && u.inside_home.is_none())
+        .filter(|u| u.hp > 0.0 && u.inside_home.is_none() && !out.contains(&u.id))
         .map(|u| (u.id, u.name.clone(), u.x, u.y))
         .collect();
     if outside.is_empty() {

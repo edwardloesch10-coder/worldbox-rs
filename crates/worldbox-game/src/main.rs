@@ -11,6 +11,7 @@ mod local;
 mod camp;
 mod camp_left;
 mod summer_camp;
+mod cars;
 mod casino;
 mod ski;
 mod nephilim;
@@ -109,6 +110,8 @@ pub struct SandboxRes {
     pub pending_camera_focus: bool,
     pub pending_camera_cmd: Option<CameraCommand>,
     pub pending_focus_unit: Option<String>,
+    /// Somebody the camera's going along with, till it's moved by hand.
+    pub following: Option<input::Following>,
     /// Point the camera here (world units), for the page's quest Find button.
     pub pending_focus_tile: Option<Vec2>,
     /// After taking a way off the map: where to meet you in the other world (`"<area>|town"` or
@@ -167,6 +170,7 @@ impl Default for SandboxRes {
             pending_camera_focus: true,
             pending_camera_cmd: None,
             pending_focus_unit: None,
+            following: None,
             pending_focus_tile: None,
             pending_arrival: None,
             left_drag_origin: None,
@@ -198,7 +202,8 @@ fn main() {
         )
         .init_resource::<SandboxRes>()
         .init_resource::<coast::CoastScene>()
-        .init_resource::<barroom::BarRoom>()
+        .init_resource::<barroom::Counters>()
+        .init_resource::<cars::Cars>()
         .init_resource::<summer_camp::SummerScene>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<night::NightSky>()
@@ -267,7 +272,7 @@ fn main() {
                     buildings::sync_expanded_interior,
                     ambient::sync_indoor_ambience,
                     buildings::sync_world_items,
-                    sprites::sync_unit_sprites,
+                    (sprites::sync_unit_sprites, cars::sync_cars).chain(),
                     ambient::animate_world_ambience,
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
@@ -276,7 +281,7 @@ fn main() {
                     (
                         nephilim::sync_crater,
                         camp::sync_camp,
-                        barroom::sync_barroom,
+                        barroom::sync_counters,
                         casino::sync_casino,
                         ski::sync_ski,
                         ski::paint_mountain,

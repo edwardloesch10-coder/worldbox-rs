@@ -125,7 +125,8 @@ pub fn gold_of(rec: &CharacterRecord) -> i64 {
     int(&sheet_of(rec).0, "gold")
 }
 
-/// Takes coins off the character's sheet (the caller has checked there are enough, and saves it).
+/// Takes coins off the character's sheet (the caller has checked there are enough, and saves it);
+/// less than nothing puts them on it.
 pub fn spend(rec: &mut CharacterRecord, coins: i64) {
     let (mut sheet, _) = sheet_of(rec);
     sheet["gold"] = json!((int(&sheet, "gold") - coins).max(0));
@@ -133,6 +134,45 @@ pub fn spend(rec: &mut CharacterRecord, coins: i64) {
         rec.appearance = json!({});
     }
     rec.appearance["sheet"] = sheet;
+}
+
+/// Their gems, and a new number of them.
+pub fn gems_of(rec: &CharacterRecord) -> i64 {
+    int(&sheet_of(rec).0, "gems")
+}
+
+pub fn set_gems(rec: &mut CharacterRecord, gems: i64) {
+    spend(rec, 0);
+    rec.appearance["sheet"]["gems"] = json!(gems.max(0));
+}
+
+/// The world a character's from: where they are, unless they're off on a trip.
+pub fn town_of(rec: &CharacterRecord) -> String {
+    if let Some(town) = rec.appearance.pointer("/sheet/trip/town").and_then(Value::as_str) {
+        return town.to_string();
+    }
+    match worldbox_core::village::Spot::area_from_world_id(&rec.world_id) {
+        Some(_) => rec.world_id.rsplit_once("__").map_or(rec.world_id.clone(), |(town, _)| town.to_string()),
+        None => rec.world_id.clone(),
+    }
+}
+
+/// The world a place on the map is in, for somebody from `town` (named as the page names it).
+pub fn world_of(town: &str, spot: worldbox_core::village::Spot) -> String {
+    match spot.slug() {
+        Some(slug) => format!("{}__{}", town.chars().take(48 - 2 - slug.len()).collect::<String>(), slug),
+        None => town.to_string(),
+    }
+}
+
+/// Every world round a town, where its people may be when they aren't in it.
+pub fn worlds_round(town: &str) -> Vec<String> {
+    worldbox_core::village::Spot::areas().map(|s| world_of(town, s)).collect()
+}
+
+/// Whether a character's away from town, and where they are, for the page.
+pub fn at(rec: &CharacterRecord) -> Value {
+    crate::travel_view::at(&rec.world_id, rec.appearance.pointer("/sheet/trip").is_some())
 }
 
 fn done_ids(sheet: &Value) -> Vec<String> {
@@ -305,13 +345,15 @@ fn held_custom_weapon(u: &Unit) -> Option<&worldbox_core::CustomItem> {
         .find(|c| c.id == hid && worldbox_core::is_weapon_item(&c.category, &c.hold_style, &c.name))
 }
 
-/// The six worn/held slots, in the notebook's order, each with the game's picture.
+/// The worn/held slots, in the notebook's order, each with the game's picture.
 fn gear_slots(u: &Unit) -> Vec<Value> {
     let inv = &u.inventory;
     let custom_weapon = held_custom_weapon(u);
+    let [body, head, shield] = worldbox_core::village::gun_shop::worn_items(u);
     [
         ("weapon", inv.weapon),
         ("tool", inv.tool),
+        ("head", None),
         ("armor", inv.armor),
         ("offhand", inv.offhand),
         ("utility", inv.utility),
@@ -324,7 +366,13 @@ fn gear_slots(u: &Unit) -> Vec<Value> {
             "name": k.name(),
             "icon": crate::icons::icon_data_url(crate::icons::item_kind_art(k)),
         }),
-        None if slot == "weapon" => match custom_weapon {
+        None => match match slot {
+            "weapon" => custom_weapon,
+            "head" => head,
+            "armor" => body,
+            "offhand" => shield,
+            _ => None,
+        } {
             Some(c) => json!({
                 "slot": slot,
                 "name": c.name,
@@ -335,11 +383,10 @@ fn gear_slots(u: &Unit) -> Vec<Value> {
                 "rarity": c.rarity.as_str(),
                 "rarity_label": c.rarity.label(),
                 "aura_color": c.rarity.aura_hex(),
-                "from_held": true,
+                "from_held": slot == "weapon",
             }),
             None => json!({ "slot": slot }),
         },
-        None => json!({ "slot": slot }),
     })
     .collect()
 }
@@ -372,6 +419,7 @@ fn pack_slots(u: &Unit) -> Vec<Value> {
             "rarity_label": c.rarity.label(),
             "aura_color": c.rarity.aura_hex(),
             "held": u.held_item_id == Some(c.id),
+            "worn": u.worn.contains(&c.id),
         }));
     }
     out
@@ -387,7 +435,7 @@ pub fn sheet_view(rec: &CharacterRecord, unit: Option<&Unit>, ai_connected: bool
         json!({
             "hp": u.hp.round(),
             "max_hp": u.max_hp.round(),
-            "attack": (race.base_atk() as f64 * 10.0).round() / 10.0,
+            "attack": ((race.base_atk() + worldbox_core::village::gun_shop::attack_of(u)) as f64 * 10.0).round() / 10.0,
             "defence_pct": ((1.0 - u.damage_multiplier() as f64) * 100.0).round(),
             "speed": (u.move_speed() as f64 * 100.0).round() / 100.0,
             "kills": u.kills,

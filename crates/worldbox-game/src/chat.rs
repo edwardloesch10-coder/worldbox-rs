@@ -249,10 +249,10 @@ pub fn position_floating_bubble(
     chat: Res<ChatRes>,
     windows: Query<&Window>,
     camera_q: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
-    mut node_q: Query<(&mut Node, &mut Visibility), With<FloatingBubbleNode>>,
+    mut node_q: Query<(&mut Node, &mut Visibility, &ComputedNode), With<FloatingBubbleNode>>,
     mut text_q: Query<&mut Text, With<FloatingBubbleText>>,
 ) {
-    let (Ok((mut node, mut vis)), Ok(mut text)) = (node_q.get_single_mut(), text_q.get_single_mut())
+    let (Ok((mut node, mut vis, drawn)), Ok(mut text)) = (node_q.get_single_mut(), text_q.get_single_mut())
     else {
         return;
     };
@@ -330,7 +330,9 @@ pub fn position_floating_bubble(
     }
 
     **text = format!("* {}: \"{}\"", bubble.speaker, bubble.text);
-    let top_px = (vp.y - 44.0).clamp(62.0, (window.height() - 165.0).max(62.0));
+    // Above their name, however many lines it runs to, so it never hides whoever's talking.
+    let tall = drawn.size().y * drawn.inverse_scale_factor();
+    let top_px = (vp.y - 42.0 - tall).clamp(62.0, (window.height() - 165.0).max(62.0));
     let min_left = if sandbox.show_chat && top_px < 310.0 {
         360.0
     } else {

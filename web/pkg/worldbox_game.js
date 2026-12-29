@@ -9,13 +9,17 @@ import { wb_current_world_id, wb_pop_chat_cmd, wb_pop_touch_event, wb_take_way_o
 import { wb_local_pop_cmd, wb_local_pop_world, wb_local_publish, wb_local_put } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js';
 import { wb_quest_target } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js';
 import { wb_report_casino } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js';
+import { wb_open_casino } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js';
 import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js"
 import * as import2 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js"
 import * as import3 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js"
 import * as import4 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js"
 import * as import5 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
-import * as import6 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js"
-import * as import7 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js"
+import * as import6 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
+import * as import7 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
+import * as import8 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
+import * as import9 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js"
+import * as import10 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js"
 
 function __wbg_get_imports() {
     const import0 = {
@@ -1592,6 +1596,9 @@ function __wbg_get_imports() {
         __wbg_wb_local_put_fdfb067a0c8e4738: function(arg0, arg1, arg2, arg3, arg4, arg5) {
             wb_local_put(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3), getStringFromWasm0(arg4, arg5));
         },
+        __wbg_wb_open_casino_9493281643354357: function(arg0, arg1) {
+            wb_open_casino(getStringFromWasm0(arg0, arg1));
+        },
         __wbg_wb_pop_agent_sync_payload_daf7c61259e334c6: function(arg0) {
             const ret = wb_pop_agent_sync_payload();
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -1858,8 +1865,11 @@ function __wbg_get_imports() {
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import3,
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js": import4,
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import5,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import6,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js": import7,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import6,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import7,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import8,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import9,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js": import10,
     };
 }
 

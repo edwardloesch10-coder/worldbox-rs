@@ -104,6 +104,8 @@ pub(super) struct HiResRoom {
     pub render_pixels: bool,
     /// Where the slot machines stand, for their lights to flash.
     pub slots: Vec<(isize, isize)>,
+    /// Everything that can be sat on: what it is, and the pixel in the middle of whoever's on it.
+    pub seats: Vec<(&'static str, isize, isize)>,
 }
 
 impl HiResRoom {
@@ -117,7 +119,13 @@ impl HiResRoom {
             cells: vec![CellState::Occupied; INTERIOR_TILES_W * INTERIOR_TILES_H],
             render_pixels,
             slots: Vec::new(),
+            seats: Vec::new(),
         }
+    }
+
+    /// Notes somewhere to sit.
+    pub fn seat(&mut self, what: &'static str, x: isize, y: isize) {
+        self.seats.push((what, x, y));
     }
 
     #[inline]
@@ -668,39 +676,6 @@ impl HiResRoom {
                 1,
                 [sunbeam[0], sunbeam[1], sunbeam[2], fade],
             );
-        }
-    }
-
-    /// Crisp decorative wall plaque / marquee sign mounted on a horizontal wall (does not alter cells).
-    pub fn room_plaque(
-        &mut self,
-        tx: isize,
-        ty_wall: isize,
-        w_tiles: isize,
-        outline: [u8; 4],
-        bg: [u8; 4],
-        border: [u8; 4],
-        accent: [u8; 4],
-    ) {
-        if !self.render_pixels {
-            return;
-        }
-        let x0 = tx * 16 + 4;
-        let y0 = ty_wall * 16 + 6;
-        let w = w_tiles * 16 - 8;
-        let h = 16;
-        self.tint_rect_px(x0 + 2, y0 + 2, w, h, [12, 8, 8, 60]);
-        self.rect_px(x0, y0, w, h, outline);
-        self.rect_px(x0 + 2, y0 + 2, w - 4, h - 4, bg);
-        self.stroke_rect_px(x0 + 3, y0 + 3, w - 6, h - 6, border);
-        // Decorative header bar ticks representing crisp signage lettering
-        let mut bx = x0 + 8;
-        let mut i = 0usize;
-        while bx + 5 < x0 + w - 8 {
-            let gw = if i % 3 == 0 { 6 } else { 4 };
-            self.rect_px(bx, y0 + 6, gw, 4, accent);
-            bx += gw + 3;
-            i += 1;
         }
     }
 

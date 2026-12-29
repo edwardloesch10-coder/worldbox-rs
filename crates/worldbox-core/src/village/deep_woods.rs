@@ -16,6 +16,7 @@ pub const FOREST_SLUGS: [&str; 4] = ["quarry-hill", "silver-creek", "summit-pass
 
 /// Where you come in: from the first of these to the second.
 const GATE: (&str, &str) = ("east-highway", "summit-pass");
+pub const FIRST: &str = GATE.1;
 
 /// Is this area part of the forest?
 pub fn in_forest(spot: Spot) -> bool {

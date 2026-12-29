@@ -1424,13 +1424,19 @@ pub fn sync_hud(
                             .unwrap_or_else(|| {
                                 world.buildings[hy * worldbox_core::WORLD_W + hx].name()
                             });
-                        if u.home_activity.is_empty() {
+                        if let Some(on) = worldbox_core::village::seats::sitting(world, u) {
+                            format!("Inside {}, sitting {}", bname, on)
+                        } else if u.home_activity.is_empty() {
                             format!("Inside {}", bname)
                         } else {
                             format!("Inside {} - {}", bname, u.home_activity)
                         }
                     } else if u.has_boat && world.tile(ugx, ugy).is_water() {
                         "Sailing on water (Boat)".to_string()
+                    } else if let Some(i) = worldbox_core::village::car_lot::at_the_wheel(u) {
+                        format!("Out driving the {}", worldbox_core::village::car_lot::STOCK[i].name)
+                    } else if let Some(on) = worldbox_core::village::seats::sitting(world, u) {
+                        format!("Outside, sitting {}", on)
                     } else {
                         "Exploring outside".to_string()
                     };

@@ -13,40 +13,44 @@ use crate::world::PlaneGrid;
 
 mod canvas;
 mod furniture;
+mod pieces;
 mod rooms_camp;
 mod rooms_casino;
-mod rooms_civic;
 mod rooms_coast;
 mod rooms_downtown;
 mod rooms_homes;
 mod rooms_resort;
 mod rooms_ruins;
+mod town_civic;
+mod town_homes;
+mod town_shops;
 
-pub use rooms_downtown::bar_front;
+pub use rooms_downtown::{bar_front, gun_front};
+pub use town_shops::{bank_front, car_front};
 pub use canvas::{INTERIOR_H, INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W};
 
 fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
     let room = match key {
-        "redwood coffee" | "village cafe" | "cafe" => rooms_downtown::build_redwood_coffee(render_pixels),
-        "general store" => rooms_downtown::build_general_store(render_pixels),
-        "loggers bar" | "bar" => rooms_downtown::build_loggers_bar(render_pixels),
-        "antique shop" | "antiques" => rooms_downtown::build_antique_shop(render_pixels),
-        "car dealership" | "dealership" => rooms_downtown::build_car_dealership(render_pixels),
+        "redwood coffee" | "village cafe" | "cafe" => town_shops::build_redwood_coffee(render_pixels),
+        "general store" => town_shops::build_general_store(render_pixels),
+        "loggers bar" | "bar" => town_shops::build_loggers_bar(render_pixels),
+        "antique shop" | "antiques" => town_shops::build_antique_shop(render_pixels),
+        "car dealership" | "dealership" => town_shops::build_car_dealership(render_pixels),
         "gun shop" | "gun store" | "gunsmith" => rooms_downtown::build_gun_shop(render_pixels),
-        "pioneer bank" | "bank" => rooms_civic::build_pioneer_bank(render_pixels),
-        "library & studio" | "library" => rooms_civic::build_library_studio(render_pixels),
-        "victorian inn" | "village inn" | "inn" => rooms_civic::build_victorian_inn(render_pixels),
-        "town hall" | "city hall" => rooms_civic::build_town_hall(render_pixels),
-        "elementary school" | "school" => rooms_civic::build_school(render_pixels),
-        "community church" | "church" => rooms_civic::build_church(render_pixels),
-        "water tower" => rooms_civic::build_water_tower(render_pixels),
-        "town park" | "park" => rooms_civic::build_town_park(render_pixels),
-        "baseball field" | "ball field" => rooms_civic::build_baseball_field(render_pixels),
-        "lurve mansion" | "mansion" => rooms_homes::build_lurve_mansion(render_pixels),
+        "pioneer bank" | "bank" => town_shops::build_pioneer_bank(render_pixels),
+        "library & studio" | "library" => town_civic::build_library_studio(render_pixels),
+        "victorian inn" | "village inn" | "inn" => town_civic::build_victorian_inn(render_pixels),
+        "town hall" | "city hall" => town_civic::build_town_hall(render_pixels),
+        "elementary school" | "school" => town_civic::build_school(render_pixels),
+        "community church" | "church" => town_civic::build_church(render_pixels),
+        "water tower" => town_civic::build_water_tower(render_pixels),
+        "town park" | "park" => town_civic::build_town_park(render_pixels),
+        "baseball field" | "ball field" => town_civic::build_baseball_field(render_pixels),
+        "lurve mansion" | "mansion" => town_homes::build_lurve_mansion(render_pixels),
         "craftsman house" => rooms_homes::build_craftsman_house(render_pixels),
-        "yellow cottage" => rooms_homes::build_yellow_cottage(render_pixels),
-        "ranch house" => rooms_homes::build_ranch_house(render_pixels),
-        "old trailer" => rooms_homes::build_old_trailer(render_pixels),
+        "yellow cottage" => town_homes::build_yellow_cottage(render_pixels),
+        "ranch house" => town_homes::build_ranch_house(render_pixels),
+        "old trailer" => town_homes::build_old_trailer(render_pixels),
         "boatwright shop" => rooms_homes::build_boatwright_shop(render_pixels),
         // The abandoned logging town in Walnut Grove.
         "deadfall sawmill" => rooms_ruins::build_sawmill(render_pixels),
@@ -175,8 +179,60 @@ pub fn render_village_interior(name: &str) -> Option<(usize, usize, Vec<[u8; 4]>
 /// Returns the statically cached `80x50` `PlaneGrid` for a Classic Village building with
 /// **zero RGBA texture allocation** — safe to call on every server simulation tick.
 pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
-    static PLANES: OnceLock<HashMap<&'static str, PlaneGrid>> = OnceLock::new();
-    let map = PLANES.get_or_init(|| {
+    fitted(name).map(|r| &r.0)
+}
+
+/// Somewhere to sit in a building: what it is, the middle of whoever's on it, and the floor they
+/// get on to it from. Both are room positions, 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomSeat {
+    pub what: &'static str,
+    pub at: (f32, f32),
+    pub floor: (f32, f32),
+}
+
+/// Everything there is to sit on in a building, in a fixed order.
+pub fn village_interior_seats(name: &str) -> &'static [RoomSeat] {
+    fitted(name).map_or(&[], |r| &r.1)
+}
+
+/// The seats a room was drawn with that can be got to, each with the nearest bit of floor.
+fn seats_in(drawn: &[(&'static str, isize, isize)], plane: &PlaneGrid) -> Vec<RoomSeat> {
+    // The floor that can be walked to from the door
+    let (dx, dy) = plane.nearest_ground_norm(0.50, 0.90);
+    let door = ((dx * plane.width as f32) as usize, (dy * plane.height as f32) as usize);
+    let mut open = vec![false; plane.width * plane.height];
+    let mut queue = vec![door];
+    open[door.1 * plane.width + door.0] = true;
+    while let Some((x, y)) = queue.pop() {
+        for (nx, ny) in [(x + 1, y), (x.wrapping_sub(1), y), (x, y + 1), (x, y.wrapping_sub(1))] {
+            if nx < plane.width && ny < plane.height && plane.is_ground(nx, ny) && !open[ny * plane.width + nx] {
+                open[ny * plane.width + nx] = true;
+                queue.push((nx, ny));
+            }
+        }
+    }
+    let (w, h) = (plane.width as f32, plane.height as f32);
+    drawn
+        .iter()
+        .filter_map(|&(what, px, py)| {
+            let (sx, sy) = (px as f32 / 16.0, py as f32 / 16.0);
+            // (Off the front of it, if it's all the same.)
+            let gap = |i: usize| ((i % plane.width) as f32 + 0.5 - sx).hypot((i / plane.width) as f32 + 0.3 - sy);
+            let i = (0..open.len()).filter(|&i| open[i]).min_by(|&a, &b| gap(a).total_cmp(&gap(b)))?;
+            Some(RoomSeat {
+                what,
+                at: (sx / w, sy / h),
+                floor: (((i % plane.width) as f32 + 0.5) / w, ((i / plane.width) as f32 + 0.5) / h),
+            })
+        })
+        .collect()
+}
+
+/// A building's floor plan and its seats, worked out once.
+fn fitted(name: &str) -> Option<&'static (PlaneGrid, Vec<RoomSeat>)> {
+    static ROOMS: OnceLock<HashMap<&'static str, (PlaneGrid, Vec<RoomSeat>)>> = OnceLock::new();
+    let map = ROOMS.get_or_init(|| {
         const KEYS: [&str; 59] = [
             "redwood coffee",
             "general store",
@@ -241,7 +297,10 @@ pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
         let mut m = HashMap::with_capacity(KEYS.len());
         for k in KEYS {
             if let Some(room) = build_by_key(k, false) {
-                m.insert(k, room.finish().3);
+                let drawn = room.seats.clone();
+                let plane = room.finish().3;
+                let seats = seats_in(&drawn, &plane);
+                m.insert(k, (plane, seats));
             }
         }
         m
@@ -257,26 +316,26 @@ pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
 /// Five room-specific indoor activity waypoints spanning all 5 wings of each building.
 pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)] {
     match canonical_key(name) {
-        "redwood coffee" => &rooms_downtown::COFFEE_SPOTS,
-        "general store" => &rooms_downtown::GENERAL_STORE_SPOTS,
-        "loggers bar" => &rooms_downtown::LOGGERS_BAR_SPOTS,
-        "antique shop" => &rooms_downtown::ANTIQUE_SHOP_SPOTS,
-        "car dealership" => &rooms_downtown::CAR_DEALERSHIP_SPOTS,
+        "redwood coffee" => &town_shops::COFFEE_SPOTS,
+        "general store" => &town_shops::GENERAL_STORE_SPOTS,
+        "loggers bar" => &town_shops::LOGGERS_BAR_SPOTS,
+        "antique shop" => &town_shops::ANTIQUE_SHOP_SPOTS,
+        "car dealership" => &town_shops::CAR_DEALERSHIP_SPOTS,
         "gun shop" => &rooms_downtown::GUN_SHOP_SPOTS,
-        "pioneer bank" => &rooms_civic::PIONEER_BANK_SPOTS,
-        "library & studio" => &rooms_civic::LIBRARY_SPOTS,
-        "victorian inn" => &rooms_civic::INN_SPOTS,
-        "town hall" => &rooms_civic::TOWN_HALL_SPOTS,
-        "elementary school" => &rooms_civic::SCHOOL_SPOTS,
-        "community church" => &rooms_civic::CHURCH_SPOTS,
-        "water tower" => &rooms_civic::WATER_TOWER_SPOTS,
-        "town park" => &rooms_civic::TOWN_PARK_SPOTS,
-        "baseball field" => &rooms_civic::BASEBALL_SPOTS,
-        "lurve mansion" => &rooms_homes::LURVE_MANSION_SPOTS,
+        "pioneer bank" => &town_shops::PIONEER_BANK_SPOTS,
+        "library & studio" => &town_civic::LIBRARY_SPOTS,
+        "victorian inn" => &town_civic::INN_SPOTS,
+        "town hall" => &town_civic::TOWN_HALL_SPOTS,
+        "elementary school" => &town_civic::SCHOOL_SPOTS,
+        "community church" => &town_civic::CHURCH_SPOTS,
+        "water tower" => &town_civic::WATER_TOWER_SPOTS,
+        "town park" => &town_civic::TOWN_PARK_SPOTS,
+        "baseball field" => &town_civic::BASEBALL_SPOTS,
+        "lurve mansion" => &town_homes::LURVE_MANSION_SPOTS,
         "craftsman house" => &rooms_homes::CRAFTSMAN_SPOTS,
-        "yellow cottage" => &rooms_homes::COTTAGE_SPOTS,
-        "ranch house" => &rooms_homes::RANCH_SPOTS,
-        "old trailer" => &rooms_homes::TRAILER_SPOTS,
+        "yellow cottage" => &town_homes::COTTAGE_SPOTS,
+        "ranch house" => &town_homes::RANCH_SPOTS,
+        "old trailer" => &town_homes::TRAILER_SPOTS,
         "boatwright shop" => &rooms_homes::BOATWRIGHT_SPOTS,
         "deadfall sawmill" => &rooms_ruins::SAWMILL_SPOTS,
         "sawdust burner" => &rooms_ruins::BURNER_SPOTS,

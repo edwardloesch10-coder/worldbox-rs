@@ -13,6 +13,7 @@ use worldbox_core::village_interiors::{casino_people, casino_slots, village_inte
 use worldbox_core::{custom_structure_tile_rect, CellState, PlaneGrid, TileKind, World, WORLD_H};
 
 use crate::nephilim::{fbm, hash, image_of, tile_to_world, Sheet, OUTLINE};
+use crate::sprites::{AVATAR_TALL, INDOORS_SCALE};
 use crate::SandboxRes;
 
 #[cfg(target_arch = "wasm32")]
@@ -27,9 +28,10 @@ fn wb_report_casino(_s: &str) {}
 
 /// Pixels per tile of the ground picture.
 const PX: f32 = 10.0;
-/// World units per pixel for the things standing about, and for the people.
+/// World units per pixel for the things standing about.
 const THING_SCALE: f32 = 0.9;
-const PERSON_SCALE: f32 = 0.8;
+/// And for the people, who stand as tall as the characters who come in.
+const PERSON_SCALE: f32 = AVATAR_TALL * INDOORS_SCALE / 32.0;
 /// How many pictures the things that move have.
 const FRAMES: usize = 4;
 /// The room fills this many world units when it's open, and stands in front of everything.
@@ -794,7 +796,7 @@ pub fn animate_casino(
             }
         }
         sprite.flip_x = g.left;
-        let tall = 32.0 * PERSON_SCALE * 0.5 - 1.5;
+        let tall = 32.0 * PERSON_SCALE * 0.5 - 0.9;
         tf.translation = Vec3::new(
             (g.pos.x / 80.0 - 0.5) * ROOM.x,
             (0.5 - g.pos.y / 50.0) * ROOM.y + tall + bob,

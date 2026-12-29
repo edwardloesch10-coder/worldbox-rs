@@ -50,6 +50,14 @@ pub fn icon_data_url(art: &str) -> String {
     url
 }
 
+/// The same for a picture that's already been drawn, known by `name` (its size is part of it).
+pub fn pixels_data_url(name: &str, w: usize, h: usize, px: &[[u8; 4]]) -> String {
+    static CACHE: OnceLock<Mutex<HashMap<(String, usize), String>>> = OnceLock::new();
+    let key = (name.to_string(), w);
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
+    cache.entry(key).or_insert_with(|| png_of(w, h, px).map(|b| format!("data:image/png;base64,{}", base64(&b))).unwrap_or_default()).clone()
+}
+
 fn png_of(w: usize, h: usize, px: &[[u8; 4]]) -> Option<Vec<u8>> {
     let rgba: Vec<u8> = px.iter().flatten().copied().collect();
     let mut out = Vec::new();
