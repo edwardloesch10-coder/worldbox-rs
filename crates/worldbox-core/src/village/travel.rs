@@ -78,6 +78,51 @@ pub fn middle(spot: Spot) -> (usize, usize) {
     (x as usize, y as usize)
 }
 
+/// Where somebody leaves a place for the one next to it: the tile just short of the edge.
+pub fn way_out(here: Spot, next: Spot) -> Option<(usize, usize)> {
+    way_in(next, here).map(|w| w.1)
+}
+
+/// About how long it takes to get from where somebody is to another place on the map, and to `end`
+/// in it (or where its roads meet), in seconds: by the ways there are, as they come.
+pub fn how_long(here: Spot, at: (usize, usize), to: Spot, end: Option<(usize, usize)>) -> f32 {
+    let far = |a: (usize, usize), b: (usize, usize)| {
+        let (dx, dy) = (a.0.abs_diff(b.0) as f32, a.1.abs_diff(b.1) as f32);
+        dx.max(dy) + 0.41 * dx.min(dy)
+    };
+    let (mut spot, mut tile, mut tiles) = (here, at, 0.0);
+    for next in route(here, to) {
+        tiles += way_out(spot, next).map_or(0.0, |out| far(tile, out));
+        tile = way_in(spot, next).map_or(tile, |w| w.1);
+        spot = next;
+    }
+    tiles += far(tile, end.unwrap_or_else(|| middle(to)));
+    // (Round the trees and the buildings, it's a bit more than that.)
+    tiles * 1.15 / (PACE * TICKS_A_SECOND)
+}
+
+/// "about 40 seconds", "about 3 minutes".
+pub fn about_long(secs: f32) -> String {
+    if secs < 50.0 {
+        return format!("about {} seconds", ((secs / 5.0).ceil() as u32 * 5).max(5));
+    }
+    match (secs / 60.0).round() as u32 {
+        0 | 1 => "about a minute".to_string(),
+        n => format!("about {n} minutes"),
+    }
+}
+
+/// What a shop's asked to do says when it's for somebody who isn't in it ([`wanted_at`]): people's
+/// own characters are never put anywhere, so they've to go there first and then it's done.
+pub fn not_there(place: &str) -> String {
+    format!("\u{1}{place}\u{2}")
+}
+
+/// The building somebody has to go to first, if that's what an answer says.
+pub fn wanted_at(said: &str) -> Option<&str> {
+    said.split_once('\u{1}')?.1.split_once('\u{2}').map(|p| p.0)
+}
+
 /// The only place there is a way in from, for the places that have just the one.
 pub fn only_way_in(spot: Spot) -> Option<&'static str> {
     if deep_woods::in_forest(spot) {
@@ -207,8 +252,40 @@ pub enum Go {
     Home,
     /// Out of whatever building they're in.
     Outside,
-    /// Wherever they like, near where they are.
+    /// Off somewhere, without saying where: that's for them to pick.
     Explore,
+    /// No further: they stay where they've got to.
+    Stop,
+}
+
+/// Where a line typed to a character asks for it to be put, all at once ("teleport to the beach",
+/// "teleport Rowan to the bar"). It's only ever done for the person who plays them, and only when
+/// they say so in so many words.
+pub fn teleport(said: &str) -> Option<String> {
+    let line = format!(" {} ", bar::plain(said));
+    if ["dont", "do not", "never", "stop", "cant", "cannot", "why", "how", "without", "not", "did", "didnt", "no"].iter().any(|w| line.contains(&format!(" {w} "))) {
+        return None;
+    }
+    let rest = [" teleport ", " warp "].iter().find_map(|w| line.split_once(w)).map(|l| l.1.trim().to_string())?;
+    let rest = match rest.split_once("to ").filter(|r| r.0.is_empty() || r.0.ends_with(' ')) {
+        Some((_, to)) => to.to_string(),
+        None => rest,
+    };
+    let mut to = rest.as_str();
+    loop {
+        let was = to.len();
+        for w in ["me", "them", "him", "her", "us", "it", "yourself", "back", "over", "straight", "right", "into", "inside", "in", "to", "the"] {
+            to = to.strip_prefix(&format!("{w} ")).unwrap_or(to);
+        }
+        for w in ["please", "now", "right now", "for me", "again", "instead", "right away"] {
+            to = to.strip_suffix(&format!(" {w}")).unwrap_or(to);
+        }
+        if to.len() == was {
+            break;
+        }
+    }
+    let to = if to == "back" { "home" } else { to };
+    (!to.is_empty() && !["me", "please", "now", "them", "yourself"].contains(&to)).then(|| to.to_string())
 }
 
 /// Which side a word means.
@@ -245,6 +322,7 @@ pub fn hear(said: &str, here: Spot, town: &[String]) -> Option<Go> {
     }
     match plain.as_str() {
         "explore" | "look around" | "wander" | "wander around" | "wander off" | "go exploring" | "explore the area" | "go for a walk" | "take a walk" | "walk around" | "have a look around" | "roam around" => return Some(Go::Explore),
+        "stop" | "stop walking" | "stop driving" | "stop moving" | "stop there" | "stop here" | "stay there" | "stay here" | "stay put" | "stay where you are" | "stand still" | "wait here" | "wait there" | "halt" | "pull over" => return Some(Go::Stop),
         "go outside" | "step outside" | "go out" | "come outside" | "walk outside" | "head outside" | "get outside" | "leave the building" => return Some(Go::Outside),
         "go home" | "come home" | "head home" | "go back" | "come back" | "go back home" => return Some(Go::Home),
         _ => {}
@@ -306,33 +384,50 @@ fn listed(names: &[&str]) -> String {
     }
 }
 
-/// How somebody's trip went, in a sentence or two.
-pub fn told(name: &str, from: Spot, to: Spot, mark: Mark, car: Option<&str>) -> String {
-    let what = match mark {
-        Mark::Inside(b) if b.starts_with("The ") || b.contains("'s ") => b.to_string(),
-        Mark::Inside(b) => format!("the {b}"),
-        Mark::At(..) => MARKS.iter().find(|m| Some(m.1) == to.slug() && m.2 == mark).map(|m| format!("the {}", m.0[0])).unwrap_or_default(),
-        Mark::All => String::new(),
+/// What's said as somebody sets out for a place (`what` is the thing in it they're after, if it's
+/// that and not just the place): how they're going, by way of where, and how long it'll be.
+pub fn setting_out(name: &str, from: Spot, to: Spot, what: &str, car: Option<&str>, secs: f32) -> String {
+    let going = car.map_or("walking".to_string(), |c| format!("driving the {c}"));
+    let place = |s: Spot| if s.is_town() { "town".to_string() } else { s.name().to_string() };
+    let there = match (what.is_empty(), from == to) {
+        (true, _) => place(to),
+        (false, true) => what.to_string(),
+        (false, false) => format!("{what} in {}", place(to)),
     };
-    if from == to {
-        return match mark {
-            Mark::All => format!("{name} is on the way{}.", car.map(|c| format!(" in the {c}")).unwrap_or_default()),
-            _ => format!("{name} is on the way to {what}{}.", car.map(|c| format!(" in the {c}")).unwrap_or_default()),
-        };
-    }
     let way = route(from, to);
-    let through: Vec<&str> = way.iter().take(way.len().saturating_sub(1)).map(|s| if s.is_town() { "town" } else { s.name() }).collect();
+    let through: Vec<String> = way.iter().take(way.len().saturating_sub(1)).map(|s| place(*s)).collect();
     let by = match through.len() {
         0 => String::new(),
-        1..=3 => format!(", by way of {}", listed(&through)),
+        1..=3 => format!(", by way of {}", listed(&through.iter().map(String::as_str).collect::<Vec<_>>())),
         n => format!(", by way of {}, {} and {} more", through[0], through[1], n - 2),
     };
-    let edge = way_in(from, to).map(|w| format!(" and came in from the {}", w.0.word())).unwrap_or_default();
-    let heading = if what.is_empty() || !open_country(to) { String::new() } else { format!(", heading for {what}") };
-    let inside = if what.is_empty() || open_country(to) { String::new() } else { format!(" and went into {what}") };
-    let edge = if inside.is_empty() { edge } else { inside };
-    let went = car.map_or("travelled".to_string(), |c| format!("drove the {c}"));
-    format!("{name} {went} to {}{by}{edge}{heading}. It's {}.", to.name(), super::ways::about(to))
+    format!("{name} is {going} to {there}{by}: {}.", about_long(secs))
+}
+
+/// And once they're there.
+pub fn arrived(name: &str, to: Spot, what: &str, car: Option<&str>) -> String {
+    let there = if what.is_empty() { if to.is_town() { "town".to_string() } else { to.name().to_string() } } else { what.to_string() };
+    let got = car.map_or("got".to_string(), |c| format!("drove the {c}"));
+    let about = if to.is_town() || !what.is_empty() { String::new() } else { format!(" It's {}.", super::ways::about(to)) };
+    format!("{name} {got} to {there}.{about}")
+}
+
+/// What a mark's called: "the Mess Hall", "the lighthouse", or nothing for the place as a whole.
+pub fn called(to: Spot, mark: Mark) -> String {
+    match mark {
+        Mark::Inside(b) => the(b),
+        Mark::At(..) => MARKS.iter().find(|m| Some(m.1) == to.slug() && m.2 == mark).map(|m| format!("the {}", m.0[0])).unwrap_or_default(),
+        Mark::All => String::new(),
+    }
+}
+
+/// A building's name as it's said in a sentence.
+pub fn the(place: &str) -> String {
+    if place.starts_with("The ") || place.contains("'s ") {
+        place.to_string()
+    } else {
+        format!("the {place}")
+    }
 }
 
 /// What a tile is like underfoot: dearer the harder the going, or not to be walked on at all.
@@ -359,6 +454,11 @@ fn going_by_car(t: TileKind, rough: bool) -> Option<u32> {
         _ => 40,
     })
 }
+
+/// How far people's own characters get in a tick, in tiles: about as fast as a brisk walk, and the
+/// same by car as on foot.
+pub const PACE: f32 = 0.17;
+const TICKS_A_SECOND: f32 = 20.0;
 
 /// How somebody's getting about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -489,18 +589,6 @@ fn straight(a: (usize, usize), b: (usize, usize)) -> impl Iterator<Item = (usize
     }).filter(move |t| *t != first)
 }
 
-/// Somewhere to drive to from here, just for the drive: a fair way off along a road.
-pub fn drive_to(world: &World, from: (usize, usize), roll: impl Fn(u64) -> u32) -> Option<(usize, usize)> {
-    let road = |t: TileKind| matches!(t, TileKind::Road | TileKind::Path);
-    (0..60u64).find_map(|n| {
-        let to = (6 + roll(n * 2) as usize % (WORLD_W - 12), 6 + roll(n * 2 + 1) as usize % (WORLD_H - 12));
-        let far = to.0.abs_diff(from.0) + to.1.abs_diff(from.1);
-        // (The nearest road to it.)
-        let on = straight(to, (to.0, WORLD_H / 2)).chain(straight(to, (WORLD_W / 2, to.1))).find(|&(x, y)| road(world.tile(x, y)))?;
-        (far > 45 && on.0.abs_diff(from.0) + on.1.abs_diff(from.1) > 35).then_some(on)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,11 +690,106 @@ mod tests {
     }
 
     #[test]
-    fn trips_are_told_as_they_went() {
-        let t = told("Rowan", Spot::TOWN, at("dry-gulch"), Mark::All, None);
-        assert!(t.starts_with("Rowan travelled to Dry Gulch, by way of ") && t.contains("came in from the west"), "{t}");
-        assert_eq!(told("Rowan", Spot::TOWN, at("south-woods"), Mark::All, None), "Rowan travelled to South Woods and came in from the north. It's open country, with nothing built on it yet.");
-        let t = told("Rowan", Spot::TOWN, at("frost-hollow"), Mark::Inside("Mess Hall"), None);
-        assert!(t.contains("heading for the Mess Hall"), "{t}");
+    fn trips_are_told_as_they_go() {
+        let far = how_long(Spot::TOWN, (120, 76), at("dry-gulch"), None);
+        assert!((60.0..1200.0).contains(&far), "{far}");
+        let t = setting_out("Rowan", Spot::TOWN, at("dry-gulch"), "", None, far);
+        assert!(t.starts_with("Rowan is walking to Dry Gulch, by way of ") && t.ends_with(" minutes."), "{t}");
+        let hall = Mark::Inside("Mess Hall");
+        let t = setting_out("Rowan", Spot::TOWN, at("frost-hollow"), &called(at("frost-hollow"), hall), Some("Golf Cart"), 200.0);
+        assert!(t.starts_with("Rowan is driving the Golf Cart to the Mess Hall in Frost Hollow") && t.ends_with(": about 3 minutes."), "{t}");
+        assert_eq!(setting_out("Rowan", Spot::TOWN, Spot::TOWN, "the Gun Shop", None, 12.0), "Rowan is walking to the Gun Shop: about 15 seconds.");
+        assert_eq!(arrived("Rowan", at("south-woods"), "", None), "Rowan got to South Woods. It's open country, with nothing built on it yet.");
+        assert_eq!(wanted_at(&format!("Oh. {}", not_there("Gun Shop"))), Some("Gun Shop"));
+        assert_eq!(wanted_at("Oh."), None);
+    }
+
+    /// Asked to do something in a shop they aren't in, somebody's own character has to go there
+    /// first: they aren't put in it, and nothing's changed hands.
+    #[test]
+    fn nothing_is_done_in_a_shop_till_they_are_in_it() {
+        use super::super::{auction, grocer};
+        let now = 1_700_000_000;
+        let mut world = World::generate_for_world_id("norcal-town", 7);
+        let id = world.spawn_unit(crate::Race::Human, 120.0, 76.0, crate::Traits(0)).unwrap();
+        let ui = world.units.iter().position(|u| u.id == id).unwrap();
+        world.units[ui].cars = 1;
+        gun_shop::buy(&mut world, id, "Trail Knife", 500, now).unwrap();
+        world.exit_home(id);
+        world.units[ui].own_mind = true;
+        auction::step(&mut world, now);
+        let lot = world.auction.lots.first().map(|l| l.id.to_string()).unwrap_or_default();
+        let (before, lots) = (format!("{:?}", world.units[ui]), world.auction.clone());
+        let mut acct = bank::Account::default();
+        let whys: Vec<(&str, String)> = vec![
+            (gun_shop::SHOP, gun_shop::buy(&mut world, id, "Riot Shield", 5000, now).unwrap_err()),
+            (gun_shop::SHOP, gun_shop::sell(&mut world, id, "Trail Knife", now).unwrap_err()),
+            (grocer::SHOP, grocer::buy(&mut world, id, "Orchard Apple", 2, 500, now).unwrap_err()),
+            (car_lot::SHOP, car_lot::buy(&mut world, id, car_lot::STOCK[3].name, 90_000, now).unwrap_err()),
+            (car_lot::SHOP, car_lot::sell(&mut world, id, car_lot::STOCK[0].name, now).unwrap_err()),
+            (car_lot::SHOP, car_lot::take_out(&mut world, id, car_lot::STOCK[0].name, now).unwrap_err()),
+            (bar::BAR, bar::order(&mut world, id, "stout", 1, true, 500, now).unwrap_err()),
+            (bar::BAR, bar::order(&mut world, id, "stout", 1, false, 500, now).unwrap_err()),
+            (bar::BAR, bar::sit(&mut world, id, None, now).unwrap_err()),
+            (bank::BANK, bank::open(&mut world, id, &mut acct, now).unwrap_err()),
+            (auction::SHOP, auction::list(&mut world, id, "me", "Trail Knife", 1, 5, 600, now).unwrap_err()),
+        ];
+        for (shop, why) in whys {
+            assert_eq!(wanted_at(&why), Some(shop), "{why}");
+        }
+        if !lot.is_empty() {
+            assert_eq!(wanted_at(&auction::bid(&mut world, id, "me", &lot, None, 100_000, now).unwrap_err()), Some(auction::SHOP));
+        }
+        assert_eq!(format!("{:?}", world.units[ui]), before);
+        assert_eq!(world.auction, lots);
+        assert_eq!(acct, bank::Account::default());
+    }
+
+    #[test]
+    fn only_saying_so_teleports_anybody() {
+        for (said, want) in [
+            ("teleport to the beach", Some("beach")),
+            ("Teleport Rowan to the Gun Shop please", Some("gun shop")),
+            ("can you teleport me to Frost Hollow now?", Some("frost hollow")),
+            ("teleport home", Some("home")),
+            ("teleport back", Some("home")),
+            ("teleport into the bank", Some("bank")),
+            ("warp to the lighthouse", Some("lighthouse")),
+            ("don't teleport to the beach", None),
+            ("can you teleport?", None),
+            ("why did you teleport to the bar", None),
+            ("go to the beach", None),
+            ("walk to the bar without teleporting", None),
+        ] {
+            assert_eq!(teleport(said).as_deref(), want, "{said}");
+        }
+        assert_eq!(hear("stop walking", Spot::TOWN, &[]), Some(Go::Stop));
+        assert_eq!(hear("Stay here please", Spot::TOWN, &[]), Some(Go::Stop));
+    }
+
+    /// From anywhere people start, the way on to the next place can be walked to and driven to.
+    #[test]
+    fn every_way_out_can_be_walked_to() {
+        let gap = |p: (usize, usize), q: (usize, usize)| p.0.abs_diff(q.0).max(p.1.abs_diff(q.1));
+        for spot in Spot::all() {
+            let world = if spot.is_town() { World::generate_for_world_id("norcal-town", 7) } else { World::generate_area(7, spot) };
+            for next in Spot::all().into_iter().filter(|s| *s != spot && links().iter().any(|l| l.touches(spot) && l.touches(*s))) {
+                let out = way_out(spot, next).unwrap();
+                for by in [By::Foot, By::Car { rough: false }] {
+                    let way = path_by(&world, footing(&world, middle(spot)), out, by);
+                    assert!(gap(*way.last().unwrap(), out) <= 3, "{} to {} {by:?}: {:?}, not {out:?}", spot.name(), next.name(), way.last());
+                }
+            }
+        }
+        // And in town and at Lucky Bend, every building from the road in.
+        for spot in [Spot::TOWN, at(casino_town::CASINO_AREA_SLUG)] {
+            let world = if spot.is_town() { World::generate_for_world_id("norcal-town", 7) } else { World::generate_area(7, spot) };
+            let door = way_in(if spot.is_town() { at("south-woods") } else { route(spot, Spot::TOWN)[0] }, spot).unwrap().1;
+            for s in world.custom_structures.iter().filter(|s| world.interior_plane(s.x, s.y).is_some()) {
+                let front = (s.x, (s.y + 1).min(WORLD_H - 2));
+                let way = path(&world, footing(&world, door), front);
+                assert!(gap(*way.last().unwrap(), front) <= 5, "{} in {}: {:?}, not {front:?}", s.name, spot.name(), way.last());
+            }
+        }
     }
 }

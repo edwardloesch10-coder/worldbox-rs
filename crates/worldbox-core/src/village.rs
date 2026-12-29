@@ -1,4 +1,4 @@
-//! Classic Village generator: a small inland Northern California town of 19 buildings, each a
+//! Classic Village generator: a small inland Northern California town of 20 buildings, each a
 //! 48x48 exterior with a clickable cutaway interior. Downtown (Redwood Coffee, General
 //! Store, Library & Studio, Victorian Inn) is in local vernacular styles: false-front clapboard
 //! storefronts, a white Carpenter Gothic library with a Mendocino-style redwood water tank and a
@@ -25,7 +25,10 @@ pub mod decor;
 pub mod bank;
 pub mod car_art;
 pub mod car_lot;
+pub mod auction;
 pub mod gun_shop;
+pub mod grocer;
+pub mod indoors;
 pub mod resident_art;
 pub mod residents;
 pub mod seats;
@@ -2035,7 +2038,7 @@ struct Lot {
 
 /// The town plan (19 buildings), matching Edward's `norcal-town` layout on the 240x150 map,
 /// relative to the centre of the town square (`(vx, vy)` in [`seed_classic_village`]).
-const TOWN_PLAN: [Lot; 19] = [
+const TOWN_PLAN: [Lot; 20] = [
     Lot { name: "Loggers Bar", dx: -27, dy: -36, footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
     Lot { name: "Gun Shop", dx: 10, dy: -36, footprint: 3, exterior: te::gun_shop_exterior, interior: te::gun_shop_interior },
     Lot { name: "Car Dealership", dx: 40, dy: -36, footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
@@ -2055,7 +2058,11 @@ const TOWN_PLAN: [Lot; 19] = [
     Lot { name: "Yellow Cottage", dx: -19, dy: 19, footprint: 3, exterior: te::yellow_cottage_exterior, interior: te::yellow_cottage_interior },
     Lot { name: "Ranch House", dx: 16, dy: 23, footprint: 3, exterior: te::ranch_house_exterior, interior: te::ranch_house_interior },
     Lot { name: "Old Trailer", dx: -58, dy: 33, footprint: 3, exterior: te::old_trailer_exterior, interior: te::old_trailer_interior },
+    AUCTION_HOUSE,
 ];
+
+/// On the north side of the highway, facing down Main Street.
+const AUCTION_HOUSE: Lot = Lot { name: auction::SHOP, dx: -8, dy: -36, footprint: 4, exterior: te::auction_house_exterior, interior: te::auction_house_interior };
 
 /// Row of the highway and column of Main Street, relative to the centre of the square.
 const HIGHWAY_DY: isize = -32;
@@ -2076,9 +2083,82 @@ const TOWN_TREES: [(isize, isize); 34] = [
     (8, 36),
 ];
 
+/// The dirt pull-in in front of the Auction House, off the highway.
+fn auction_house_yard(world: &mut World, vx: isize, vy: isize) {
+    paint_rect(world, vx - 14, vy - 35, vx - 3, vy - 33, TileKind::Path);
+    for (dx, dy, kind) in [(-15, -34, TileKind::LampPost), (-2, -34, TileKind::LampPost), (-14, -36, TileKind::Planter), (-3, -36, TileKind::Planter)] {
+        put_decor(world, vx + dx, vy + dy, kind);
+    }
+}
+
+/// Puts the Auction House up in a town that was saved before there was one.
+pub(crate) fn add_auction_house(world: &mut World) {
+    let named = |name: &str| world.custom_structures.iter().find(|s| s.name == name).map(|s| (s.x as isize, s.y as isize));
+    let (Some(bar), Some(guns), None) = (named(bar::BAR), named(gun_shop::SHOP), named(auction::SHOP)) else { return };
+    // Where the middle of the square is, going by its neighbours; and only if they're where they were put.
+    let lot = |name: &str| TOWN_PLAN.iter().find(|l| l.name == name).map(|l| (l.dx, l.dy)).unwrap_or_default();
+    let (b, g) = (lot(bar::BAR), lot(gun_shop::SHOP));
+    let (vx, vy) = (bar.0 - b.0, bar.1 - b.1);
+    if (guns.0 - g.0, guns.1 - g.1) != (vx, vy) {
+        return;
+    }
+    let (x, y) = ((vx + AUCTION_HOUSE.dx) as usize, (vy + AUCTION_HOUSE.dy) as usize);
+    // (Not on top of something somebody's built there since.)
+    let near = |s: &crate::world::CustomStructure| s.x.abs_diff(x) < 9 && s.y.abs_diff(y) < 7;
+    if world.custom_structures.iter().any(near) {
+        return;
+    }
+    let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(x, y, AUCTION_HOUSE.footprint) else { return };
+    for ty in y0.saturating_sub(1)..=(y1 + 1).min(WORLD_H - 1) {
+        for tx in x0.saturating_sub(1)..=(x1 + 1).min(WORLD_W - 1) {
+            let i = ty * WORLD_W + tx;
+            if surface_rank(world.tiles[i]) == 0 {
+                (world.tiles[i], world.resource_hp[i], world.fire[i]) = (TileKind::Plains, 0, 0);
+            }
+        }
+    }
+    let put = world.place_custom_structure("Village".to_string(), auction::SHOP.to_string(), x, y, AUCTION_HOUSE.footprint, (AUCTION_HOUSE.exterior)(), Vec::new(), 0, "none".to_string(), Some((AUCTION_HOUSE.interior)()));
+    if put.is_ok() {
+        auction_house_yard(world, vx, vy);
+        clear_trees_around_roads_and_shops(world);
+    }
+}
+
+/// Something with a story that turns up at auction.
+pub(crate) struct Curio {
+    pub name: &'static str,
+    pub category: &'static str,
+    pub description: &'static str,
+    pub art: fn() -> String,
+    pub hold_style: &'static str,
+    pub rarity: crate::world::ItemRarity,
+    /// What the townspeople reckon it's worth, in coins.
+    pub worth: i64,
+}
+
+pub(crate) fn curios() -> &'static [Curio] {
+    use crate::world::ItemRarity::*;
+    const fn c(name: &'static str, category: &'static str, worth: i64, rarity: crate::world::ItemRarity, art: fn() -> String, hold_style: &'static str, description: &'static str) -> Curio {
+        Curio { name, category, description, art, hold_style, rarity, worth }
+    }
+    static ALL: [Curio; 10] = [
+        c("Village Lantern", "tool", 18, Common, item_lantern_art, "torch", "Warm brass lantern for evening strolls"),
+        c("Field Compass", "tool", 25, Common, item_compass_art, "tool", "Points north. Usually."),
+        c("Art Sketchbook", "tool", 12, Common, item_sketchbook_art, "mascot", "Half full of very bad horses"),
+        c("Antique Watch", "artifact", 90, Epic, item_watch_art, "tool", "Heirloom brass pocket watch ticking softly"),
+        c("Baseball Glove", "tool", 22, Common, item_glove_art, "mascot", "Caught the last out of the '88 season"),
+        c("Acoustic Guitar", "tool", 60, Uncommon, item_guitar_art, "tool", "Knows three songs, all of them sad"),
+        c("Brass Telescope", "tool", 75, Uncommon, item_telescope_art, "tool", "Good for ships, stars and neighbours"),
+        c("Rose Bouquet", "decor", 9, Common, item_bouquet_art, "mascot", "Fresh cut, slightly thorny"),
+        c("Cast Iron Skillet", "tool", 30, Common, item_skillet_art, "tool", "Seasoned since before the highway"),
+        c("Hymnal Book", "tool", 14, Common, item_hymnal_art, "mascot", "Gold leaf on every other page"),
+    ];
+    &ALL
+}
+
 /// Seeds the Classic Village (a small inland Northern California town on the 240x150 map):
 /// - Clears a broad meadow for the town out of the redwoods, ragged at the edges
-/// - Places 19 buildings, each with a 48x48 exterior and our 1280x800 5-room interior
+/// - Places 20 buildings, each with a 48x48 exterior and our 1280x800 5-room interior
 /// - Lays the asphalt highway + dealership forecourt, dirt square/Main Street/winding lanes, and garden
 /// - Dresses the town with 15 decor types, interior redwoods, and meadow wildflowers/boulders/shrubs
 /// - Stocks all 16 interactive 16x16 starter items cleanly on Ground floor cells
@@ -2097,7 +2177,7 @@ pub fn seed_classic_village(world: &mut World) {
         }
     }
 
-    // 2. Put up the 19 buildings.
+    // 2. Put up the 20 buildings.
     let mut placed: Vec<(&'static str, usize, usize)> = Vec::new();
     for lot in &TOWN_PLAN {
         let x = (vx + lot.dx).clamp(4, WORLD_W as isize - 5) as usize;
@@ -2191,6 +2271,7 @@ pub fn seed_classic_village(world: &mut World) {
     paint_road_ew(world, 3, WORLD_W as isize - 4, vy + HIGHWAY_DY);
     paint_rect(world, vx + 34, vy - 35, vx + 46, vy - 33, TileKind::Road);
     paint_rect(world, vx + MAIN_STREET_DX, vy + HIGHWAY_DY + 2, vx + MAIN_STREET_DX + 1, vy - 11, dirt);
+    auction_house_yard(world, vx, vy);
 
     // 5. The town square: a dirt ring round the lawn, and walks crossing it to the gazebo.
     paint_rect(world, vx - 16, vy - 10, vx + 16, vy - 9, dirt);

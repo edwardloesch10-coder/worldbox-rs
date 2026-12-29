@@ -854,6 +854,94 @@ fn bill(step: Step) -> Pic {
     p
 }
 
+fn gwen(step: Step) -> Pic {
+    let mut p = Pic::new();
+    let g = geo(Build::Adult);
+    let (hx, hy) = (g.hx, g.hy);
+    let mustard = rgb(226, 168, 60);
+    let skin = rgb(214, 160, 122);
+    let h = body(&mut p, &g, step, &Outfit {
+        skin,
+        shade: rgb(180, 126, 92),
+        top: mustard,
+        sleeves: Sleeves::Short(3),
+        legs: Legs::Skirt(rgb(74, 98, 142), 4, skin),
+        shoes: rgb(110, 62, 40),
+    });
+    // A striped apron with a pocket, and a pencil in it.
+    let cream = rgb(246, 238, 220);
+    let stripe = rgb(196, 72, 58);
+    p.rect(9, g.ty0 + 2, 6, g.leg_y0 + 3 - g.ty0, cream);
+    p.dots(&[(9, g.ty0), (9, g.ty0 + 1), (14, g.ty0), (14, g.ty0 + 1)], cream);
+    for x in [10, 13] {
+        p.col(x, g.ty0 + 3, g.leg_y0 + 3, stripe);
+    }
+    p.row(9, 14, g.ty0 + 6, rgb(214, 200, 176));
+    p.dots(&[(12, g.ty0 + 5), (12, g.ty0 + 4)], mustard);
+    // A tomato, for squeezing.
+    p.rect(h.r.0, h.r.1 + 1, 2, 2, stripe);
+    p.set(h.r.0, h.r.1, rgb(84, 142, 62));
+    // Silver hair up in a bun, with a red scarf round it.
+    let silver = rgb(204, 206, 214);
+    let dark = rgb(160, 162, 176);
+    p.row(hx + 2, hx + 5, hy - 4, silver);
+    p.row(hx + 2, hx + 5, hy - 3, silver);
+    p.set(hx + 4, hy - 4, dark);
+    p.row(hx + 1, hx + 6, hy - 2, stripe);
+    p.row(hx + 1, hx + 6, hy - 1, silver);
+    p.row(hx, hx + 7, hy, silver);
+    p.row(hx, hx + 7, hy + 1, silver);
+    p.dots(&[(hx, hy + 2), (hx + 7, hy + 2), (hx, hy + 3), (hx + 7, hy + 3), (hx + 6, hy + 2)], silver);
+    p.dots(&[(hx + 2, hy), (hx + 5, hy + 1), (hx + 3, hy - 1)], dark);
+    // Round red glasses, and a knowing smile.
+    p.dots(&[(hx + 1, hy + 4), (hx + 3, hy + 4), (hx + 4, hy + 4), (hx + 6, hy + 4)], rgb(168, 44, 60));
+    p.dots(&[(hx + 3, hy + 6), (hx + 4, hy + 6), (hx + 5, hy + 5)], rgb(170, 74, 66));
+    p.outline();
+    p
+}
+
+fn abe(step: Step) -> Pic {
+    let mut p = Pic::new();
+    let g = geo(Build::Adult);
+    let (hx, hy) = (g.hx, g.hy);
+    let plum = rgb(108, 36, 72);
+    let light = rgb(152, 60, 104);
+    let gold = rgb(236, 190, 74);
+    let wood = rgb(120, 68, 34);
+    let h = body(&mut p, &g, step, &Outfit {
+        skin: rgb(146, 98, 66),
+        shade: rgb(114, 74, 50),
+        top: plum,
+        sleeves: Sleeves::Long,
+        legs: Legs::Pants(rgb(52, 50, 62)),
+        shoes: rgb(30, 26, 30),
+    });
+    // A plum tailcoat over a gold waistcoat, white collar and a big spotted bow tie.
+    let white = rgb(246, 244, 238);
+    p.rect(10, g.ty0, 4, 7, gold);
+    p.row(10, 13, g.ty0, white);
+    p.dots(&[(11, g.ty0 + 4), (11, g.ty0 + 6)], wood);
+    p.dots(&[(9, g.ty0), (9, g.ty0 + 1), (14, g.ty0), (14, g.ty0 + 1), (9, g.ty0 + 2), (14, g.ty0 + 2)], light);
+    let teal = rgb(40, 150, 146);
+    p.dots(&[(10, g.ty0 + 1), (13, g.ty0 + 1), (10, g.ty0 + 2), (13, g.ty0 + 2), (11, g.ty0 + 1), (12, g.ty0 + 1)], teal);
+    // His gavel.
+    p.col(h.r.0 + 1, h.r.1 - 2, h.r.1 + 1, wood);
+    p.rect(h.r.0 - 1, h.r.1 - 4, 5, 2, wood);
+    p.dots(&[(h.r.0 - 1, h.r.1 - 4), (h.r.0 + 3, h.r.1 - 4)], gold);
+    // A tall top hat with a teal band.
+    let felt = rgb(46, 42, 56);
+    p.rect(hx + 1, hy - 4, 6, 4, felt);
+    p.col(hx + 2, hy - 4, hy - 2, rgb(82, 76, 98));
+    p.row(hx + 1, hx + 6, hy - 1, teal);
+    p.row(hx - 1, hx + 8, hy, felt);
+    // White sideburns and a moustache that curls up at the ends.
+    p.dots(&[(hx, hy + 1), (hx + 7, hy + 1), (hx, hy + 2), (hx + 7, hy + 2), (hx, hy + 3), (hx + 7, hy + 3)], white);
+    p.row(hx + 2, hx + 5, hy + 5, white);
+    p.dots(&[(hx + 1, hy + 5), (hx + 6, hy + 5), (hx + 1, hy + 4), (hx + 6, hy + 4)], white);
+    p.outline();
+    p
+}
+
 /// How one of the casino town's people wears their hair or hat.
 #[derive(Clone, Copy)]
 enum Top {
@@ -1007,6 +1095,8 @@ pub(crate) fn sprite(idx: usize, step: Step) -> Pic {
         "Robert" => robert(step),
         "Lovely Linda" => linda(step),
         "Banker Bill" => bill(step),
+        "Grocer Gwen" => gwen(step),
+        "Auctioneer Abe" => abe(step),
         _ => harry(step),
     }
 }
@@ -1136,7 +1226,7 @@ mod tests {
         let s = 8usize;
         let (cw, ch) = (W as usize * s, H as usize * s);
         let cols = 3 * 7;
-        let rows = 2;
+        let rows = RESIDENTS.len().div_ceil(7);
         let (iw, ih) = (cols * (cw + 8), rows * (ch + 8));
         let mut img = vec![[118u8, 160, 92]; iw * ih];
         for i in 0..RESIDENTS.len() {

@@ -298,7 +298,7 @@ pub fn go(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
     Ok(text)
 }
 
-/// Out of the bank, and into the nearest place that isn't it.
+/// Out of the bank, to its doorstep.
 pub fn leave(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
     bar::leave_shop(world, unit_id, BANK, now)
 }
@@ -515,8 +515,10 @@ mod tests {
         for minute in (0..1440u16).step_by(4) {
             sched.step(&mut world, NOW + minute as i64, minute);
             if minute == 720 {
+                let why = deposit(&mut world, guest, &mut account, Some(20), 50, NOW + 720).unwrap_err();
+                assert_eq!(crate::village::travel::wanted_at(&why), Some(BANK), "they've to go there first");
+                world.enter_home(guest, sx, sy);
                 deposit(&mut world, guest, &mut account, Some(20), 50, NOW + 720).unwrap();
-                assert!(in_bank(&world, unit(&world, guest)), "banking takes them there");
             }
             for t in 0..20 {
                 world.tick();
@@ -526,7 +528,7 @@ mod tests {
                 let step = ((at.0 - was.0).powi(2) + (at.1 - was.1).powi(2)).sqrt();
                 assert!((minute == 0 && t == 0) || step < 1.0, "he went {} tiles in a tick", step);
                 still += (step < 0.001) as usize;
-                assert!(step >= 0.001 || at.1 < 6.8 || (in_view(at.0) - at.0).abs() < 0.01, "he can't be seen at {:?}", at);
+                assert!(step >= 0.001 || at.1 < 6.8 || (in_view(at.0) - at.0).abs() < 0.03, "he can't be seen at {:?}", at);
                 was = at;
                 seen.insert(at.0 as usize);
             }

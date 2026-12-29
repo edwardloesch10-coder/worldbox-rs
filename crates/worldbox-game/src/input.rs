@@ -239,46 +239,57 @@ fn apply_zoom_at_cursor(
     proj.scale = new_scale;
 }
 
-/// Somebody the camera's going along with: sent off somewhere, or just come to another place.
-#[derive(Clone, Debug)]
-pub struct Following {
-    unit: u32,
-    name: String,
-    /// The building they were in when last seen, if they were.
-    inside: Option<(usize, usize)>,
-    /// Where the camera was put last, and how far out, to tell if it's been moved by hand since.
-    cam: Option<(Vec2, f32)>,
-    /// How long they've been indoors (seconds).
-    indoors: f32,
+/// Somebody the camera's locked onto ("Name@lock" from the page): whenever they move it goes with
+/// them, in and out of buildings too, and while they stand still it's free to look about.
+#[derive(Clone, Debug, Default)]
+pub struct Lock {
+    pub name: String,
+    /// Where they were last seen: on the map, in what building, and where in its room.
+    seen: Option<(Vec2, Option<(usize, usize)>, Vec2)>,
+    /// How much longer to take them for moving (seconds): they come in fits and starts.
+    moving: f32,
 }
 
-/// Moves the camera along with a character who's out walking, until it's moved by hand (that's any
-/// move since it was put where it is); goes in with them if they go into a building, and leaves it
-/// at that. Whoever it's still to go along with, for `Following::cam` to be noted.
-fn follow_walker(dt: f32, sandbox: &mut SandboxRes, at: &mut Vec3, scale: f32) -> Option<Following> {
-    let mut f = sandbox.following.take()?;
-    let (x, y, inside) = sandbox.world.units.iter().find(|u| u.id == f.unit && u.name == f.name).map(|u| (u.x, u.y, u.inside_home))?;
-    if inside != f.inside {
-        // Gone in, or out: look at them there.
-        (f.inside, f.cam, f.indoors) = (inside, None, 0.0);
-        sandbox.pending_focus_unit = Some(f.name.clone());
-        sandbox.following = Some(f);
-        return None;
+impl Lock {
+    pub fn on(name: &str) -> Self {
+        Self { name: name.to_string(), ..Default::default() }
     }
-    if inside.is_some() {
-        f.indoors += dt;
-        if f.indoors < 4.0 {
-            sandbox.following = Some(f);
+}
+
+/// Moves the camera along with whoever it's locked onto, if they're on the move.
+fn follow_locked(dt: f32, sandbox: &mut SandboxRes, at: &mut Vec3) {
+    let Some(mut lock) = sandbox.lock.take() else { return };
+    let seen = sandbox.world.units.iter().find(|u| u.name.eq_ignore_ascii_case(&lock.name)).map(|u| (Vec2::new(u.x, u.y), u.inside_home, Vec2::new(u.home_room_x, u.home_room_y)));
+    let was = std::mem::replace(&mut lock.seen, seen);
+    if let (Some(was), Some(now)) = (was, seen) {
+        if was.1 != now.1 {
+            // Gone in at a door, or out of one: look at them there.
+            lock.moving = 0.0;
+            if sandbox.pending_focus_unit.is_none() {
+                sandbox.pending_focus_unit = Some(format!("{}@see", lock.name));
+            }
+        } else {
+            let moved = if now.1.is_some() { was.2.distance(now.2) > 0.0008 } else { was.0.distance(now.0) > 0.004 };
+            lock.moving = if moved { 0.6 } else { lock.moving - dt };
         }
-        return None;
+        if lock.moving > 0.0 {
+            let to = match now.1 {
+                None => {
+                    // (Whatever room was open isn't where they are.)
+                    sandbox.selected_home = None;
+                    Some(tile_to_world_vec(now.0.x, now.0.y))
+                }
+                // (In a room, only while it's their room that's being looked at.)
+                Some((hx, hy)) if sandbox.active_interior_home == Some((hx, hy)) => Some(crate::buildings::indoor_unit_world_pos_for_sandbox(sandbox, hx, hy, now.2.x, now.2.y)),
+                Some(_) => None,
+            };
+            if let Some(to) = to {
+                let next = at.truncate().lerp(to, 1.0 - (-6.0 * dt).exp());
+                (at.x, at.y) = (next.x, next.y);
+            }
+        }
     }
-    let now = at.truncate();
-    if f.cam.is_some_and(|(was, zoom)| was.distance(now) > 0.5 && (zoom - scale).abs() < 1e-4) {
-        return None;
-    }
-    let next = now.lerp(tile_to_world_vec(x, y), 1.0 - (-6.0 * dt).exp());
-    (at.x, at.y) = (next.x, next.y);
-    Some(f)
+    sandbox.lock = Some(lock);
 }
 
 /// Camera controls: initial focus on first community + Excalidraw-style panning & zoom
@@ -478,14 +489,16 @@ pub fn camera_controls(
     if let Some(asked) = sandbox.pending_focus_unit.take() {
         // "Name@in" / "Name@out" waits until they've got into the bar, or out of it, and
         // "Name@gunsin" / "Name@gunsout" and "Name@bankin" / "Name@bankout" the same for the gun
-        // shop and the bank ("carsin" and "carsout" for the Car Dealership), and "Name@casinoin" for a casino (or
+        // shop and the bank ("carsin" and "carsout" for the Car Dealership, "grocerin" and "auctionin" for Gwen's and Abe's), and "Name@casinoin" for a casino (or
         // "Name@casinoout", home from Lucky Bend). "Name@at:<world id>" waits until that's the world
-        // on screen, and then goes along with them. Somebody on their way in from another map is waited for.
+        // on screen, and "Name@see" is the camera's own (`follow_locked`). Somebody on their way in from another map is waited for.
         type Inside = fn(&worldbox_core::World, &worldbox_core::Unit) -> bool;
         const BAR: Inside = worldbox_core::village::bar::in_bar;
         const GUNS: Inside = worldbox_core::village::gun_shop::in_shop;
         const BANK: Inside = worldbox_core::village::bank::in_bank;
         const CARS: Inside = worldbox_core::village::car_lot::in_shop;
+        const GROCER: Inside = worldbox_core::village::grocer::in_shop;
+        const AUCTION: Inside = worldbox_core::village::auction::in_shop;
         // (Home from there: in a world without it.)
         const NOT_LUCKY_BEND: Inside = |w, _| !w.custom_structures.iter().any(|c| c.name == worldbox_core::village::casino::HOUSES[0].name);
         const CASINO: Inside = |w, u| worldbox_core::village::casino::casino_of(w, u).is_some();
@@ -500,10 +513,17 @@ pub fn camera_controls(
             Some((name, "bankout")) => (name.to_string(), Some((false, BANK))),
             Some((name, "carsin")) => (name.to_string(), Some((true, CARS))),
             Some((name, "carsout")) => (name.to_string(), Some((false, CARS))),
+            Some((name, "grocerin")) => (name.to_string(), Some((true, GROCER))),
+            Some((name, "grocerout")) => (name.to_string(), Some((false, GROCER))),
+            Some((name, "auctionin")) => (name.to_string(), Some((true, AUCTION))),
+            Some((name, "auctionout")) => (name.to_string(), Some((false, AUCTION))),
             Some((name, "casinoin")) => (name.to_string(), Some((true, CASINO))),
             Some((name, "casinoout")) => (name.to_string(), Some((true, NOT_LUCKY_BEND))),
+            Some((name, "see")) => (name.to_string(), None),
             _ => (asked.clone(), None),
         };
+        // (Going along with somebody doesn't put their card up, or change who's picked.)
+        let quiet = asked.ends_with("@see") || trip.is_some();
         let who = sandbox.world.units.iter().find(|u| u.name.eq_ignore_ascii_case(&target_name));
         let wait = match &trip {
             Some((_, world)) => who.is_none() || sandbox.world.seed != crate::local::seed_for(world),
@@ -526,14 +546,13 @@ pub fn camera_controls(
             sandbox.pending_focus_unit = Some(asked);
         }
         if let Some((ux, uy, uid, kid, inside, room, counter, stool)) = found {
-            if trip.is_some() {
-                sandbox.following = Some(Following { unit: uid, name: target_name.clone(), inside, cam: None, indoors: 0.0 });
-            }
             let pos = tile_to_world_vec(ux, uy);
             cam_tf.translation.x = pos.x;
             cam_tf.translation.y = pos.y;
             proj.scale = 0.45;
-            sandbox.selected_unit = Some(uid);
+            if !quiet {
+                sandbox.selected_unit = Some(uid);
+            }
             // Indoors, open the building up and look at them (or at the counter, in the bar or the
             // gun shop; on a phone, at their stool).
             if let Some((hx, hy)) = inside {
@@ -549,9 +568,11 @@ pub fn camera_controls(
                 // (Out of doors: whatever room was open isn't where they are.)
                 sandbox.selected_home = None;
             }
-            sandbox.selected_dragon = None;
-            sandbox.selected_kingdom = kid;
-            sandbox.show_inspector = true;
+            if !quiet {
+                sandbox.selected_dragon = None;
+                sandbox.selected_kingdom = kid;
+                sandbox.show_inspector = true;
+            }
         }
     }
 
@@ -902,7 +923,7 @@ pub fn camera_controls(
         }
     }
 
-    let going_along = follow_walker(time.delta_secs(), &mut sandbox, &mut cam_tf.translation, proj.scale);
+    follow_locked(time.delta_secs(), &mut sandbox, &mut cam_tf.translation);
 
     // Never show past the edge of what is on screen (the map outdoors, the room inside a
     // building): zoomed out no further than it filling the window, and the view kept on it, so
@@ -922,10 +943,6 @@ pub fn camera_controls(
     } else {
         cam_tf.translation.x = cam_tf.translation.x.clamp(-bounds.x * 0.5, bounds.x * 0.5);
         cam_tf.translation.y = cam_tf.translation.y.clamp(-bounds.y * 0.5, bounds.y * 0.5);
-    }
-    if let Some(mut f) = going_along {
-        f.cam = Some((cam_tf.translation.truncate(), proj.scale));
-        sandbox.following = Some(f);
     }
     sandbox.zoom_scale = proj.scale;
 }
@@ -1117,6 +1134,18 @@ pub fn map_pointer_input(
                     clear_drag_if_released(&mut sandbox);
                     return;
                 }
+                let grocer = crate::barroom::grocer_is_open(&sandbox);
+                if grocer && worldbox_core::village::grocer::on_price_board(rx, ry) {
+                    crate::barroom::wb_open_grocer();
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
+                let auction = crate::barroom::auction_is_open(&sandbox);
+                if auction && worldbox_core::village::auction::on_lots_board(rx, ry) {
+                    crate::barroom::wb_open_auction();
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
                 // Check indoor residents inside this room first
                 let mut hit_indoor: Option<(u32, Option<u32>)> = None;
                 let mut best_in_d2 = 16.0f32 * 16.0f32;
@@ -1161,6 +1190,17 @@ pub fn map_pointer_input(
                 // The cars in the showroom are what Dave's selling
                 if cars && worldbox_core::village::car_lot::on_a_car(rx, ry) {
                     crate::barroom::wb_open_cars();
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
+                // The shelves are full of what Gwen sells, and what's up for auction is on the stands
+                if grocer && worldbox_core::village::grocer::on_the_shelves(rx, ry) {
+                    crate::barroom::wb_open_grocer();
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
+                if auction && worldbox_core::village::auction::on_a_stand(rx, ry) {
+                    crate::barroom::wb_open_auction();
                     clear_drag_if_released(&mut sandbox);
                     return;
                 }

@@ -1,8 +1,11 @@
 #![recursion_limit = "256"]
+mod auction_view;
 mod bar_view;
 mod bank_view;
 mod casino_view;
 mod car_view;
+mod errand_view;
+mod grocer_view;
 mod shop_view;
 mod db;
 mod icons;
@@ -33,7 +36,7 @@ use uuid::Uuid;
 
 use crate::db::{normalize_world_id, Store, DEFAULT_WORLD_ID};
 use crate::mcp::{handle_mcp_request, JsonRpcRequest, JsonRpcResponse};
-use worldbox_core::village::{seats, travel, Spot};
+use worldbox_core::village::{indoors, seats, travel, Spot};
 
 use crate::sim::{max_open_worlds, BroadcastMessage, WorldManager, WorldStartError};
 
@@ -211,6 +214,10 @@ fn build_router(state: AppState) -> Router {
         )
         .route("/api/bar-menu", get(bar_menu_handler))
         .route("/api/gun-shop", get(gun_shop_handler))
+        .route("/api/groceries", get(groceries_handler))
+        .route("/api/worlds/:world_id/my-characters/:char_id/grocer", post(grocer_handler))
+        .route("/api/worlds/:world_id/auction", get(auction_board_handler))
+        .route("/api/worlds/:world_id/my-characters/:char_id/auction", post(auction_handler))
         .route("/api/cars", get(cars_handler))
         .route("/api/worlds/:world_id/my-characters/:char_id/car", post(car_handler))
         .route("/api/worlds/:world_id/my-characters/:char_id/sit", post(sit_handler))
@@ -374,7 +381,7 @@ struct QuickJoinReq {
 }
 
 /// One-shot quick-join endpoint for personal AI agents visiting `/play`:
-/// mints a Bearer token, spawns the character, sets a default or custom 24h routine,
+/// mints a Bearer token, spawns the character, sets their 24h routine if they've planned one,
 /// and optionally fires a one-time arrival SAY announcement.
 async fn quick_join_handler(
     State(state): State<AppState>,
@@ -427,13 +434,8 @@ async fn quick_join_handler(
         .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "Missing character id".to_string()))?
         .to_string();
 
-    let routine_blocks = body.routine.unwrap_or_else(|| {
-        json!([
-            { "start_hhmm": "08:00", "end_hhmm": "16:00", "action_type": "WORK", "params": { "target_poi": "forge" } },
-            { "start_hhmm": "16:00", "end_hhmm": "22:00", "action_type": "SOCIALIZE", "params": { "target_poi": "square" } },
-            { "start_hhmm": "22:00", "end_hhmm": "08:00", "action_type": "REST", "params": { "target_poi": "home" } }
-        ])
-    });
+    // (No plan for the day unless they've made one: where to go is theirs to decide.)
+    let routine_blocks = body.routine.unwrap_or_else(|| json!([]));
 
     let routine_resp = handle_mcp_request(
         JsonRpcRequest {
@@ -3147,6 +3149,12 @@ async fn player_sheets(
     chars.sort_by_key(|c| c.created_at);
     let mut out = Vec::with_capacity(chars.len());
     for mut rec in chars {
+        // (Anything the Auction House owes them comes first.)
+        if state.worlds.settle(rec.id).await.is_ok_and(|told| !told.is_empty()) {
+            if let Ok(Some(now)) = state.store.get_character(rec.id).await {
+                rec = now;
+            }
+        }
         let rt = if rec.world_id == wid { town.clone() } else { state.worlds.get_or_start(&rec.world_id, None).await.unwrap_or_else(|_| town.clone()) };
         let places = sheet::places_in(&*rt.world.read().await);
         let unit = if rt.world_id == rec.world_id { rt.unit_of(&rec).await } else { None };
@@ -3207,6 +3215,14 @@ async fn player_sheets(
             Some(u) => car_view::view(&*rt.world.read().await, u),
             None => Value::Null,
         };
+        view["grocer"] = match unit.as_ref() {
+            Some(u) => grocer_view::view(&*rt.world.read().await, u),
+            None => Value::Null,
+        };
+        view["auction"] = match unit.as_ref() {
+            Some(u) => auction_view::view(&*rt.world.read().await, u, &auction_tag(rec.id), chrono::Utc::now().timestamp()),
+            None => Value::Null,
+        };
         view["bank"] = match unit.as_ref() {
             Some(u) => {
                 let account = bank_view::load(&rec.appearance["sheet"]["bank"]);
@@ -3218,12 +3234,17 @@ async fn player_sheets(
             Some(u) => casino_view::view(&*rt.world.read().await, u, &casino_view::load(&rec.appearance["sheet"]["casino"])),
             None => Value::Null,
         };
+        view["auction_word"] = sim::auction_word(rec.id);
+        view["journey_word"] = sim::journey_word(rec.id);
+        view["on_the_way"] = json!(state.worlds.on_the_way(rec.id).await);
         view["at"] = sheet::at(&rec);
         view["menu_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::BarMenu));
         view["shop_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::GunShop));
         view["bank_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::Bank));
         view["casino_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::Casino));
         view["cars_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::Cars));
+        view["grocer_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::Grocer));
+        view["auction_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::Auction));
         view["map_asked"] = json!(crate::db::board_asked(rec.id, crate::db::Board::Map));
         view["ai_online"] = json!(online);
         view["ai_last_seen_secs"] = json!(last_seen.map(|(ago, _)| ago));
@@ -3306,12 +3327,7 @@ async fn drink_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rec = talk_owner(&state, &headers, &char_id).await?;
     let ask = bar_view::Ask::one(&body.what, &body.drink).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let rt = state
-        .worlds
-        .ready_for(rec.id, casino_view::needs_bar(&ask.what).then_some(Spot::TOWN))
-        .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    rt.bar_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    state.worlds.bar_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// What Harry sells, for the page to show when somebody looks at his price board.
@@ -3337,12 +3353,77 @@ async fn gear_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rec = talk_owner(&state, &headers, &char_id).await?;
     let ask = shop_view::Ask::one(&body.what, &body.item).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let rt = state
-        .worlds
-        .ready_for(rec.id, casino_view::needs_shop(&ask.what).then_some(Spot::TOWN))
-        .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    rt.shop_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    state.worlds.shop_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// Who a character is at the Auction House.
+fn auction_tag(id: Uuid) -> String {
+    worldbox_core::village::auction::tag(&id.to_string())
+}
+
+/// What Gwen sells, for the page to show when somebody looks at her price list.
+async fn groceries_handler() -> Json<Value> {
+    Json(json!({ "stock": grocer_view::stock() }))
+}
+
+#[derive(Debug, Deserialize)]
+struct GrocerReq {
+    /// "buy" (into the inventory) or "eat" (one that's in it).
+    #[serde(rename = "do")]
+    what: String,
+    item: String,
+    #[serde(default)]
+    qty: u16,
+}
+
+/// Groceries bought off the price list for a character by their own player, or something eaten.
+async fn grocer_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+    Json(body): Json<GrocerReq>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rec = talk_owner(&state, &headers, &char_id).await?;
+    let ask = grocer_view::Ask::one(&body.what, &body.item, body.qty).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    state.worlds.grocer_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(Debug, Deserialize)]
+struct AuctionView {
+    /// Whose own lots and bids to mark.
+    #[serde(rename = "for")]
+    who: Option<Uuid>,
+}
+
+/// What's up at a town's Auction House, for the page's board.
+async fn auction_board_handler(State(state): State<AppState>, AxumPath(world_id): AxumPath<String>, Query(q): Query<AuctionView>) -> Result<Json<Value>, (StatusCode, String)> {
+    let mut wid = normalize_world_id(&world_id);
+    // (It's in town, wherever on the map they're looking from.)
+    if let Some((town, _)) = wid.clone().split_once("__") {
+        wid = town.to_string();
+    }
+    if let Some(id) = q.who {
+        if let Ok(Some(rec)) = state.store.get_character(id).await {
+            wid = sheet::town_of(&rec);
+            let _ = state.worlds.settle(id).await;
+        }
+    }
+    let rt = state.worlds.get_or_start(&wid, None).await.map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
+    let who = q.who.map(auction_tag);
+    let board = auction_view::board(&*rt.world.read().await, who.as_deref(), chrono::Utc::now().timestamp());
+    Ok(Json(board))
+}
+
+/// Something of a character's put up for auction by their own player, a bid, or a lot taken down.
+async fn auction_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((_world_id, char_id)): AxumPath<(String, String)>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let rec = talk_owner(&state, &headers, &char_id).await?;
+    let ask = auction_view::Ask::from(body["do"].as_str().unwrap_or(""), &body).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    state.worlds.auction_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// What Dave sells, for the page to show when somebody looks at his price board.
@@ -3358,7 +3439,7 @@ struct CarReq {
     /// Which car.
     #[serde(default)]
     item: String,
-    /// Where to drive to; nothing for a drive around.
+    /// Where to drive to; nothing just gets the car out.
     #[serde(default)]
     to: String,
 }
@@ -3418,12 +3499,7 @@ async fn bank_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let rec = talk_owner(&state, &headers, &char_id).await?;
     let ask = bank_view::Ask::one(&body.what, &body.amount).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let rt = state
-        .worlds
-        .ready_for(rec.id, Some(Spot::TOWN))
-        .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    rt.bank_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    state.worlds.bank_act(rec.id, &ask).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 /// The casinos' games, for the page's board.
@@ -3465,9 +3541,13 @@ async fn casino_handler(
 struct TravelReq {
     /// Somewhere on the map: its name or slug, something in it, a side, or "home".
     to: String,
+    /// Put down there at once, rather than walking there.
+    #[serde(default)]
+    teleport: bool,
 }
 
-/// A character sent somewhere on the map by their own player.
+/// A character sent somewhere on the map by their own player, or put straight down there if that's
+/// what they asked for. (Only they can: there's no such thing for an AI.)
 async fn travel_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -3477,7 +3557,8 @@ async fn travel_handler(
     let rec = talk_owner(&state, &headers, &char_id).await?;
     let to: String = body.to.chars().take(80).collect();
     let go = travel_view::place(&to, Spot::from_world_id(&rec.world_id), &state.worlds.town_places(&rec).await).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    state.worlds.go(rec.id, &go).await.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
+    let done = if body.teleport { state.worlds.teleport(rec.id, &go).await } else { state.worlds.go(rec.id, &go).await };
+    done.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 #[derive(Debug, Deserialize)]
@@ -3525,8 +3606,10 @@ async fn get_talk_handler(
         let casino_asked = crate::db::board_asked(rec.id, crate::db::Board::Casino);
         let map_asked = crate::db::board_asked(rec.id, crate::db::Board::Map);
         let cars_asked = crate::db::board_asked(rec.id, crate::db::Board::Cars);
+        let grocer_asked = crate::db::board_asked(rec.id, crate::db::Board::Grocer);
+        let auction_asked = crate::db::board_asked(rec.id, crate::db::Board::Auction);
         let key = format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
             lines.len(),
             lines.last().map(|m| m.id.to_string()).unwrap_or_default(),
             lines.iter().filter(|m| m.seen).count(),
@@ -3537,7 +3620,9 @@ async fn get_talk_handler(
             bank_asked.unwrap_or(0),
             casino_asked.unwrap_or(0),
             map_asked.unwrap_or(0),
-            cars_asked.unwrap_or(0)
+            cars_asked.unwrap_or(0),
+            grocer_asked.unwrap_or(0),
+            auction_asked.unwrap_or(0)
         );
         let changed = poll.known.as_deref() != Some(key.as_str());
         let t = std::time::Instant::now();
@@ -3551,6 +3636,8 @@ async fn get_talk_handler(
                 "casino_asked": casino_asked,
                 "map_asked": map_asked,
                 "cars_asked": cars_asked,
+                "grocer_asked": grocer_asked,
+                "auction_asked": auction_asked,
                 "key": key,
             })));
         }
@@ -3581,10 +3668,13 @@ async fn post_talk_handler(
         Some((at, _)) => (chrono::Utc::now() - at).num_seconds() < 120,
         None => false,
     };
+    // (Teleporting is theirs to ask for and nobody else's, so the game does it itself, AI or no AI.)
+    let teleport = travel::teleport(&text);
+    let ai_about = ai_about && teleport.is_none();
     let away = rec.appearance.pointer("/sheet/trip").is_some();
     let dealt = casino_view::load(&rec.appearance["sheet"]["casino"]).hand.is_some();
     // ("Hit" and "go home" only mean anything in the middle of a hand, or away from it.)
-    let about_map = travel_view::wants_map(&text);
+    let about_map = teleport.is_none() && travel_view::wants_map(&text);
     let here = Spot::from_world_id(&rec.world_id);
     let town = if ai_about { Vec::new() } else { state.worlds.town_places(&rec).await };
     // (Sitting down comes first: "go to the park and sit on a bench" is both.)
@@ -3596,27 +3686,43 @@ async fn post_talk_handler(
         places.extend(town.iter().cloned());
         seats::hear(&text, &places)
     };
-    let about_cars = if about_map || about_seat.is_some() { None } else { car_view::hear(&text) };
-    let going = if about_map || ai_about || about_cars.is_some() { None } else { travel::hear(&text, here, &town) };
-    let about_casino = if about_map || going.is_some() || about_seat.is_some() || about_cars.is_some() { None } else { casino_view::hear(&text) }.filter(|h| match h {
+    let about_auction = if about_map || about_seat.is_some() { None } else { auction_view::hear(&text) };
+    let about_food = if about_map || about_seat.is_some() || about_auction.is_some() { None } else { grocer_view::hear(&text) };
+    let shopping = about_auction.is_some() || about_food.is_some();
+    let about_cars = if about_map || about_seat.is_some() || shopping { None } else { car_view::hear(&text) };
+    let going = if about_map || ai_about || about_cars.is_some() || shopping { None } else { travel::hear(&text, here, &town) };
+    // (Across the room, if it's nowhere on the map: "walk over to the fireplace".)
+    let across = if about_map || ai_about || about_cars.is_some() || about_seat.is_some() || shopping || going.is_some() { None } else { indoors::hear(&text) };
+    let across = match (across, state.worlds.running(&rec.world_id).await) {
+        (Some(to), Some(rt)) => rt.across_the_room(rec.id, &to).await,
+        _ => None,
+    };
+    let about_casino = if about_map || shopping || across.is_some() || going.is_some() || about_seat.is_some() || about_cars.is_some() { None } else { casino_view::hear(&text) }.filter(|h| match h {
         casino_view::Heard::Do(casino_view::Ask::Home) => away,
         casino_view::Heard::Do(casino_view::Ask::Decide(_)) => dealt,
         _ => true,
     });
-    let elsewhere = about_map || going.is_some() || about_casino.is_some() || about_seat.is_some() || about_cars.is_some();
+    let elsewhere = about_map || across.is_some() || shopping || going.is_some() || about_casino.is_some() || about_seat.is_some() || about_cars.is_some();
     let about_bank = if elsewhere { None } else { bank_view::hear(&text) };
     let about_shop = if elsewhere || about_bank.is_some() { None } else { shop_view::hear(&text) };
     let about_bar = if elsewhere || about_bank.is_some() || about_shop.is_some() { None } else { bar_view::hear(&text) };
-    let done = if ai_about {
+    let done = if let Some(to) = &teleport {
+        Some(match travel_view::place(to, here, &town) {
+            Ok(go) => state.worlds.teleport(rec.id, &go).await,
+            Err(why) => Err(why),
+        }
+        .unwrap_or_else(|why| json!({ "text": why })))
+    } else if ai_about {
         None
     } else if about_map {
         Some(json!({ "text": travel_view::MAP_LINE }))
+    } else if let Some(done) = across {
+        Some(json!({ "text": done.unwrap_or_else(|why| why) }))
+    } else if let Some(auction_view::Heard::Do(ask)) = about_auction.as_ref().filter(|h| !h.shows()) {
+        Some(state.worlds.auction_act(rec.id, ask).await.unwrap_or_else(|why| json!({ "text": why })))
     } else if let Some(heard) = &about_seat {
         Some(match heard {
-            seats::Heard::Up => match state.worlds.ready_for(rec.id, None).await {
-                Ok(rt) => rt.bar_act(rec.id, &bar_view::Ask { what: "stand".to_string(), ..Default::default() }).await,
-                Err(why) => Err(why),
-            },
+            seats::Heard::Up => state.worlds.bar_act(rec.id, &bar_view::Ask { what: "stand".to_string(), ..Default::default() }).await,
             seats::Heard::Sit(want, Some(place)) => state.worlds.sit(rec.id, want, place).await,
             // ("Go to the lighthouse and sit on a bench": there, then sit.)
             seats::Heard::Sit(want, None) => match travel::hear(&text, here, &town) {
@@ -3628,10 +3734,7 @@ async fn post_talk_handler(
     } else if let Some(heard) = &about_cars {
         match heard {
             car_view::Heard::Do(ask) => Some(state.worlds.car_act(rec.id, ask).await.unwrap_or_else(|why| json!({ "text": why }))),
-            _ => match state.worlds.ready_for(rec.id, None).await {
-                Ok(rt) => rt.counter_answer(rec.id, &text).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-                Err(why) => Some(json!({ "text": why })),
-            },
+            _ => state.worlds.hear(rec.id, &text).await,
         }
     } else if let Some(go) = &going {
         if car_view::on_foot(&text) {
@@ -3643,14 +3746,10 @@ async fn post_talk_handler(
             casino_view::Heard::Board(game) => json!({ "text": casino_view::board_line(*game) }),
             casino_view::Heard::Do(ask) => state.worlds.casino_act(rec.id, ask).await.unwrap_or_else(|why| json!({ "text": why })),
         })
-    } else if about_bank.is_none() && about_shop.is_none() && about_bar.is_none() {
+    } else if about_bank.is_none() && !shopping && about_shop.is_none() && about_bar.is_none() {
         None
     } else {
-        let there = casino_view::in_town_only(&text).then_some(Spot::TOWN);
-        match state.worlds.ready_for(rec.id, there).await {
-            Ok(rt) => rt.counter_answer(rec.id, &text).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?,
-            Err(why) => Some(json!({ "text": why })),
-        }
+        state.worlds.hear(rec.id, &text).await
     };
     // (Seen already, so an AI that turns up later doesn't do it all again.)
     let add = |from: &'static str, text: String, seen: bool| {
@@ -3666,6 +3765,12 @@ async fn post_talk_handler(
         "show_menu": about_bar == Some(bar_view::Heard::Menu),
         "show_shop": about_shop == Some(shop_view::Heard::Stock),
         "show_cars": about_cars == Some(car_view::Heard::Stock),
+        "show_grocer": about_food == Some(grocer_view::Heard::Stock),
+        "show_auction": match &about_auction {
+            Some(auction_view::Heard::Do(a)) if a.what == "list" && (a.secs == 0 || a.item.is_empty()) => json!({ "sell": a.item, "qty": a.qty, "start": a.start, "secs": a.secs }),
+            Some(auction_view::Heard::Board) => json!({}),
+            _ => Value::Null,
+        },
         "show_bank": about_bank.is_some_and(|b| b.shows()),
         "show_casino": match &about_casino {
             Some(casino_view::Heard::Board(game)) => json!(game.map_or("", |g| g.key())),
@@ -3673,7 +3778,7 @@ async fn post_talk_handler(
         },
     });
     if let Some(done) = done {
-        for k in ["gems", "casino", "cars", "sitting", "at", "trip"] {
+        for k in ["gems", "casino", "cars", "grocer", "auction", "sitting", "at", "trip", "teleported"] {
             out[k] = done[k].clone();
         }
         out["bar"] = done["bar"].clone();
@@ -4055,7 +4160,17 @@ mod tests {
         let price = bar_view::menu().iter().find(|d| d["name"] == "Quarry Stout").unwrap()["price"].as_i64().unwrap();
         assert_eq!(ask(HeaderMap::new(), "buy", "Quarry Stout").await.unwrap_err().0, StatusCode::UNAUTHORIZED);
         assert_eq!(ask(headers.clone(), "drink", "Quarry Stout").await.unwrap_err().0, StatusCode::BAD_REQUEST);
+        let uid = Uuid::parse_str(&id).unwrap();
+        let as_is = || async { player_sheets(&state, &town, Some(uid)).await.unwrap()[0].clone() };
+        // (They aren't in the bar yet: off they go, and nothing's bought till they're there.)
         let got = ask(headers.clone(), "buy", "Quarry Stout").await.unwrap().0;
+        assert_eq!(as_is().await["on_the_way"], json!("the Loggers Bar"));
+        assert!(got["text"].as_str().unwrap().contains("Moss is walking to the Loggers Bar"), "{got}");
+        assert_eq!((got["gold"].as_i64(), &got["bar"]["in_bar"], &got["bar"]["carrying"]), (Some(100), &json!(false), &json!([])));
+        let told = worlds.hurry(uid).await;
+        assert!(told.contains("Quarry Stout"), "{told}");
+        assert_eq!(store.list_talk(uid, 50).await.unwrap().last().map(|m| m.text.clone()), Some(told));
+        let got = as_is().await;
         assert_eq!((&got["bar"]["in_bar"], &got["bar"]["drinks"]), (&json!(true), &json!(0)));
         assert_eq!(got["bar"]["carrying"], json!([{ "name": "Quarry Stout", "qty": 1 }]));
         assert_eq!(got["gold"].as_i64(), Some(100 - price));
@@ -4087,7 +4202,9 @@ mod tests {
         assert_eq!(gear(HeaderMap::new(), "buy", "Quarry Hard Hat").await.unwrap_err().0, StatusCode::UNAUTHORIZED);
         assert_eq!(gear(headers.clone(), "equip", "Quarry Hard Hat").await.unwrap_err().0, StatusCode::BAD_REQUEST);
         assert_eq!(gear(headers.clone(), "buy", "Nephilim Slayer").await.unwrap_err().0, StatusCode::BAD_REQUEST);
-        let got = gear(headers.clone(), "buy", "Quarry Hard Hat").await.unwrap().0;
+        let _ = gear(headers.clone(), "buy", "Quarry Hard Hat").await.unwrap();
+        worlds.hurry(uid).await;
+        let got = as_is().await;
         assert_eq!((&got["shop"]["in_shop"], &got["bar"]["in_bar"]), (&json!(true), &json!(false)));
         assert_eq!(got["gold"].as_i64(), Some(100 - price - 12));
         let got = gear(headers.clone(), "equip", "Quarry Hard Hat").await.unwrap().0;
@@ -4134,7 +4251,9 @@ mod tests {
         for (what, amount) in [("deposit", json!(-5)), ("deposit", json!(100_000)), ("withdraw", json!(5)), ("borrow", json!(51)), ("repay", Value::Null)] {
             assert_eq!(bank(headers.clone(), what, amount.clone()).await.unwrap_err().0, StatusCode::BAD_REQUEST, "{what} {amount}");
         }
-        let got = bank(headers.clone(), "deposit", json!(30)).await.unwrap().0;
+        let _ = bank(headers.clone(), "deposit", json!(30)).await.unwrap();
+        worlds.hurry(uid).await;
+        let got = as_is().await;
         assert_eq!((got["gold"].as_i64(), &got["bank"]["savings"], &got["bank"]["in_bank"]), (Some(left - 30), &json!(30.0), &json!(true)));
         let got = bank(headers.clone(), "withdraw", json!(10)).await.unwrap().0;
         assert_eq!((got["gold"].as_i64(), &got["bank"]["savings"]), (Some(left - 20), &json!(20.0)));
@@ -4179,7 +4298,7 @@ mod tests {
         let count = |world: &'static str| {
             let worlds = worlds.clone();
             async move {
-                let rt = worlds.get_or_start(world, None).await.unwrap();
+                let Some(rt) = worlds.running(world).await else { return 0 };
                 rt.sync_from_db().await;
                 tokio::time::sleep(Duration::from_millis(300)).await;
                 rt.sync_from_db().await;
@@ -4190,6 +4309,7 @@ mod tests {
         // They've a hat on.
         for what in ["buy", "equip"] {
             let _ = gear_handler(State(state.clone()), headers.clone(), here(), Json(GearReq { what: what.into(), item: "Quarry Hard Hat".into() })).await.unwrap();
+            worlds.hurry(uid).await;
         }
         let home = { let r = store.get_character(uid).await.unwrap().unwrap(); (r.home_x, r.home_y) };
 
@@ -4202,6 +4322,10 @@ mod tests {
 
         // A bet is made there, and the coins add up.
         let got = casino(headers.clone(), "bet", "roulette", "red", 10, false).await.unwrap().0;
+        assert!(got["text"].as_str().unwrap().contains("Wanda is walking to the Golden Bear Casino in River Bend, by way of"), "{got}");
+        assert_eq!((got["gold"].as_i64(), &got["at"]["world"]), (Some(88), &json!(town)), "still in town, with every coin");
+        worlds.hurry(uid).await;
+        let got = sheet().await[0].clone();
         assert_eq!(got["at"], json!({ "world": bend, "away": true, "place": "River Bend", "slug": "river-bend", "outdoors": false }));
         assert_eq!(got["casino"]["in_casino"], json!("Golden Bear Casino"));
         let gold = got["gold"].as_i64().unwrap();
@@ -4239,7 +4363,8 @@ mod tests {
             r.result.unwrap()["structuredContent"]["done"]["action"].to_string()
         };
         let said = act("BET", json!({ "game": "poker", "amount": 5 })).await;
-        assert!(said.contains("\"hand_to_play\":true"), "{said}");
+        assert!(said.contains("walking to the High Roller Poker Club"), "{said}");
+        worlds.hurry(uid).await;
         let brief = call("casino", json!({})).await.result.unwrap()["structuredContent"]["you"].clone();
         assert_eq!((&brief["hand"]["waiting_on"], &brief["gems"]), (&json!("PLAY_HAND or FOLD"), &json!(gems)), "{brief}");
         let said = act("FOLD", json!({})).await;
@@ -4251,6 +4376,8 @@ mod tests {
 
         // The bank's in town, so off they go home, where they were, with all they had.
         let _ = bank_handler(State(state.clone()), headers.clone(), here(), Json(BankReq { what: "deposit".into(), amount: json!(5) })).await.unwrap();
+        assert_eq!((count("norcal-town").await, count(bend).await), (0, 1), "not till they've walked there");
+        worlds.hurry(uid).await;
         assert_eq!((count("norcal-town").await, count(bend).await), (1, 0));
         let s = sheet().await[0].clone();
         assert_eq!((s["gold"].as_i64(), s["gems"].as_i64(), &s["at"]["away"], &s["shop"]["owned"][0]["on"]), (Some(gold - 40), Some(gems), &json!(false), &json!(true)));
@@ -4259,9 +4386,11 @@ mod tests {
 
         // Told to walk somewhere on the other map, they make the trip.
         let said = act("MOVE_TO", json!({ "target_poi": "Golden Bear Casino" })).await;
-        assert!(said.contains("Lucky Bend"), "{said}");
+        assert!(said.contains("River Bend"), "{said}");
+        worlds.hurry(uid).await;
         assert_eq!(store.get_character(uid).await.unwrap().unwrap().world_id, bend);
         act("MOVE_TO", json!({ "target_poi": "Loggers Bar" })).await;
+        worlds.hurry(uid).await;
         assert_eq!(store.get_character(uid).await.unwrap().unwrap().world_id, town);
 
         // And typed to them, with no AI about.
@@ -4291,7 +4420,8 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
         let here = || AxumPath((town.clone(), id.clone()));
-        let travel = |to: &str| travel_handler(State(state.clone()), headers.clone(), here(), Json(TravelReq { to: to.into() }));
+        let travel = |to: &str| travel_handler(State(state.clone()), headers.clone(), here(), Json(TravelReq { to: to.into(), teleport: false }));
+        let jump = |to: &str| travel_handler(State(state.clone()), headers.clone(), here(), Json(TravelReq { to: to.into(), teleport: true }));
         let rec = || async { store.get_character(uid).await.unwrap().unwrap() };
         let home = { let r = rec().await; (r.home_x, r.home_y) };
         // How many of them there are, in every world that's open.
@@ -4306,13 +4436,38 @@ mod tests {
             n
         };
         let _ = gear_handler(State(state.clone()), headers.clone(), here(), Json(GearReq { what: "buy".into(), item: "Quarry Hard Hat".into() })).await.unwrap();
+        worlds.hurry(uid).await;
         let gold = sheet::gold_of(&rec().await);
 
-        assert_eq!(travel_handler(State(state.clone()), HeaderMap::new(), here(), Json(TravelReq { to: "Frost Hollow".into() })).await.unwrap_err().0, StatusCode::UNAUTHORIZED);
+        assert_eq!(travel_handler(State(state.clone()), HeaderMap::new(), here(), Json(TravelReq { to: "Frost Hollow".into(), teleport: true })).await.unwrap_err().0, StatusCode::UNAUTHORIZED);
         assert!(travel("atlantis").await.unwrap_err().1.contains("atlantis"));
 
-        // Off to the coast: in by the way there is, outdoors, and walking.
-        let got = travel("frost-hollow").await.unwrap().0;
+        // Off next door: out of the building, across town on foot, and in by the way there is.
+        let got = travel("South Woods").await.unwrap().0;
+        assert!(got["text"].as_str().unwrap().contains("Juniper is walking to South Woods"), "{got}");
+        assert_eq!(got["at"]["world"], json!(town));
+        let was = { let rt = worlds.get_or_start(&town, None).await.unwrap(); let r = rec().await; rt.unit_of(&r).await.unwrap() };
+        assert!(was.inside_home.is_none());
+        let mut last = (was.x, was.y);
+        while rec().await.world_id == town {
+            let rt = worlds.get_or_start(&town, None).await.unwrap();
+            for _ in 0..20 {
+                rt.step_once().await;
+                let Some(u) = rt.world.read().await.units.iter().find(|u| u.name == "Juniper").map(|u| (u.x, u.y)) else { break };
+                assert!((u.0 - last.0).hypot(u.1 - last.1) < 3.0, "from {last:?} to {u:?} in one go");
+                last = u;
+            }
+            worlds.advance(uid).await;
+        }
+        assert!(last.1 > 140.0, "right to the edge: {last:?}");
+        assert_eq!(copies().await, 1);
+        // Told to stop, they do, and there they stay.
+        assert!(travel("stop").await.unwrap().0["text"].as_str().unwrap().contains("stopped"));
+        assert!(worlds.on_the_way(uid).await.is_none() && travel("stop").await.is_err());
+
+        // Teleported, because their own player asked: there at once.
+        let got = jump("frost-hollow").await.unwrap().0;
+        assert_eq!((got["text"].as_str(), &got["teleported"]), (Some("Juniper teleported to Frost Hollow."), &json!(true)));
         assert_eq!(got["at"], json!({ "world": "norcal-town__frost-hollow", "away": true, "place": "Frost Hollow", "slug": "frost-hollow", "outdoors": true }));
         assert_eq!(got["gold"].as_i64(), Some(gold));
         let there = worlds.get_or_start("norcal-town__frost-hollow", None).await.unwrap();
@@ -4320,30 +4475,35 @@ mod tests {
         let unit = |rt: Arc<sim::WorldRuntime>| async move { let r = mine.get_character(uid).await.unwrap().unwrap(); rt.unit_of(&r).await.unwrap() };
         let start = unit(there.clone()).await;
         assert!(start.inside_home.is_none() && start.agent_controlled);
+        let start = (start.x, start.y);
+        let _ = travel("Fern Canyon").await.unwrap();
         // (However busy the computer is.)
-        let gets_past = |rt: Arc<sim::WorldRuntime>, x: f32| async move {
+        let gets_past = |rt: Arc<sim::WorldRuntime>, far: f32| async move {
             for _ in 0..80 {
-                if unit(rt.clone()).await.x > x {
+                let u = unit(rt.clone()).await;
+                if (u.x - start.0).hypot(u.y - start.1) > far {
                     return true;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             false
         };
-        assert!(gets_past(there.clone(), start.x + 4.0).await);
+        assert!(gets_past(there.clone(), 4.0).await);
         assert_eq!(copies().await, 1);
         // The page opens the place afresh to look at it; they walk on from where they'd got to.
         worlds.restart_world("norcal-town__frost-hollow", None).await.unwrap();
         let there = worlds.get_or_start("norcal-town__frost-hollow", None).await.unwrap();
-        assert!(gets_past(there.clone(), start.x + 9.0).await);
+        assert!(gets_past(there.clone(), 9.0).await);
 
         // On to a place with one way in, still on the same trip.
-        let got = travel("Dry Gulch").await.unwrap().0;
-        assert!(got["text"].as_str().unwrap().contains("Cattle Ranch and came in from the west"), "{got}");
+        let _ = jump("Dry Gulch").await.unwrap();
+        assert!(worlds.on_the_way(uid).await.is_none(), "that's the end of the walk they were on");
         let r = rec().await;
         assert_eq!((r.world_id.as_str(), r.appearance.pointer("/sheet/trip/home_x").and_then(Value::as_i64)), ("norcal-town__dry-gulch", Some(home.0 as i64)));
         assert!(travel("north").await.unwrap_err().1.contains("west to Cattle Ranch"));
-        assert_eq!(travel("west").await.unwrap().0["at"]["place"], json!("Cattle Ranch"));
+        assert!(travel("west").await.unwrap().0["text"].as_str().unwrap().contains("walking to Cattle Ranch"));
+        assert_eq!(worlds.on_the_way(uid).await.as_deref(), Some("Cattle Ranch"));
+        assert!(worlds.hurry(uid).await.starts_with("Juniper got to Cattle Ranch."));
         assert_eq!(copies().await, 1);
 
         // The page still has them down as the town's, one of them, wherever they are.
@@ -4356,13 +4516,18 @@ mod tests {
         // Typed to them, with no AI about.
         let talk = |t: &str| post_talk_handler(State(state.clone()), headers.clone(), here(), Json(TalkReq { text: t.into() }));
         let got = talk("can you go to the lighthouse please").await.unwrap().0;
-        assert!(got["reply"]["text"].as_str().unwrap().contains("heading for") && got["at"]["outdoors"] == json!(true), "{got}");
+        assert!(got["reply"]["text"].as_str().unwrap().contains("walking to the lighthouse in North Ridge") && got["at"]["place"] == json!("Cattle Ranch"), "{got}");
+        let got = talk("teleport to the lighthouse").await.unwrap().0;
+        assert!(got["reply"]["text"].as_str().unwrap().contains("teleported to the lighthouse") && got["at"]["place"] == json!("North Ridge"), "{got}");
+        assert!(talk("teleport to atlantis").await.unwrap().0["reply"]["text"].as_str().unwrap().contains("atlantis"));
         assert_eq!(talk("show me the map").await.unwrap().0["show_map"], json!(true));
         // The casino from out there, and back out again.
-        let got = casino_handler(State(state.clone()), headers.clone(), here(), Json(CasinoReq { what: "bet".into(), game: "slots".into(), on: String::new(), amount: json!(1), gems: false })).await.unwrap().0;
+        let _ = casino_handler(State(state.clone()), headers.clone(), here(), Json(CasinoReq { what: "bet".into(), game: "slots".into(), on: String::new(), amount: json!(1), gems: false })).await.unwrap();
+        worlds.hurry(uid).await;
+        let got = player_sheets(&state, &town, Some(uid)).await.unwrap()[0].clone();
         assert_eq!((&got["at"]["place"], &got["casino"]["in_casino"]), (&json!("River Bend"), &json!("Golden Bear Casino")), "{got}");
         assert_eq!(travel("Gold Nugget").await.err().map(|e| e.0), Some(StatusCode::BAD_REQUEST));
-        let _ = travel("Walnut Grove").await.unwrap();
+        let _ = jump("Walnut Grove").await.unwrap();
 
         // Their AI goes places too, by either name for it.
         let user = store.resolve_token(&token).await.unwrap();
@@ -4378,8 +4543,25 @@ mod tests {
             let r = call("respond", json!({ "action_type": what, "params": { "target_poi": to }, "then_wait": false })).await;
             r.result.unwrap()["structuredContent"]["done"]["action"].clone()
         };
-        assert_eq!(act("TRAVEL_TO", "Deer Creek").await["now_in"], json!("Deer Creek"));
-        assert_eq!(act("MOVE_TO", "Oak Savanna").await["now_in"], json!("Oak Savanna"));
+        for (what, to) in [("TRAVEL_TO", "Oak Savanna"), ("MOVE_TO", "Deer Creek")] {
+            let said = act(what, to).await;
+            assert!(said["now_in"] != json!(to) && said["text"].as_str().unwrap().contains(&format!("walking to {to}")), "{said}");
+            let told = worlds.hurry(uid).await;
+            assert_eq!(rec().await.world_id, format!("norcal-town__{}", to.to_lowercase().replace(' ', "-")), "{told}");
+        }
+        // But only its player can have it teleported: there's no such thing for an AI, whatever it says.
+        let was = rec().await.world_id;
+        for (what, to) in [("TELEPORT", "home"), ("TELEPORT_TO", "Frost Hollow"), ("MOVE_TO", "teleport to Frost Hollow"), ("TRAVEL_TO", "Frost Hollow")] {
+            let said = act(what, to).await.to_string();
+            assert!(!said.contains("teleported"), "{what}: {said}");
+            assert_eq!(rec().await.world_id, was, "{what}");
+        }
+        assert_eq!(act("STOP", "").await["now_in"], json!("Deer Creek"));
+        // (With the AI about, its player's word still does it.)
+        store.touch_agent(&user, true).await;
+        assert_eq!(talk("teleport to Oak Savanna").await.unwrap().0["at"]["place"], json!("Oak Savanna"));
+        let line = talk("go to Frost Hollow").await.unwrap().0;
+        assert!(line["reply"].is_null() && rec().await.world_id.ends_with("oak-savanna"), "that's for the AI to do: {line}");
         assert!(act("TRAVEL_TO", "atlantis").await.as_str().unwrap().contains("failed"));
         act("SHOW_MAP", "").await;
         let polled = get_talk_handler(State(state.clone()), headers.clone(), here(), Query(TalkPoll { wait: None, known: None })).await.unwrap().0;
@@ -4390,6 +4572,7 @@ mod tests {
         // The bank's in town: home they come, to where they live, with what they had.
         let gold = sheet::gold_of(&rec().await);
         let _ = bank_handler(State(state.clone()), headers.clone(), here(), Json(BankReq { what: "deposit".into(), amount: json!(5) })).await.unwrap();
+        worlds.hurry(uid).await;
         let r = rec().await;
         assert_eq!((r.world_id.as_str(), (r.home_x, r.home_y), r.appearance.pointer("/sheet/trip"), sheet::gold_of(&r)), (town.as_str(), home, None, gold - 5));
         assert_eq!(copies().await, 1);
@@ -4406,6 +4589,7 @@ mod tests {
         assert!(unit(rt.clone()).await.inside_home.is_none(), "still out");
         assert!(rt.world.read().await.units.iter().filter(|u| u.inside_home.is_none() && u.name != "Juniper" && u.race == worldbox_core::Race::Human).count() == 0, "nobody else does");
         let _ = travel("home").await.unwrap();
+        assert!(worlds.hurry(uid).await.contains("got home"));
         assert!(unit(rt).await.inside_home.is_some());
     }
 
@@ -4445,36 +4629,59 @@ mod tests {
         store.upsert_character(r).await.unwrap();
 
         // Bought, and kept at the dealership.
-        let got = car(headers.clone(), "buy", "Timber Pickup", "").await.unwrap().0;
+        let _ = car(headers.clone(), "buy", "Timber Pickup", "").await.unwrap();
+        worlds.hurry(uid).await;
+        let got = sheet().await;
         assert_eq!((got["gold"].as_i64(), &got["cars"]["owned"][0]["name"], &got["cars"]["owned"][0]["out"], &got["cars"]["in_shop"]), (Some(4100), &json!("Timber Pickup"), &json!(false), &json!(true)), "{got}");
         assert!(car(headers.clone(), "buy", "Timber Pickup", "").await.is_err(), "one of each");
         assert_eq!(sheet().await["cars"]["owned"][0]["sells_for"].as_i64(), Some(worldbox_core::village::car_lot::gives(&worldbox_core::village::car_lot::STOCK[4])));
 
         // Driven off the map and on again, and still theirs after the world's been shut and opened.
         let got = talk("drive the pickup to Frost Hollow").await.unwrap().0;
+        assert!(got["reply"]["text"].as_str().unwrap().contains("driving the Timber Pickup to Frost Hollow") && got["at"]["world"] == json!(town), "{got}");
+        let told = worlds.hurry(uid).await;
+        assert!(told.starts_with("Marlow drove the Timber Pickup to Frost Hollow."), "{told}");
+        let got = sheet().await;
         assert_eq!((&got["cars"]["driving"], &got["at"]["place"]), (&json!("Timber Pickup"), &json!("Frost Hollow")), "{got}");
         let u = unit("norcal-town__frost-hollow").await;
         assert!(worldbox_core::village::car_lot::driving(&u) == Some(4) && u.inside_home.is_none());
         worlds.restart_world("norcal-town__frost-hollow", None).await.unwrap();
         assert_eq!(worldbox_core::village::car_lot::driving(&unit("norcal-town__frost-hollow").await), Some(4));
-        let got = talk("go to Deer Creek").await.unwrap().0;
+        // (On to somewhere else, a piece of the way.)
+        let _ = talk("teleport to Willow Marsh").await.unwrap();
+        let _ = talk("go to Deer Creek").await.unwrap();
+        worlds.hurry(uid).await;
+        let got = sheet().await;
         assert_eq!((&got["cars"]["driving"], &got["at"]["place"]), (&json!("Timber Pickup"), &json!("Deer Creek")), "{got}");
-        let got = talk("walk to Oak Savanna").await.unwrap().0;
+        let _ = talk("walk to Oak Savanna").await.unwrap();
+        assert_eq!(sheet().await["at"]["place"], json!("Deer Creek"));
+        worlds.hurry(uid).await;
+        let got = sheet().await;
         assert_eq!((&got["cars"]["driving"], &got["at"]["place"]), (&Value::Null, &json!("Oak Savanna")), "{got}");
         assert_eq!(sheet().await["cars"]["owned"][0]["out"], json!(false));
 
         // Out on foot, they're back for it first.
         let got = car(headers.clone(), "drive", "", "Cattle Ranch").await.unwrap().0;
-        assert!(got["text"].as_str().unwrap().contains("went back to town for the Timber Pickup") && got["at"]["place"] == json!("Cattle Ranch"), "{got}");
+        assert!(got["text"].as_str().unwrap().contains("walking to the Car Dealership in town") && got["at"]["place"] == json!("Oak Savanna"), "{got}");
+        worlds.hurry(uid).await;
+        let got = sheet().await;
+        assert_eq!((&got["at"]["place"], &got["cars"]["driving"]), (&json!("Cattle Ranch"), &json!("Timber Pickup")), "{got}");
         let got = talk("park the car").await.unwrap().0;
         assert_eq!(got["cars"]["driving"], Value::Null, "{got}");
         assert_eq!(talk("show me the cars").await.unwrap().0["show_cars"], json!(true));
 
         // Sat down in a named building, on what's asked for, and up again.
-        let got = sit("sofa", "Loggers Bar").await.unwrap().0;
+        let _ = sit("sofa", "Loggers Bar").await.unwrap();
+        worlds.hurry(uid).await;
+        let got = sheet().await;
         assert!(got["sitting"].as_str().is_some_and(|s| s.contains("sofa")), "{got}");
         let got = talk("sit on a pew in the church").await.unwrap().0;
-        assert!(got["reply"]["text"].as_str().unwrap().contains("pew"), "{got}");
+        assert!(got["reply"]["text"].as_str().unwrap().contains("on the way into"), "{got}");
+        let rt = worlds.get_or_start(&town, None).await.unwrap();
+        while rt.is_walking(uid).await {
+            rt.step_once().await;
+        }
+        assert!(sheet().await["sitting"].as_str().is_some_and(|s| s.contains("pew")));
         let got = talk("stand up").await.unwrap().0;
         assert!(got["sitting"].is_null(), "{got}");
         assert!(sit("swing", "").await.is_err());
@@ -4496,14 +4703,17 @@ mod tests {
         let list = call("car_dealership", json!({})).await.result.unwrap()["structuredContent"].clone();
         assert!(list.to_string().contains("Golden Bear Roadster"), "{list}");
         let said = act("BUY_CAR", json!({ "car": "Golf Cart" })).await.to_string();
-        assert!(said.contains("Golf Cart") && !said.contains("failed"), "{said}");
+        assert!(!said.contains("failed"), "{said}");
+        assert!(worlds.hurry(uid).await.contains("bought a Golf Cart"));
         let said = act("DRIVE", json!({ "car": "Golf Cart", "target_poi": "the lighthouse" })).await.to_string();
         assert!(said.contains("Golf Cart") && !said.contains("failed"), "{said}");
+        let _ = talk("teleport to the lighthouse").await.unwrap();
         assert_eq!(sheet().await["cars"]["driving"], json!("Golf Cart"));
         let said = act("PARK_CAR", json!({})).await.to_string();
         assert!(!said.contains("failed"), "{said}");
         let said = act("SELL_CAR", json!({ "car": "Golf Cart" })).await.to_string();
         assert!(!said.contains("failed"), "{said}");
+        assert!(worlds.hurry(uid).await.contains("sold the Golf Cart"));
         let s = sheet().await;
         assert_eq!((s["cars"]["owned"].as_array().unwrap().len(), &s["at"]["away"]), (1, &json!(false)));
         let said = act("SIT", json!({ "seat": "bench", "target_poi": "Town Hall" })).await.to_string();
@@ -4511,6 +4721,121 @@ mod tests {
         assert!(act("BUY_GEMS", json!({ "amount": 3 })).await.to_string().contains("n't"));
         act("SHOW_CARS", json!({})).await;
         assert!(sheet().await["cars_asked"].as_i64().is_some());
+    }
+
+    #[tokio::test]
+    async fn they_shop_at_the_store_sell_at_auction_and_choose_their_own_way() {
+        use worldbox_core::village::auction;
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let state = AppState {
+            root: PathBuf::from("."),
+            llama_addr: "127.0.0.1:0".to_string(),
+            supabase_url: DEFAULT_SUPABASE_URL.to_string(),
+            allow_anon_mcp: true,
+            store: store.clone(),
+            worlds: worlds.clone(),
+        };
+        let town = "norcal-town".to_string();
+        let mut people = Vec::new();
+        for name in ["Marlow", "Sable"] {
+            let new = Json(NewPlayerCharacterReq { name: name.into(), race: None, bio: None, personality: None });
+            let made = create_player_character_handler(State(state.clone()), AxumPath(town.clone()), new).await.unwrap().0;
+            let (id, token) = (made["character"]["id"].as_str().unwrap().to_string(), made["token"].as_str().unwrap().to_string());
+            let uid = Uuid::parse_str(&id).unwrap();
+            let mut r = store.get_character(uid).await.unwrap().unwrap();
+            r.appearance["sheet"]["gold"] = json!(1000);
+            store.upsert_character(r).await.unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+            people.push((id, uid, headers, token));
+        }
+        let who = |i: usize| (people[i].2.clone(), AxumPath((town.clone(), people[i].0.clone())));
+        let grocer = |i: usize, body: Value| grocer_handler(State(state.clone()), who(i).0, who(i).1, Json(serde_json::from_value(body).unwrap()));
+        let house = |i: usize, body: Value| auction_handler(State(state.clone()), who(i).0, who(i).1, Json(serde_json::from_value(body).unwrap()));
+        let talk = |i: usize, t: &'static str| post_talk_handler(State(state.clone()), who(i).0, who(i).1, Json(TalkReq { text: t.into() }));
+        let gold = |i: usize| { let (state, town, uid) = (state.clone(), town.clone(), people[i].1); async move { player_sheets(&state, &town, Some(uid)).await.unwrap()[0]["gold"].as_i64().unwrap() } };
+
+        // Groceries go in the inventory, and are eaten from there.
+        assert!(grocer_handler(State(state.clone()), HeaderMap::new(), who(0).1, Json(serde_json::from_value(json!({ "do": "buy", "item": "Orchard Apple" })).unwrap())).await.is_err());
+        let now = |i: usize| { let (state, town, uid) = (state.clone(), town.clone(), people[i].1); async move { player_sheets(&state, &town, Some(uid)).await.unwrap()[0].clone() } };
+        let _ = grocer(0, json!({ "do": "buy", "item": "Orchard Apple", "qty": 3 })).await.unwrap();
+        // (And another while they're about it: the one trip does for both.)
+        assert!(grocer(0, json!({ "do": "buy", "item": "Orchard Apple", "qty": 1 })).await.unwrap().0["text"].as_str().unwrap().contains("will do that too"));
+        worlds.hurry(people[0].1).await;
+        let got = now(0).await;
+        let after = got["gold"].as_i64().unwrap();
+        assert!(after < 1000 && got["grocer"]["carrying"][0]["qty"] == json!(4) && got["grocer"]["in_shop"] == json!(true), "{got}");
+        let got = talk(0, "eat an apple").await.unwrap().0;
+        assert_eq!((&got["grocer"]["carrying"][0]["qty"], got["gold"].as_i64()), (&json!(3), Some(after)), "{got}");
+        assert_eq!(talk(0, "what does Gwen sell?").await.unwrap().0["show_grocer"], json!(true));
+
+        // Put up for as long as they say, and sold to whoever bids the most, less the fee.
+        assert!(house(0, json!({ "do": "list", "item": "Orchard Apple", "qty": 3, "start": 10 })).await.is_err(), "for how long?");
+        let _ = house(0, json!({ "do": "list", "item": "Orchard Apple", "qty": 3, "start": 100, "secs": 5400 })).await.unwrap();
+        let told = worlds.hurry(people[0].1).await;
+        assert!(told.contains("1 hour 30 minutes"), "{told}");
+        let got = now(0).await;
+        assert_eq!((got["auction"]["selling"][0]["what"].as_str(), got["grocer"]["carrying"].as_array().unwrap().len()), (Some("3 x Orchard Apple"), 0));
+        let lot = got["auction"]["selling"][0]["id"].as_u64().unwrap();
+        assert!(house(0, json!({ "do": "bid", "item": lot.to_string() })).await.is_err(), "not on their own");
+        let _ = house(1, json!({ "do": "bid", "item": lot.to_string(), "amount": 200 })).await.unwrap();
+        worlds.hurry(people[1].1).await;
+        let got = now(1).await;
+        assert_eq!((got["gold"].as_i64(), got["auction"]["winning"][0]["bid"].as_i64()), (Some(800), Some(200)), "{got}");
+        assert!(house(0, json!({ "do": "cancel", "item": lot.to_string() })).await.is_err(), "there's a bid on it");
+        let shown = talk(1, "what's up for auction?").await.unwrap().0;
+        assert_eq!(shown["show_auction"], json!({}));
+        assert_eq!(talk(1, "put something up for auction").await.unwrap().0["show_auction"]["sell"], json!(""));
+        {
+            let rt = worlds.get_or_start(&town, None).await.unwrap();
+            let mut world = rt.world.write().await;
+            let l = world.auction.lots.iter_mut().find(|l| l.id == lot as u32).unwrap();
+            assert_eq!(l.ends - l.listed, 5400);
+            assert!(l.seller != people[0].0, "ids are kept to ourselves");
+            (l.ends, l.plan) = (0, Vec::new());
+            auction::step(&mut world, chrono::Utc::now().timestamp());
+        }
+        assert_eq!((gold(0).await, gold(1).await), (after + 170, 800), "200 less 15%");
+        assert_eq!((gold(0).await, gold(1).await), (after + 170, 800), "and only once");
+        let got = talk(1, "eat an apple").await.unwrap().0;
+        assert_eq!(got["grocer"]["carrying"][0]["qty"], json!(2), "{got}");
+        let told = store.list_talk(people[0].1, 50).await.unwrap().into_iter().map(|m| m.text).collect::<Vec<_>>().join("\n");
+        assert!(told.contains("Word from the Auction House") && told.contains("170 came to you"), "{told}");
+
+        // Where they go is theirs to say.
+        for line in ["explore", "go for a walk"] {
+            let got = talk(0, line).await.unwrap().0;
+            assert!(got["reply"]["text"].as_str().unwrap().contains("up to Marlow"), "{line}: {got}");
+        }
+        let user = store.resolve_token(&people[0].3).await.unwrap();
+        let act = |what: &'static str, params: Value| {
+            let (user, store, worlds) = (user.clone(), store.clone(), worlds.clone());
+            async move {
+                let r = handle_mcp_request(
+                    JsonRpcRequest { jsonrpc: Some("2.0".into()), id: Some(json!(1)), method: "tools/call".into(), params: json!({ "name": "respond", "arguments": { "action_type": what, "params": params, "then_wait": false } }) },
+                    user,
+                    &store,
+                    &worlds,
+                )
+                .await;
+                r.result.map(|r| r["structuredContent"]["done"]["action"].to_string()).unwrap_or_else(|| format!("{:?}", r.error))
+            }
+        };
+        for (what, params) in [("MOVE_TO", json!({})), ("EXPLORE", json!({})), ("TRAVEL_TO", json!({ "target_poi": "anywhere" }))] {
+            let said = act(what, params).await;
+            assert!(said.contains("up to Marlow"), "{what}: {said}");
+        }
+        let said = act("BUY_GROCERIES", json!({ "item": "Blackberry Pie" })).await;
+        assert!(!said.contains("failed"), "{said}");
+        assert!(worlds.hurry(people[0].1).await.contains("Blackberry Pie"));
+        let said = act("AUCTION_ITEM", json!({ "item": "pie", "starting_bid": 6, "duration": "2 hours" })).await;
+        assert!(!said.contains("failed"), "{said}");
+        assert!(worlds.hurry(people[0].1).await.contains("2 hours"));
+        let said = act("CANCEL_AUCTION", json!({ "item": "pie" })).await;
+        assert!(said.contains("back down"), "{said}");
+        let said = act("EAT", json!({ "item": "pie" })).await;
+        assert!(!said.contains("failed"), "{said}");
     }
 
     #[tokio::test]

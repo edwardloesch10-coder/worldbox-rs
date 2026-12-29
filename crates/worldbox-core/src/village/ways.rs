@@ -279,14 +279,6 @@ fn scatter(spot: Spot, salt: u32) -> u32 {
     h
 }
 
-/// The same sort of scatter from a couple of numbers, for things that needn't be steady.
-pub(crate) fn scatter_of(a: u64, b: u64) -> u32 {
-    let mut h = (a ^ b.wrapping_mul(0x9e37_79b9_7f4a_7c15)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    h ^= h >> 29;
-    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
-    (h >> 32) as u32
-}
-
 /// Is there no way between these two neighbours? (The Nephilim Forest, Dry Gulch and the
 /// logging town in Walnut Grove have one way in each.)
 fn shut(a: Spot, b: Spot) -> bool {
@@ -692,7 +684,7 @@ mod tests {
             let (x, y) = crossing(edge, along);
             assert!(laid(&w, x, y), "the way to {} must reach the edge", to.name());
         }
-        assert_eq!(w.custom_structures.len(), 19, "no signs: the road itself is the way");
+        assert_eq!(w.custom_structures.len(), 20, "no signs: the road itself is the way");
     }
 
     #[test]

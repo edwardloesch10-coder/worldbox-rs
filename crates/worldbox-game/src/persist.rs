@@ -688,7 +688,13 @@ pub fn poll_live_agent_sync(
     mut persist: ResMut<PersistRes>,
 ) {
     let focus_name = wb_pop_focus_unit();
-    if !focus_name.is_empty() {
+    if let Some(name) = focus_name.strip_suffix("@lock") {
+        if sandbox.lock.as_ref().map_or(true, |l| l.name != name) {
+            sandbox.lock = Some(crate::input::Lock::on(name));
+        }
+    } else if focus_name == "@unlock" {
+        sandbox.lock = None;
+    } else if !focus_name.is_empty() {
         sandbox.pending_focus_unit = Some(focus_name);
     }
 

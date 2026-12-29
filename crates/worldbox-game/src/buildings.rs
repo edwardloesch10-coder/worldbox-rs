@@ -92,15 +92,9 @@ pub fn building_world_center(gx: usize, gy: usize, kind: BuildingKind) -> Vec2 {
 /// True when the roof of the enterable home at `(hx, hy)` should render cutaway-open.
 #[inline]
 pub fn is_home_open(sandbox: &SandboxRes, hx: usize, hy: usize) -> bool {
-    if sandbox.peek_all_homes || sandbox.selected_home == Some((hx, hy)) {
-        return true;
-    }
-    if let Some(uid) = sandbox.selected_unit {
-        if let Some(u) = sandbox.world.units.iter().find(|u| u.id == uid) {
-            return u.inside_home == Some((hx, hy));
-        }
-    }
-    false
+    // (Not just for having somebody picked who's in there: once their building's been left on
+    // screen, it's its outside that's looked at.)
+    sandbox.peek_all_homes || sandbox.selected_home == Some((hx, hy))
 }
 
 /// Maps normalized room coordinates `(room_x, room_y)` into world space inside an open cutaway home.

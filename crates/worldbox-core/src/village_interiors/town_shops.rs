@@ -580,6 +580,59 @@ fn checkers(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx + 2, ty, 2, 2, CellState::Occupied);
 }
 
+/// Gwen's counter, and what she keeps on it: sweets in jars, the scales, her price list and the till.
+fn store_counter(r: &mut HiResRoom) {
+    use crate::village::grocer::{COUNTER_TILES, PRICE_BOARD, TILL};
+    let (tx, ty, tw) = COUNTER_TILES;
+    let green = [60, 92, 62, 255];
+    service_counter_h(r, tx, ty, tw, [196, 140, 86, 255], [92, 116, 80, 255], GOLD);
+    if !r.render_pixels {
+        return;
+    }
+    cash_register(r, TILL, ty);
+    for (k, c) in [RED, GOLD, PINK, [110, 180, 210, 255], LEAF].into_iter().enumerate() {
+        let x = 25 * 16 + 8 + k as isize * 16;
+        r.rect_px(x, 148, 13, 17, OUT);
+        r.rect_px(x + 1, 151, 11, 13, [222, 238, 240, 255]);
+        for s in 0..9isize {
+            r.rect_px(x + 2 + (s * 4) % 8, 155 + (s * 3) % 8, 3, 2, shade(c, (s as i16 % 3) * 20 - 10));
+        }
+        r.rect_px(x, 147, 13, 4, RED);
+    }
+    let sx = 31 * 16 + 6;
+    r.rect_px(sx, 158, 26, 6, STEEL);
+    r.rect_px(sx + 6, 148, 14, 10, OUT);
+    r.ellipse_px((sx + 13) as f32, 153.0, 5.0, 4.0, WHITE);
+    r.vline_px(sx + 13, 150, 153, RED);
+    // The price list, on a chalkboard with a picture of an apple
+    let (x, y, w, h) = PRICE_BOARD;
+    r.tint_rect_px(x + 2, y + h, w - 2, 3, [16, 10, 8, 90]);
+    r.rect_px(x, y, w, h, OUT);
+    r.rect_px(x + 1, y + 1, w - 2, h - 2, OAK);
+    r.rect_px(x + 3, y + 3, w - 6, h - 6, green);
+    words(r, x + w / 2, y + 6, "FOOD", 2, CREAM);
+    for k in 0..3isize {
+        let ly = y + 20 + k * 4;
+        r.rect_px(x + 7, ly, [18, 22, 14][k as usize], 2, [206, 226, 190, 255]);
+        r.rect_px(x + w - 14, ly, 7, 2, GOLD);
+    }
+}
+
+/// Just the front of the counter and what's on it, to be drawn over Gwen (`bar_front`).
+pub fn grocer_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
+    front_of(crate::village::grocer::COUNTER_TILES, store_counter)
+}
+
+/// A counter with nothing round it: where it goes in the room's picture, its size and its pixels.
+fn front_of((tx, ty, tw): (isize, isize, isize), draw: fn(&mut HiResRoom)) -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
+    let (x0, y0, w, h) = (tx as usize * 16, ty as usize * 16 - 34, tw as usize * 16, 34 + 38);
+    let mut r = HiResRoom::new(true);
+    r.px.fill([0; 4]);
+    draw(&mut r);
+    let px = (y0..y0 + h).flat_map(|y| r.px[y * super::INTERIOR_W + x0..y * super::INTERIOR_W + x0 + w].to_vec()).collect();
+    ((x0, y0), (w, h), px)
+}
+
 pub(super) fn build_general_store(render: bool) -> HiResRoom {
     let pal = walls([206, 178, 132, 255], [96, 116, 82, 255], [222, 180, 92, 255], [168, 62, 48, 255]);
     let wood = boards([170, 126, 84, 255]);
@@ -611,23 +664,7 @@ pub(super) fn build_general_store(render: bool) -> HiResRoom {
     sacks(&mut r, 2, 20, 4, [226, 206, 150, 255]);
     sacks(&mut r, 12, 20, 4, [196, 120, 70, 255]);
 
-    // The counter, with sweets in jars and the scales
-    service_counter_h(&mut r, 25, 10, 17, [196, 140, 86, 255], [92, 116, 80, 255], GOLD);
-    cash_register(&mut r, 38, 10);
-    if render {
-        for (k, c) in [RED, GOLD, PINK, [110, 180, 210, 255], LEAF, [240, 140, 60, 255]].into_iter().enumerate() {
-            let x = 26 * 16 + k as isize * 18;
-            r.rect_px(x, 148, 14, 17, OUT);
-            r.rect_px(x + 1, 151, 12, 13, [222, 238, 240, 255]);
-            for s in 0..9isize {
-                r.rect_px(x + 2 + (s * 4) % 9, 155 + (s * 3) % 8, 3, 2, shade(c, (s as i16 % 3) * 20 - 10));
-            }
-            r.rect_px(x, 147, 14, 4, RED);
-        }
-        r.rect_px(34 * 16, 156, 26, 6, STEEL);
-        r.rect_px(34 * 16 + 6, 146, 14, 10, OUT);
-        r.ellipse_px(34.0 * 16.0 + 13.0, 151.0, 5.0, 4.0, WHITE);
-    }
+    store_counter(&mut r);
     for (x, c) in [(44isize, [120, 160, 70, 255]), (47, [212, 74, 60, 255]), (50, [214, 170, 90, 255]), (53, [236, 214, 160, 255]), (56, [110, 66, 44, 255])] {
         barrel(&mut r, x, 10, Some(c));
     }
@@ -1318,6 +1355,174 @@ pub(super) fn build_car_dealership(render: bool) -> HiResRoom {
     shelf(&mut r, 59, 45, 9, STEEL, Goods::Boxes, 9);
     for (x, n) in [(69, 4), (72, 3), (75, 4)] {
         tyres(&mut r, x, 45, n);
+    }
+    r
+}
+
+// ---------------------------------------------------------------------------
+// Auction House
+// ---------------------------------------------------------------------------
+
+pub(super) const AUCTION_HOUSE_SPOTS: Spots = [
+    (0.50, 0.32, "Watching the bidding at the rostrum"),
+    (0.11, 0.40, "Looking over the glass cases in the viewing room"),
+    (0.89, 0.40, "Asking what it's worth in the valuer's office"),
+    (0.11, 0.80, "Having a cup of tea in the parlour"),
+    (0.89, 0.80, "Rummaging through the storeroom"),
+];
+
+const PLUM: Rgba = [108, 36, 72, 255];
+const TEAL: Rgba = [42, 150, 148, 255];
+
+/// Abe's rostrum, and what he keeps on it: the takings, his gavel and block, a bell, and the board
+/// that says what's up.
+fn rostrum(r: &mut HiResRoom) {
+    use crate::village::auction::{COUNTER_TILES, LOTS_BOARD};
+    let (tx, ty, tw) = COUNTER_TILES;
+    service_counter_h(r, tx, ty, tw, [150, 92, 50, 255], [96, 52, 32, 255], GOLD);
+    if !r.render_pixels {
+        return;
+    }
+    let y0 = ty * 16;
+    // Carved panels along the front, with a gold gavel in the middle
+    for k in 0..6isize {
+        let x = tx * 16 + 8 + k * 46;
+        r.stroke_rect_px(x, y0 + 18, 40, 11, GOLD_DK);
+        r.rect_px(x + 17, y0 + 21, 6, 5, if k == 2 || k == 3 { GOLD } else { [122, 70, 42, 255] });
+    }
+    cash_register(r, tx + 1, ty);
+    // The gavel on its block
+    let gx = 34 * 16 + 4;
+    r.ellipse_px((gx + 9) as f32, (y0 + 8) as f32, 10.0, 4.0, OUT);
+    r.ellipse_px((gx + 9) as f32, (y0 + 7) as f32, 9.0, 3.2, [186, 122, 70, 255]);
+    r.rect_px(gx + 3, y0 - 2, 12, 7, OUT);
+    r.rect_px(gx + 4, y0 - 1, 10, 5, [134, 76, 40, 255]);
+    r.rect_px(gx + 5, y0 - 1, 2, 5, GOLD);
+    r.rect_px(gx + 11, y0 - 1, 2, 5, GOLD);
+    r.rect_px(gx + 14, y0 + 1, 12, 3, OUT);
+    r.rect_px(gx + 14, y0 + 2, 11, 1, [186, 122, 70, 255]);
+    // What's up, chalked on a board
+    let (x, y, w, h) = LOTS_BOARD;
+    r.tint_rect_px(x + 2, y + h, w - 2, 3, [16, 10, 8, 90]);
+    for foot in [x + 5, x + w - 9] {
+        r.rect_px(foot, y + h - 1, 4, 4, OUT);
+    }
+    r.rect_px(x, y, w, h, OUT);
+    r.rect_px(x + 1, y + 1, w - 2, h - 2, GOLD);
+    r.rect_px(x + 3, y + 3, w - 6, h - 6, [40, 58, 54, 255]);
+    words(r, x + w / 2, y + 6, "LOTS", 2, CREAM);
+    for k in 0..3isize {
+        let ly = y + 21 + k * 4;
+        r.rect_px(x + 7, ly, [26, 20, 29][k as usize], 2, [190, 214, 206, 255]);
+        r.rect_px(x + w - 16, ly, 9, 2, [255, 226, 130, 255]);
+    }
+}
+
+/// Just the front of the rostrum and what's on it, to be drawn over Abe (`bar_front`).
+pub fn auction_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
+    front_of(crate::village::auction::COUNTER_TILES, rostrum)
+}
+
+/// A stand draped in cloth, for something that's up to be shown on: the middle of its top in tiles.
+fn stand(r: &mut HiResRoom, (cx, top): (f32, f32)) {
+    let (x, y) = ((cx * 16.0) as isize, (top * 16.0) as isize);
+    r.mark_tiles((x - 18) / 16, y / 16, 3, 2, CellState::Occupied);
+    if !r.render_pixels {
+        return;
+    }
+    r.ellipse_px(x as f32, (y + 27) as f32, 24.0, 6.0, [58, 30, 28, 255]);
+    r.rect_px(x - 18, y, 36, 27, OUT);
+    r.rect_px(x - 17, y + 1, 34, 25, [84, 26, 56, 255]);
+    for k in 0..6isize {
+        r.rect_px(x - 16 + k * 6, y + 6, 3, 20, PLUM);
+    }
+    r.rect_px(x - 17, y + 23, 34, 2, GOLD);
+    r.ellipse_px(x as f32, (y + 2) as f32, 20.0, 6.0, OUT);
+    r.ellipse_px(x as f32, (y + 1) as f32, 19.0, 5.0, [146, 56, 100, 255]);
+    r.ellipse_px(x as f32, y as f32, 13.0, 3.0, [176, 84, 130, 255]);
+}
+
+pub(super) fn build_auction_house(render: bool) -> HiResRoom {
+    use crate::village::auction::STANDS;
+    let pal = walls([232, 218, 190, 255], PLUM, GOLD, [146, 58, 44, 255]);
+    let parquet = boards([158, 98, 56, 255]);
+    let mut r = shell(render, &pal, parquet);
+    let red = carpet([122, 34, 48, 255], GOLD);
+    r.fill_floor(1, 2, 16, 24, carpet([52, 92, 98, 255], [214, 178, 96, 255])); // Viewing room
+    r.fill_floor(63, 2, 16, 24, boards([126, 80, 50, 255])); // Valuer
+    r.fill_floor(1, 28, 16, 21, tiles([238, 230, 210, 255], [186, 126, 104, 255])); // Parlour
+    r.fill_floor(63, 28, 16, 21, slabs([130, 124, 118, 255])); // Storeroom
+    r.fill_floor(37, 14, 6, 35, red);
+    r.fill_floor(19, 14, 42, 4, red);
+    for x in [17, 62] {
+        r.draw_v_partition(x, 2, 49, &pal);
+        r.carve_v_doorway(x, 17, 6, parquet, &pal);
+        r.carve_v_doorway(x, 36, 6, parquet, &pal);
+    }
+    r.draw_h_partition(1, 17, 26, &pal);
+    r.draw_h_partition(63, 79, 26, &pal);
+
+    // The hall: a stage hung with drapes, and the name of the place in lights
+    drapes(&mut r, 19, 2, 42, 66, PLUM);
+    r.mark_tiles(18, 2, 44, 3, CellState::Occupied);
+    neon(&mut r, 640, 14, "GOING GOING GONE", [255, 208, 110, 255]);
+    if render {
+        for k in 0..42isize {
+            r.rect_px(19 * 16 + k * 16, 72, 14, 5, if k % 2 == 0 { GOLD } else { GOLD_DK });
+        }
+    }
+    rostrum(&mut r);
+    for at in STANDS {
+        stand(&mut r, at);
+    }
+    for (x, y) in [(18, 5), (59, 5)] {
+        column(&mut r, x, y, MARBLE, GOLD);
+    }
+    // Rows of seats with a way up the middle
+    for y in [20, 25, 30, 35, 40] {
+        pew(&mut r, 20, y, 15);
+        pew(&mut r, 45, y, 15);
+    }
+    for x in [28, 50] {
+        chandelier(&mut r, x, 22);
+    }
+    for x in [19, 59] {
+        palm(&mut r, x, 46);
+    }
+
+    // The viewing room: the good things, under glass
+    sign(&mut r, 9 * 16, 4, "VIEWING", 2, TEAL, GOLD, CREAM);
+    glass_display_case(&mut r, 2, 6, 6, GOLD);
+    glass_display_case(&mut r, 10, 6, 6, TEAL);
+    glass_display_case(&mut r, 2, 11, 6, RED);
+    glass_display_case(&mut r, 10, 11, 5, PLUM);
+    shelf(&mut r, 2, 22, 13, WALNUT, Goods::Curios, 4);
+    globe(&mut r, 3, 16);
+    gramophone(&mut r, 12, 16);
+
+    // The valuer's office
+    sign(&mut r, 71 * 16, 4, "VALUATIONS", 2, PLUM, GOLD, CREAM);
+    desk(&mut r, 67, 7, 8, WALNUT, PLUM, Desk::Lamp);
+    armchair(&mut r, 66, 13, TEAL, shade(TEAL, 30), shade(TEAL, -34));
+    armchair(&mut r, 73, 13, TEAL, shade(TEAL, 30), shade(TEAL, -34));
+    shelf(&mut r, 64, 22, 14, WALNUT, Goods::Files, 3);
+    money(&mut r, 76, 4);
+    clock(&mut r, 64 * 16 + 14, 24, 11.0, GOLD);
+
+    // Tea in the parlour, for those whose hearts can't take it
+    sign(&mut r, 9 * 16, 26 * 16 + 8, "TEA AND NERVES", 1, TEAL, GOLD, CREAM);
+    round_table(&mut r, 3, 32, WALNUT, PLUM, Laid::Coffee);
+    round_table(&mut r, 10, 40, WALNUT, PLUM, Laid::Coffee);
+    sofa_h(&mut r, 2, 44, 7, PLUM, shade(PLUM, 34), shade(PLUM, -20), GOLD);
+    palm(&mut r, 14, 30);
+
+    // The storeroom: everything that hasn't been collected
+    sign(&mut r, 71 * 16, 26 * 16 + 8, "STOREROOM", 1, [70, 64, 60, 255], GOLD, CREAM);
+    shelf(&mut r, 65, 30, 13, OAK, Goods::Boxes, 5);
+    shelf(&mut r, 65, 36, 13, OAK, Goods::Vases, 9);
+    knight(&mut r, 75, 41, TEAL);
+    for (x, y) in [(66, 41), (69, 41), (66, 45), (70, 45), (74, 46)] {
+        crate_barrel_stack(&mut r, x, y);
     }
     r
 }

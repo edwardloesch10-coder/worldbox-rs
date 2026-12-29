@@ -8,7 +8,7 @@
 
 use super::bar::{self, plain, Order, ROOM};
 use super::car_art::Shape;
-use crate::world::{TileKind, Unit, World};
+use crate::world::{Unit, World};
 
 /// The dealership's name in the town plan.
 pub const SHOP: &str = "Car Dealership";
@@ -66,9 +66,7 @@ pub struct Ride {
     pub kind: &'static str,
     /// In coins.
     pub price: i64,
-    /// How many times faster than walking it goes on a road.
-    pub speed: f32,
-    /// Whether it goes as well off the road as on it.
+    /// Whether it goes off the road as readily as on it.
     pub rough: bool,
     pub note: &'static str,
     pub shape: Shape,
@@ -78,8 +76,8 @@ pub struct Ride {
 }
 
 #[allow(clippy::too_many_arguments)]
-const fn ride(kind: &'static str, shape: Shape, name: &'static str, price: i64, speed: f32, rough: bool, paint: [u8; 3], trim: [u8; 3], note: &'static str) -> Ride {
-    Ride { name, kind, price, speed, rough, note, shape, paint, trim }
+const fn ride(kind: &'static str, shape: Shape, name: &'static str, price: i64, rough: bool, paint: [u8; 3], trim: [u8; 3], note: &'static str) -> Ride {
+    Ride { name, kind, price, rough, note, shape, paint, trim }
 }
 
 const CHEAP: &str = "Runabouts";
@@ -87,18 +85,18 @@ const WORK: &str = "Trucks and vans";
 const FANCY: &str = "Something special";
 
 pub const STOCK: [Ride; 12] = [
-    ride(CHEAP, Shape::Beater, "Rusty Beater", 75, 1.7, false, [150, 96, 62], [96, 128, 132], "Two hundred thousand miles of pure potential."),
-    ride(CHEAP, Shape::Cart, "Golf Cart", 120, 1.5, false, [238, 240, 232], [70, 150, 92], "Street legal, says Dave. Says only Dave."),
-    ride(CHEAP, Shape::Hatch, "Lemon Hatchback", 250, 2.1, false, [246, 206, 62], [40, 42, 50], "It's the colour that's called Lemon. Mostly."),
-    ride(CHEAP, Shape::Sedan, "Highway Sedan", 700, 2.6, false, [58, 104, 176], [214, 222, 232], "One careful owner, and Dave's cousin."),
-    ride(WORK, Shape::Pickup, "Timber Pickup", 900, 2.3, true, [188, 52, 44], [240, 232, 214], "Hauls wood, hay, and friends who are moving."),
-    ride(WORK, Shape::Wagon, "Coast Wagon", 1_200, 2.4, false, [92, 158, 160], [168, 112, 62], "Real wood on the sides. Do not park near beavers."),
-    ride(WORK, Shape::Van, "Camper Van", 1_800, 2.0, false, [240, 148, 72], [250, 242, 222], "Sleeps four, or one with a surfboard."),
-    ride(WORK, Shape::Jeep, "Backwoods 4x4", 3_200, 2.6, true, [92, 116, 66], [44, 46, 44], "Roads are just a suggestion."),
-    ride(WORK, Shape::Rig, "Logging Big Rig", 5_500, 2.2, false, [44, 92, 82], [214, 176, 72], "Comes with the logs. Nobody's asked whose."),
-    ride(FANCY, Shape::Convertible, "Vineyard Convertible", 4_000, 3.0, false, [122, 28, 58], [236, 214, 178], "Pairs well with sunsets and a headscarf."),
-    ride(FANCY, Shape::Muscle, "Redwood Muscle", 8_000, 3.4, false, [176, 44, 32], [250, 244, 230], "You'll hear it a town before you see it."),
-    ride(FANCY, Shape::Roadster, "Golden Bear Roadster", 25_000, 4.0, false, [232, 178, 50], [40, 30, 34], "The cup holders are also gold. Dave cried a little."),
+    ride(CHEAP, Shape::Beater, "Rusty Beater", 75, false, [150, 96, 62], [96, 128, 132], "Two hundred thousand miles of pure potential."),
+    ride(CHEAP, Shape::Cart, "Golf Cart", 120, false, [238, 240, 232], [70, 150, 92], "Street legal, says Dave. Says only Dave."),
+    ride(CHEAP, Shape::Hatch, "Lemon Hatchback", 250, false, [246, 206, 62], [40, 42, 50], "It's the colour that's called Lemon. Mostly."),
+    ride(CHEAP, Shape::Sedan, "Highway Sedan", 700, false, [58, 104, 176], [214, 222, 232], "One careful owner, and Dave's cousin."),
+    ride(WORK, Shape::Pickup, "Timber Pickup", 900, true, [188, 52, 44], [240, 232, 214], "Hauls wood, hay, and friends who are moving."),
+    ride(WORK, Shape::Wagon, "Coast Wagon", 1_200, false, [92, 158, 160], [168, 112, 62], "Real wood on the sides. Do not park near beavers."),
+    ride(WORK, Shape::Van, "Camper Van", 1_800, false, [240, 148, 72], [250, 242, 222], "Sleeps four, or one with a surfboard."),
+    ride(WORK, Shape::Jeep, "Backwoods 4x4", 3_200, true, [92, 116, 66], [44, 46, 44], "Roads are just a suggestion."),
+    ride(WORK, Shape::Rig, "Logging Big Rig", 5_500, false, [44, 92, 82], [214, 176, 72], "Comes with the logs. Nobody's asked whose."),
+    ride(FANCY, Shape::Convertible, "Vineyard Convertible", 4_000, false, [122, 28, 58], [236, 214, 178], "Pairs well with sunsets and a headscarf."),
+    ride(FANCY, Shape::Muscle, "Redwood Muscle", 8_000, false, [176, 44, 32], [250, 244, 230], "You'll hear it a town before you see it."),
+    ride(FANCY, Shape::Roadster, "Golden Bear Roadster", 25_000, false, [232, 178, 50], [40, 30, 34], "The cup holders are also gold. Dave cried a little."),
 ];
 
 // ── Whose is whose ──────────────────────────────────────────────────────────────────────────
@@ -120,16 +118,6 @@ pub fn driving(u: &Unit) -> Option<usize> {
 /// Whether they're on the road in it this minute.
 pub fn at_the_wheel(u: &Unit) -> Option<usize> {
     driving(u).filter(|_| u.inside_home.is_none() && !u.is_out())
-}
-
-/// How many times faster than on foot they go over this ground.
-pub fn pace(u: &Unit, on: TileKind) -> f32 {
-    match at_the_wheel(u) {
-        None => 1.0,
-        Some(i) if matches!(on, TileKind::Road | TileKind::Path) => STOCK[i].speed,
-        Some(i) if STOCK[i].rough => STOCK[i].speed * 0.9,
-        Some(i) => (STOCK[i].speed * 0.5).max(1.0),
-    }
 }
 
 /// The cars in the customers' bays: whose, and which (as many as there are bays for).
@@ -386,9 +374,9 @@ pub fn buy(world: &mut World, unit_id: u32, text: &str, gold: i64, now: i64) -> 
     if r.price > gold {
         return Err(format!("The {} costs {} coins, and {} has {}.", r.name, r.price, name, gold));
     }
+    go(world, unit_id, now)?;
     // (Whatever they came in goes in its bay.)
     world.units[ui].driving = 0;
-    go(world, unit_id, now)?;
     world.units[ui].cars |= 1 << idx;
     let patter = ["Pleasure doing business! Tell your friends.", "She's all yours. No refunds!", "You just made me FIVE-time best seller.", "I knew it the minute you walked in. That's your car."];
     let line = format!("{}, {} coins. {}", r.name, r.price, bar::picked(world, &patter));
@@ -414,8 +402,8 @@ pub fn sell(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<Ord
         let all: Vec<&str> = owned(u).into_iter().map(|i| STOCK[i].name).collect();
         return Err(format!("{} has {} cars ({}). Say which to sell.", name, all.len(), all.join(", ")));
     }
-    world.units[ui].driving = 0;
     go(world, unit_id, now)?;
+    world.units[ui].driving = 0;
     world.units[ui].cars &= !(1 << idx);
     let (r, paid) = (STOCK[idx], gives(&STOCK[idx]));
     let patter = ["I'm robbing myself here.", "I'll find her a good home. For double.", "Shake on it!", "Come back when you're ready to upgrade."];
@@ -568,7 +556,7 @@ mod tests {
         assert!(asks_for("buy a car") && asks_for("get me the roadster") && !asks_for("go to the car dealership") && !asks_for("buy a trucker cap"));
         for r in &STOCK {
             assert_eq!(named_in(r.name).map(|i| STOCK[i].name), Some(r.name));
-            assert!(r.note.len() < 60 && r.speed >= 1.5 && gives(r) * 2 <= r.price + 1);
+            assert!(r.note.len() < 60 && gives(r) * 2 <= r.price + 1);
         }
         for (called, name) in CALLED {
             assert_eq!(named_in(called).map(|i| STOCK[i].name), Some(name), "{called}");

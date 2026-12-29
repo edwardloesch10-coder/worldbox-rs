@@ -397,7 +397,7 @@ pub fn bar_at(world: &World) -> Option<(usize, usize)> {
 }
 
 /// Where a building is, by its name in the town plan.
-pub(super) fn place_of(world: &World, name: &str) -> Option<(usize, usize)> {
+pub(crate) fn place_of(world: &World, name: &str) -> Option<(usize, usize)> {
     world.custom_structures.iter().find(|s| s.name == name).map(|s| (s.x, s.y))
 }
 
@@ -546,6 +546,10 @@ pub(super) fn go_to(world: &mut World, unit_id: u32, shop: &str, now: i64) -> Re
     if world.units[ui].inside_home == Some((x, y)) {
         return Ok(format!("{} is at the {}.", name, shop));
     }
+    // (Somebody's own character gets there on foot, or by car: whoever asked sees to that.)
+    if world.units[ui].own_mind {
+        return Err(super::travel::not_there(shop));
+    }
     if !world.enter_home(unit_id, x, y) {
         return Err(format!("The {} is shut.", shop));
     }
@@ -553,7 +557,7 @@ pub(super) fn go_to(world: &mut World, unit_id: u32, shop: &str, now: i64) -> Re
     Ok(format!("{} went into the {}.", name, shop))
 }
 
-/// Out of the bar, and into the nearest place that isn't it (people here are always indoors).
+/// Out of the bar, to its doorstep: where to from there is up to them.
 pub fn leave(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
     leave_shop(world, unit_id, BAR, now)
 }
@@ -562,23 +566,14 @@ pub fn leave(world: &mut World, unit_id: u32, now: i64) -> Result<String, String
 pub(super) fn leave_shop(world: &mut World, unit_id: u32, shop: &str, now: i64) -> Result<String, String> {
     let ui = awake(world, unit_id, now)?;
     let name = world.units[ui].name.clone();
-    let Some((bx, by)) = place_of(world, shop).filter(|&at| world.units[ui].inside_home == Some(at)) else {
+    if place_of(world, shop).is_none() || world.units[ui].inside_home != place_of(world, shop) {
         return Err(format!("{} isn't in the {}.", name, shop));
-    };
-    let next = world
-        .custom_structures
-        .iter()
-        .filter(|s| s.name != shop && world.interior_plane(s.x, s.y).is_some())
-        .min_by_key(|s| s.x.abs_diff(bx).pow(2) + s.y.abs_diff(by).pow(2))
-        .map(|s| (s.x, s.y, s.name.clone()));
+    }
     seats::get_down(world, ui);
-    let Some((x, y, place)) = next else {
-        world.exit_home(unit_id);
-        return Ok(format!("{} left the {}.", name, shop));
-    };
-    world.enter_home(unit_id, x, y);
-    world.units[ui].home_timer = u16::MAX;
-    Ok(format!("{} left the {} and went over to the {}.", name, shop, place.trim_start_matches("The ")))
+    let quiet = world.events.len();
+    world.exit_home(unit_id);
+    world.events.truncate(quiet);
+    Ok(format!("{} left the {} and is standing outside.", name, shop))
 }
 
 /// Takes a stool at the counter (`stool` from 0, or the nearest free one), going to the bar first
@@ -934,8 +929,14 @@ mod tests {
         // Then they wake, sober, and what they'd been told to do can happen.
         sched.step(&mut world, down.0 + OUT_SECS, 600);
         assert_eq!((state(unit(&world, guest)), unit(&world, guest).drinks), ("sober", 0));
-        sched.step(&mut world, down.0 + OUT_SECS + 1, 600);
         let store = world.custom_structures.iter().find(|s| s.name == "General Store").map(|s| (s.x, s.y));
+        for i in 0..900 {
+            sched.step(&mut world, down.0 + OUT_SECS + 1 + i / 10, 600);
+            world.tick();
+            world.tick();
+            // (On their own two feet.)
+            assert!(i > 20 || unit(&world, guest).inside_home != store);
+        }
         assert_eq!(unit(&world, guest).inside_home, store);
     }
 
@@ -1050,6 +1051,7 @@ mod tests {
         for minute in (0..1440u16).step_by(4) {
             sched.step(&mut world, NOW + minute as i64, minute);
             if minute == 720 {
+                world.enter_home(guest, bx, by);
                 sit(&mut world, guest, Some(0), NOW + 720).unwrap();
                 order(&mut world, guest, "stout", 1, false, 50, NOW + 720).unwrap();
             }

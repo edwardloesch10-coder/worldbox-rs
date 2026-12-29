@@ -6,6 +6,7 @@ use crate::agent::{
     resolve_action_target, ActionTarget, AgentAction, AgentActionKind, RoutineBlock,
 };
 use crate::rng::Rng;
+use crate::village::auction::{Due, House, Lot, Plan, Sale};
 use crate::world::{
     BlastEffect, BuildingKind, ChatMessage, CustomItem, CustomStructure, Dragon, DragonScale,
     DragonState, InteractionEvent, Inventory, ItemKind, ItemRarity, Kingdom, Race, TileKind,
@@ -15,7 +16,7 @@ use crate::world::{
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
 const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
-const SNAPSHOT_VERSION: u8 = 19;
+const SNAPSHOT_VERSION: u8 = 20;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -217,6 +218,8 @@ impl World {
             // v19: their cars, and the one they have out
             w.u16(u.cars);
             w.u8(u.driving);
+            // v20: whether they're somebody's own
+            w.u8(u.own_mind as u8);
         }
 
         // Dragons
@@ -377,6 +380,9 @@ impl World {
             w.str(&ix.text);
             w.str(&ix.gave_item);
         }
+
+        // v20: the Auction House
+        write_house(&mut w, &self.auction);
 
         let raw = w.into_bytes();
         let compressed = lzss_compress(&raw);
@@ -700,6 +706,7 @@ impl World {
                 }
             }
             let (cars, driving) = if ver >= 19 { (r.u16()?, r.u8()?) } else { (0, 0) };
+            let own_mind = ver >= 20 && r.u8()? != 0;
 
             units.push(Unit {
                 id,
@@ -734,6 +741,7 @@ impl World {
                 hold_ticks: 0,
                 chill_mode,
                 agent_controlled,
+                own_mind,
                 custom_items,
                 held_item_id,
                 worn,
@@ -1017,6 +1025,8 @@ impl World {
             Vec::new()
         };
 
+        let auction = if ver >= 20 { read_house(&mut r)? } else { Default::default() };
+
         let mut world = Self {
             width,
             height,
@@ -1046,9 +1056,13 @@ impl World {
             next_dragon_id,
             next_kingdom_id,
             next_custom_id,
+            auction,
             rng: Rng::from_state(rng_state),
         };
         world.sanitize_overlapping_buildings();
+        if ver < 20 {
+            crate::village::add_auction_house(&mut world);
+        }
         Ok((world, sim_speed))
     }
 
@@ -1875,6 +1889,111 @@ pub fn count_routine_work_minutes(
 
 struct BinWriter {
     buf: Vec<u8>,
+}
+
+fn write_item(w: &mut BinWriter, item: &CustomItem) {
+    w.u32(item.id);
+    w.str(&item.name);
+    w.str(&item.category);
+    w.str(&item.description);
+    w.u16(item.qty);
+    w.str(&item.art);
+    w.str(&item.hold_style);
+    let af_len = item.anim_frames.len().min(u8::MAX as usize);
+    w.u8(af_len as u8);
+    for f in item.anim_frames.iter().take(af_len) {
+        w.str(f);
+    }
+    w.u8(item.anim_fps);
+    w.str(&item.anim_motion);
+    w.u8(item.rarity.to_u8());
+}
+
+fn read_item(r: &mut BinReader) -> Result<CustomItem, String> {
+    let (id, name, category, description, qty) = (r.u32()?, r.str()?, r.str()?, r.str()?, r.u16()?);
+    let (art, hold_style) = (r.str()?, r.str()?);
+    let anim_frames = (0..r.u8()?).map(|_| r.str()).collect::<Result<_, _>>()?;
+    let (anim_fps, anim_motion, rarity) = (r.u8()?, r.str()?, ItemRarity::from_u8(r.u8()?));
+    Ok(CustomItem { id, name, category, description, qty, art, hold_style, anim_frames, anim_fps, anim_motion, rarity })
+}
+
+/// The Auction House: what's up, what it owes and what it's sold.
+fn write_house(w: &mut BinWriter, h: &House) {
+    w.u32(h.next_id);
+    w.u64(h.restock_at as u64);
+    w.u16(h.lots.len() as u16);
+    for l in &h.lots {
+        w.u32(l.id);
+        write_item(w, &l.item);
+        for s in [&l.seller, &l.seller_name, &l.bidder, &l.bidder_name] {
+            w.str(s);
+        }
+        for n in [l.start, l.top, l.listed, l.ends] {
+            w.u64(n as u64);
+        }
+        w.u16(l.bids);
+        w.u8(l.plan.len().min(u8::MAX as usize) as u8);
+        for p in l.plan.iter().take(u8::MAX as usize) {
+            w.u64(p.at as u64);
+            w.u8(p.who);
+            w.u64(p.limit as u64);
+        }
+    }
+    w.u16(h.dues.len().min(u16::MAX as usize) as u16);
+    for d in h.dues.iter().take(u16::MAX as usize) {
+        w.str(&d.who);
+        w.u64(d.coins as u64);
+        w.str(&d.note);
+        w.u8(d.item.is_some() as u8);
+        if let Some(it) = &d.item {
+            write_item(w, it);
+        }
+    }
+    w.u8(h.sales.len().min(u8::MAX as usize) as u8);
+    for s in h.sales.iter().take(u8::MAX as usize) {
+        for t in [&s.what, &s.seller_name, &s.buyer_name] {
+            w.str(t);
+        }
+        w.u64(s.price as u64);
+        w.u64(s.at as u64);
+    }
+}
+
+fn read_house(r: &mut BinReader) -> Result<House, String> {
+    let mut h = House { next_id: r.u32()?, restock_at: r.u64()? as i64, ..Default::default() };
+    for _ in 0..r.u16()? {
+        let (id, item) = (r.u32()?, read_item(r)?);
+        let (seller, seller_name, bidder, bidder_name) = (r.str()?, r.str()?, r.str()?, r.str()?);
+        let (start, top, listed, ends) = (r.u64()? as i64, r.u64()? as i64, r.u64()? as i64, r.u64()? as i64);
+        let bids = r.u16()?;
+        let plan = (0..r.u8()?).map(|_| Ok(Plan { at: r.u64()? as i64, who: r.u8()?, limit: r.u64()? as i64 })).collect::<Result<_, String>>()?;
+        h.lots.push(Lot { id, item, seller, seller_name, start, top, bidder, bidder_name, bids, listed, ends, plan });
+    }
+    for _ in 0..r.u16()? {
+        let (who, coins, note) = (r.str()?, r.u64()? as i64, r.str()?);
+        let item = if r.u8()? != 0 { Some(read_item(r)?) } else { None };
+        h.dues.push(Due { who, coins, item, note });
+    }
+    for _ in 0..r.u8()? {
+        let (what, seller_name, buyer_name) = (r.str()?, r.str()?, r.str()?);
+        h.sales.push(Sale { what, seller_name, buyer_name, price: r.u64()? as i64, at: r.u64()? as i64 });
+    }
+    Ok(h)
+}
+
+impl World {
+    /// Just the Auction House out of a world, to keep apart from the rest of it.
+    pub fn auction_bytes(&self) -> Vec<u8> {
+        let mut w = BinWriter::new();
+        write_house(&mut w, &self.auction);
+        w.into_bytes()
+    }
+
+    /// Puts back what [`Self::auction_bytes`] took down.
+    pub fn set_auction_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.auction = read_house(&mut BinReader::new(bytes))?;
+        Ok(())
+    }
 }
 
 impl BinWriter {

@@ -269,7 +269,7 @@ pub fn active_quest_brief(rec: &CharacterRecord) -> Value {
                 _ => None,
             };
             json!({ "title": q.title, "goal": q.detail, "place": place,
-                "note": "Your player picked this quest and is following it on screen. Work towards it when you have nothing else to do." })
+                "note": "Your player picked this quest and is following it on screen. Whether and when to work on it, and which way to go, is for you to decide." })
         }
         None => Value::Null,
     }
@@ -437,7 +437,8 @@ pub fn sheet_view(rec: &CharacterRecord, unit: Option<&Unit>, ai_connected: bool
             "max_hp": u.max_hp.round(),
             "attack": ((race.base_atk() + worldbox_core::village::gun_shop::attack_of(u)) as f64 * 10.0).round() / 10.0,
             "defence_pct": ((1.0 - u.damage_multiplier() as f64) * 100.0).round(),
-            "speed": (u.move_speed() as f64 * 100.0).round() / 100.0,
+            // (On foot or by car: it's all one.)
+            "speed": (worldbox_core::village::travel::PACE as f64 * 100.0).round() / 100.0,
             "kills": u.kills,
             "age": u.age_years(),
             "traits": u.traits.summary(),

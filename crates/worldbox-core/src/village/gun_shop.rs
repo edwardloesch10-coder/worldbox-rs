@@ -1043,7 +1043,7 @@ pub fn go(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
     Ok(text)
 }
 
-/// Out of the shop, and into the nearest place that isn't it.
+/// Out of the shop, to its doorstep.
 pub fn leave(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
     bar::leave_shop(world, unit_id, SHOP, now)
 }
@@ -1085,8 +1085,8 @@ pub fn buy(world: &mut World, unit_id: u32, text: &str, gold: i64, now: i64) -> 
     if g.price > gold {
         return Err(format!("{} costs {} coins, and {} has {}.", the(g.name), g.price, name, gold));
     }
-    pack(world, ui, idx)?;
     go(world, unit_id, now)?;
+    pack(world, ui, idx)?;
     serve(world, ui);
     let patter = if g.slot == Slot::Hand {
         ["She's a beaut.", "Point that end away from me.", "Now that's freedom, friend.", "Treat her right."]
@@ -1185,10 +1185,9 @@ fn the(name: &str) -> String {
     format!("The {}", name)
 }
 
-/// Puts one of the things for sale in their inventory, not held or worn.
-pub fn pack(world: &mut World, ui: usize, idx: usize) -> Result<u32, String> {
+/// One of the things for sale, as it is in somebody's inventory (but for its number).
+pub fn item(idx: usize) -> CustomItem {
     let g = STOCK[idx];
-    let held = world.units[ui].held_item_id;
     let does = if g.slot == Slot::Hand { format!("+{} attack", g.attack) } else { format!("+{}% defence", g.guard) };
     let (category, hold) = match g.slot {
         Slot::Hand => ("weapon", "tool"),
@@ -1196,19 +1195,38 @@ pub fn pack(world: &mut World, ui: usize, idx: usize) -> Result<u32, String> {
         Slot::Head => ("armor", "wear_hat"),
         Slot::Shield => ("armor", "shield"),
     };
+    CustomItem {
+        id: 0,
+        name: crate::world::format_item_name_with_rarity(g.name, category, hold, g.rarity),
+        category: category.to_string(),
+        description: format!("{}. {}", does, g.note),
+        qty: 1,
+        art: gear_art(idx).to_string(),
+        hold_style: hold.to_string(),
+        anim_frames: Vec::new(),
+        anim_fps: 0,
+        anim_motion: "none".to_string(),
+        rarity: g.rarity,
+    }
+}
+
+/// Puts one of the things for sale in their inventory, not held or worn.
+pub fn pack(world: &mut World, ui: usize, idx: usize) -> Result<u32, String> {
+    let held = world.units[ui].held_item_id;
+    let it = item(idx);
     let id = world.give_custom_item_with_rarity(
         ui,
-        g.name.to_string(),
-        category.to_string(),
-        format!("{}. {}", does, g.note),
+        STOCK[idx].name.to_string(),
+        it.category,
+        it.description,
         1,
-        gear_art(idx).to_string(),
-        hold.to_string(),
+        it.art,
+        it.hold_style,
         false,
         Vec::new(),
         0,
         "none".to_string(),
-        Some(g.rarity),
+        Some(it.rarity),
     )?;
     world.units[ui].held_item_id = held;
     Ok(id)
@@ -1340,8 +1358,10 @@ mod tests {
         for minute in (0..1440u16).step_by(4) {
             sched.step(&mut world, NOW + minute as i64, minute);
             if minute == 720 {
+                let why = buy(&mut world, guest, "Trail Knife", 50, NOW + 720).unwrap_err();
+                assert_eq!(crate::village::travel::wanted_at(&why), Some(SHOP), "they've to go there first");
+                world.enter_home(guest, sx, sy);
                 buy(&mut world, guest, "Trail Knife", 50, NOW + 720).unwrap();
-                assert!(in_shop(&world, unit(&world, guest)), "buying takes them there");
             }
             for t in 0..20 {
                 world.tick();

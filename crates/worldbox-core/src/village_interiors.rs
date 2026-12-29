@@ -26,7 +26,7 @@ mod town_homes;
 mod town_shops;
 
 pub use rooms_downtown::{bar_front, gun_front};
-pub use town_shops::{bank_front, car_front};
+pub use town_shops::{auction_front, bank_front, car_front, grocer_front};
 pub use canvas::{INTERIOR_H, INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W};
 
 fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
@@ -36,6 +36,7 @@ fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
         "loggers bar" | "bar" => town_shops::build_loggers_bar(render_pixels),
         "antique shop" | "antiques" => town_shops::build_antique_shop(render_pixels),
         "car dealership" | "dealership" => town_shops::build_car_dealership(render_pixels),
+        "auction house" => town_shops::build_auction_house(render_pixels),
         "gun shop" | "gun store" | "gunsmith" => rooms_downtown::build_gun_shop(render_pixels),
         "pioneer bank" | "bank" => town_shops::build_pioneer_bank(render_pixels),
         "library & studio" | "library" => town_civic::build_library_studio(render_pixels),
@@ -108,6 +109,7 @@ fn canonical_key(name: &str) -> &'static str {
         "loggers bar" | "bar" => "loggers bar",
         "antique shop" | "antiques" => "antique shop",
         "car dealership" | "dealership" => "car dealership",
+        "auction house" => "auction house",
         "gun shop" | "gun store" | "gunsmith" => "gun shop",
         "pioneer bank" | "bank" => "pioneer bank",
         "library & studio" | "library" => "library & studio",
@@ -233,7 +235,8 @@ fn seats_in(drawn: &[(&'static str, isize, isize)], plane: &PlaneGrid) -> Vec<Ro
 fn fitted(name: &str) -> Option<&'static (PlaneGrid, Vec<RoomSeat>)> {
     static ROOMS: OnceLock<HashMap<&'static str, (PlaneGrid, Vec<RoomSeat>)>> = OnceLock::new();
     let map = ROOMS.get_or_init(|| {
-        const KEYS: [&str; 59] = [
+        const KEYS: [&str; 60] = [
+            "auction house",
             "redwood coffee",
             "general store",
             "loggers bar",
@@ -321,6 +324,7 @@ pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)]
         "loggers bar" => &town_shops::LOGGERS_BAR_SPOTS,
         "antique shop" => &town_shops::ANTIQUE_SHOP_SPOTS,
         "car dealership" => &town_shops::CAR_DEALERSHIP_SPOTS,
+        "auction house" => &town_shops::AUCTION_HOUSE_SPOTS,
         "gun shop" => &rooms_downtown::GUN_SHOP_SPOTS,
         "pioneer bank" => &town_shops::PIONEER_BANK_SPOTS,
         "library & studio" => &town_civic::LIBRARY_SPOTS,
@@ -444,6 +448,7 @@ mod tests {
             "Yellow Cottage",
             "Ranch House",
             "Old Trailer",
+            "Auction House",
             "Deadfall Sawmill",
             "Sawdust Burner",
             "Company Store",

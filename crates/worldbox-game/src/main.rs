@@ -8,6 +8,7 @@ mod critters;
 mod dragons;
 mod input;
 mod local;
+mod lots;
 mod camp;
 mod camp_left;
 mod summer_camp;
@@ -110,8 +111,8 @@ pub struct SandboxRes {
     pub pending_camera_focus: bool,
     pub pending_camera_cmd: Option<CameraCommand>,
     pub pending_focus_unit: Option<String>,
-    /// Somebody the camera's going along with, till it's moved by hand.
-    pub following: Option<input::Following>,
+    /// Somebody the camera's locked onto: it goes along with them whenever they move.
+    pub lock: Option<input::Lock>,
     /// Point the camera here (world units), for the page's quest Find button.
     pub pending_focus_tile: Option<Vec2>,
     /// After taking a way off the map: where to meet you in the other world (`"<area>|town"` or
@@ -170,7 +171,7 @@ impl Default for SandboxRes {
             pending_camera_focus: true,
             pending_camera_cmd: None,
             pending_focus_unit: None,
-            following: None,
+            lock: None,
             pending_focus_tile: None,
             pending_arrival: None,
             left_drag_origin: None,
@@ -204,6 +205,7 @@ fn main() {
         .init_resource::<coast::CoastScene>()
         .init_resource::<barroom::Counters>()
         .init_resource::<cars::Cars>()
+        .init_resource::<lots::Lots>()
         .init_resource::<summer_camp::SummerScene>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<night::NightSky>()
@@ -281,7 +283,7 @@ fn main() {
                     (
                         nephilim::sync_crater,
                         camp::sync_camp,
-                        barroom::sync_counters,
+                        (barroom::sync_counters, lots::sync_lots).chain(),
                         casino::sync_casino,
                         ski::sync_ski,
                         ski::paint_mountain,

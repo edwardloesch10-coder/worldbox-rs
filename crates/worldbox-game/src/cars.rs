@@ -55,7 +55,7 @@ fn seen(heading: Vec2, was: (View, bool)) -> (View, bool) {
     }
 }
 
-fn label(parent: &mut ChildBuilder, name: &str, y: f32) {
+pub fn label(parent: &mut ChildBuilder, name: &str, y: f32) {
     let wide = (name.chars().count().clamp(2, 16) as f32 * 4.4 + 6.0).max(20.0);
     parent.spawn((Sprite { color: Color::srgba(0.11, 0.12, 0.15, 0.82), custom_size: Some(Vec2::new(wide, 9.5)), ..default() }, Transform::from_xyz(0.0, y, 0.07)));
     parent.spawn((

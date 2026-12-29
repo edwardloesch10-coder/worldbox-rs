@@ -308,9 +308,11 @@
             if (dragged) return;
             if (mine && mine.world !== id && typeof host.__wbTravelTo === "function") {
               const name = isTown ? "Town" : spot.camp || spot.name;
-              const send = [`Take ${mine.name} there`, () => host.__wbTravelTo(spot.slug || "town", isTown ? "town" : spot.camp || spot.name)];
+              const send = [`Send ${mine.name} there`, () => host.__wbTravelTo(spot.slug || "town", isTown ? "town" : spot.camp || spot.name)];
               const drive = mine.car ? [[`Drive the ${mine.car} there`, () => host.__wbTravelTo(spot.slug || "town", isTown ? "town" : spot.camp || spot.name, mine.car)]] : [];
-              offer(e, name, walkIn ? `${oneWay} That's how ${mine.name} will go.` : "", walkIn || id === here ? [send, ...drive] : [send, ...drive, ["Just look", look]]);
+              const teleport = [`Teleport ${mine.name} there`, () => host.__wbTravelTo(spot.slug || "town", isTown ? "town" : spot.camp || spot.name, null, true)];
+              const ways = [send, ...drive, teleport];
+              offer(e, name, walkIn ? `${oneWay} That's how ${mine.name} will go.` : "", walkIn || id === here ? ways : [...ways, ["Just look", look]]);
               return;
             }
             look();

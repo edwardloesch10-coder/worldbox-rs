@@ -1,4 +1,4 @@
-//! The Classic Village's townsfolk: fifteen people who live in the town, each in a place of
+//! The Classic Village's townsfolk: seventeen people who live in the town, each in a place of
 //! their own (the bar, the gun shop, the bank, the school, a house...), with a look of their own and a
 //! handful of things they like to say.
 //!
@@ -46,7 +46,7 @@ pub struct Resident {
     pub to: &'static [(&'static str, &'static str)],
 }
 
-pub const RESIDENTS: [Resident; 15] = [
+pub const RESIDENTS: [Resident; 17] = [
     Resident {
         name: "Rhonda",
         home: "Elementary School",
@@ -390,6 +390,46 @@ pub const RESIDENTS: [Resident; 15] = [
             ("Dave", "Dave, I can't take a car with no engine as collateral."),
         ],
     },
+    Resident {
+        name: "Grocer Gwen",
+        home: "General Store",
+        bio: "Keeps the General Store, and the only decent tomatoes in town. Up before the baker. Remembers what everybody bought last week, and has thoughts about it.",
+        personality: "Brisk, kind and nosy. Calls everyone love. Judges people by their shopping, out loud, and always slips a little extra in the bag.",
+        wakes: "06:30",
+        sleeps: "21:30",
+        lines: &[
+            "Fresh in this morning! Well. Fresh in this week.",
+            "You can squeeze it or you can buy it. Not one and then the other.",
+            "Somebody's been at the grapes again.",
+            "That ham's been hanging there since spring, and it's only getting better.",
+            "I don't gossip. I just listen very carefully.",
+            "Mind the wet floor, love.",
+        ],
+        to: &[
+            (VISITOR, "Hello, love! You look like you haven't eaten a vegetable in a week."),
+            (VISITOR, "Pie's nine coins, and I won't hear a word against it."),
+        ],
+    },
+    Resident {
+        name: "Auctioneer Abe",
+        home: "Auction House",
+        bio: "Runs the Auction House, and talks faster than most people think. Once sold a man his own hat. The house keeps fifteen percent, and Abe keeps the gavel.",
+        personality: "Rapid, theatrical and scrupulously fair. Treats a rusty spoon like the crown jewels. Can spot a raised eyebrow at the back of a dark room.",
+        wakes: "07:00",
+        sleeps: "23:00",
+        lines: &[
+            "Do I hear ten? Ten! Do I hear eleven?",
+            "Going once, going twice... no? Shame. Lovely piece.",
+            "Fifteen percent to the house, and worth every coin.",
+            "If you scratch your nose in here, you've bought a wardrobe.",
+            "Everything's worth something to somebody. That's the whole business.",
+            "I sold a man his own hat once. He was delighted with it.",
+        ],
+        to: &[
+            (VISITOR, "Step up, step up! Buying or selling today?"),
+            (VISITOR, "Got something in the attic? I'll find it a good home, for fifteen percent."),
+        ],
+    },
 ];
 
 /// Index of the resident with this name, if any.
@@ -477,6 +517,8 @@ pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usiz
         super::gun_shop::KEEPER => super::gun_shop::mind_the_shop,
         super::bank::KEEPER => super::bank::mind_the_bank,
         super::car_lot::KEEPER => super::car_lot::mind_the_lot,
+        super::grocer::KEEPER => super::grocer::mind_the_store,
+        super::auction::KEEPER => super::auction::mind_the_house,
         _ => return Some((hx, hy)),
     };
     if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
@@ -720,6 +762,8 @@ mod tests {
             ("Robert", "Old Trailer"),
             ("Pastor Pete", "Community Church"),
             ("Banker Bill", "Pioneer Bank"),
+            ("Grocer Gwen", "General Store"),
+            ("Auctioneer Abe", "Auction House"),
         ] {
             assert_eq!(in_place(place), [name]);
         }
@@ -739,7 +783,7 @@ mod tests {
             world.tick();
             for (i, &uid) in ids.iter().enumerate() {
                 let u = world.units.iter().find(|u| u.id == uid).unwrap();
-                if ["Larry", "Hillbilly Harry", "Banker Bill"].contains(&RESIDENTS[i].name) {
+                if ["Larry", "Hillbilly Harry", "Banker Bill", "Grocer Gwen", "Auctioneer Abe"].contains(&RESIDENTS[i].name) {
                     continue; // They have a counter to stand behind.
                 }
                 let (hx, hy) = home_building(&world, i).unwrap();

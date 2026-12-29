@@ -1493,6 +1493,9 @@ pub struct Unit {
     pub hold_ticks: u16,
     pub chill_mode: bool,
     pub agent_controlled: bool,
+    /// Somebody's own character: they go where they've decided to and nowhere else, and get about at
+    /// `village::travel::PACE`, on foot or by car.
+    pub own_mind: bool,
     pub custom_items: Vec<CustomItem>,
     pub held_item_id: Option<u32>,
     /// What they have on out of `custom_items` (ids, 0 for nothing): on the body, on the head, and
@@ -2010,6 +2013,8 @@ pub struct World {
     pub(crate) next_dragon_id: u32,
     pub(crate) next_kingdom_id: u32,
     pub(crate) next_custom_id: u32,
+    /// What's up at the Auction House, and what it owes people (`village::auction`).
+    pub auction: crate::village::auction::House,
     pub(crate) rng: Rng,
 }
 
@@ -2189,6 +2194,7 @@ impl World {
             next_dragon_id: 1,
             next_kingdom_id: 1,
             next_custom_id: 1,
+            auction: Default::default(),
             rng,
         };
 
@@ -3224,6 +3230,7 @@ impl World {
             hold_ticks: 0,
             chill_mode: false,
             agent_controlled: false,
+            own_mind: false,
             custom_items: Vec::new(),
             held_item_id: None,
             worn: [0; 3],
@@ -3372,6 +3379,10 @@ impl World {
         let rarity = fixed_rarity.unwrap_or_else(|| ItemRarity::roll(&mut self.rng));
         let final_name =
             format_item_name_with_rarity(&clean_name, &clean_cat, &clean_hold, rarity);
+        // (Things with a price in town aren't to be made out of nothing: they can be auctioned.)
+        if fixed_rarity.is_none() && crate::village::auction::has_a_price(&clean_name) && crate::village::auction::shop_at(self).is_some() {
+            return Err(format!("'{}' is something that's sold in town: buy one there, or give yours a name of its own.", clean_name));
+        }
         if fixed_rarity.is_none()
             && crate::village::gun_shop::is_his(&final_name)
             && crate::village::gun_shop::shop_at(self).is_some()
@@ -5167,8 +5178,12 @@ impl World {
             u.home_target_x = tx;
             u.home_target_y = ty;
             // Agent-controlled characters stay inside until commanded to exit (u16::MAX = no auto-evict)
-            u.home_timer = if u.agent_controlled { u16::MAX } else { 260 };
+            u.home_timer = if u.agent_controlled || u.own_mind { u16::MAX } else { 260 };
             u.home_activity = act;
+            // (In at the door, and where to from there is up to them.)
+            if u.own_mind {
+                (u.home_target_x, u.home_target_y, u.home_activity) = (start_rx, start_ry, crate::village::indoors::STANDING);
+            }
             entered_name = Some(u.name.clone());
         }
         if let Some(name) = entered_name {
@@ -6362,7 +6377,7 @@ impl World {
                 self.units[i].attack_flash -= 1;
             }
 
-            // Old age check (unless Immortal)
+            // Old age check (unless Immortal, or somebody's own character)
             let max_age_years = match race {
                 Race::Elf => 140,
                 Race::Dwarf => 110,
@@ -6370,6 +6385,7 @@ impl World {
                 Race::Orc => 65,
             };
             if !self.units[i].traits.has(Traits::IMMORTAL)
+                && !self.units[i].own_mind
                 && self.units[i].age_years() > max_age_years
                 && self.rng.chance(0.008)
             {
@@ -6433,6 +6449,16 @@ impl World {
                         continue;
                     }
 
+                    // And Gwen the groceries, and Abe the auctions.
+                    if crate::village::grocer::keeps_shop(self, &self.units[i]) {
+                        crate::village::grocer::step_keeper(self, i);
+                        continue;
+                    }
+                    if crate::village::auction::keeps_shop(self, &self.units[i]) {
+                        crate::village::auction::step_keeper(self, i);
+                        continue;
+                    }
+
                     let room_plane = self.interior_plane(hx, hy);
                     // A saved spot can have furniture on it since the room was last redone.
                     if let Some(ref plane) = room_plane {
@@ -6445,6 +6471,10 @@ impl World {
                         }
                     }
                     let spots: &'static [(f32, f32, &'static str)] = self.home_spots_for(hx, hy);
+                    let own = self.units[i].own_mind;
+                    if own {
+                        self.units[i].home_timer = u16::MAX;
+                    }
                     let (x_lo, x_hi, y_lo, y_hi) = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
                         (0.03, 0.97, 0.05, 0.96)
                     } else {
@@ -6455,7 +6485,7 @@ impl World {
                     let rdist = (rdx * rdx + rdy * rdy).sqrt();
                     if rdist > 0.01 {
                         let max_step = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
-                            0.0085
+                            if own { 0.0045 } else { 0.0085 }
                         } else {
                             0.026
                         };
@@ -6463,12 +6493,19 @@ impl World {
                         let nx = (self.units[i].home_room_x + rdx / rdist * step).clamp(x_lo, x_hi);
                         let ny = (self.units[i].home_room_y + rdy / rdist * step).clamp(y_lo, y_hi);
                         if let Some(ref plane) = room_plane {
-                            if plane.is_ground_norm(nx, ny) {
+                            // (Somebody walking where they've chosen to gets there: the short way if
+                            // there's nothing between, and otherwise round it.)
+                            let (ax, ay) = (self.units[i].home_room_x, self.units[i].home_room_y);
+                            let round = own && !(1..=(rdist / 0.0008) as usize).all(|k| {
+                                let t = k as f32 * 0.0008 / rdist;
+                                plane.is_ground_norm(ax + rdx * t, ay + rdy * t)
+                            });
+                            if !round && plane.is_ground_norm(nx, ny) {
                                 self.units[i].home_room_x = nx;
                                 self.units[i].home_room_y = ny;
-                            } else if plane.is_ground_norm(nx, self.units[i].home_room_y) {
+                            } else if !round && plane.is_ground_norm(nx, self.units[i].home_room_y) {
                                 self.units[i].home_room_x = nx;
-                            } else if plane.is_ground_norm(self.units[i].home_room_x, ny) {
+                            } else if !round && plane.is_ground_norm(self.units[i].home_room_x, ny) {
                                 self.units[i].home_room_y = ny;
                             } else {
                                 // Route smoothly around interior partition walls & furniture via BFS
@@ -6492,6 +6529,10 @@ impl World {
                                         self.units[i].home_room_x = bwx.clamp(x_lo, x_hi);
                                         self.units[i].home_room_y = bwy.clamp(y_lo, y_hi);
                                     }
+                                } else if own {
+                                    // No way there: they stay where they are.
+                                    let u = &mut self.units[i];
+                                    (u.home_target_x, u.home_target_y, u.home_activity) = (u.home_room_x, u.home_room_y, crate::village::indoors::STANDING);
                                 } else {
                                     // Unreachable spot — pick a new Ground target inside this building
                                     let sidx = self.rng.range_usize(spots.len());
@@ -6506,7 +6547,8 @@ impl World {
                             self.units[i].home_room_x = nx;
                             self.units[i].home_room_y = ny;
                         }
-                    } else if self.units[i].home_timer > 25
+                    } else if !own
+                        && self.units[i].home_timer > 25
                         && self.rng.chance(if room_plane
                             .as_ref()
                             .map(|p| p.width >= 60)
@@ -6563,6 +6605,12 @@ impl World {
 
             if self.units[i].is_out() {
                 continue;
+            }
+
+            // (Somebody's own character never wanders off by itself.)
+            if self.units[i].own_mind {
+                self.units[i].agent_controlled = true;
+                self.units[i].home_timer = self.units[i].home_timer.max(1);
             }
 
             // Outdoor unit periodically visits a nearby peaceful home (skipped for agent-controlled unless REST sets home_timer = 0)
@@ -8095,9 +8143,10 @@ impl World {
                         }
                     }
 
-                    // By car: quicker, most of all on a road, and stopping where they mean to.
-                    if self.units[i].driving != 0 {
-                        sp = (sp * crate::village::car_lot::pace(&self.units[i], self.tiles[tidx])).min(dist);
+                    // Somebody's own character: the one pace, walking or driving, and stopping where
+                    // they mean to.
+                    if self.units[i].own_mind {
+                        sp = crate::village::travel::PACE.min(dist);
                     }
 
                     let sx = (dx / dist) * sp;
@@ -11255,13 +11304,13 @@ mod tests {
     }
 
     #[test]
-    fn classic_village_seeds_nineteen_enterable_buildings_without_overlap_or_npcs() {
+    fn classic_village_seeds_twenty_enterable_buildings_without_overlap_or_npcs() {
         let world = World::generate_empty_with_config(2026, &WorldGenConfig::classic());
         // Zero NPCs — 100% AI-agent controlled
         assert!(world.units.is_empty());
         assert!(world.kingdoms.is_empty());
 
-        // Every building in the 19-building Northern California town plan is present, enterable, with a walkable floor
+        // Every building in the 20-building Northern California town plan is present, enterable, with a walkable floor
         let expected = [
             "Loggers Bar",
             "Gun Shop",
@@ -11282,6 +11331,7 @@ mod tests {
             "Yellow Cottage",
             "Ranch House",
             "Old Trailer",
+            "Auction House",
         ];
         assert_eq!(world.custom_structures.len(), expected.len());
         for name in expected {

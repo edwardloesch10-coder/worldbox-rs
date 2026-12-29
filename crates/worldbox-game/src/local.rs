@@ -1,7 +1,7 @@
 //! Playing with no game server (the GitHub Pages site): the page runs the town here in the
 //! browser instead of watching one a server runs. This does the server's share of the work:
 //! builds the world for the world id the page is on (same seed as the server would use, so the
-//! same town), moves the 15 residents in and runs their days and World Chat lines, places the
+//! same town), moves the residents in and runs their days and World Chat lines, places the
 //! player's characters, and hands the page what its character sheet, quest marker, portrait and
 //! map pictures need. Nothing here runs while a server is connected (authoritative mode).
 
@@ -10,11 +10,12 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use serde_json::{json, Value};
 use worldbox_core::village::bank::Account;
-use worldbox_core::village::casino::{Purse, Table};
+use worldbox_core::village::casino::Table;
 use worldbox_core::village::residents::{self, TownTalk, RESIDENTS, RESIDENT_USER_ID};
 use worldbox_core::village::travel::{self, Go, Mark};
-use worldbox_core::village::{car_lot, seats, Spot};
-use worldbox_core::{AgentScheduler, Race, TileKind, Unit, World, WORLD_H, WORLD_W};
+use worldbox_core::village::bar;
+use worldbox_core::village::{auction, car_lot, grocer, indoors, seats, Spot};
+use worldbox_core::{AgentScheduler, CustomItem, ItemRarity, Race, TileKind, Unit, World, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
 use crate::SandboxRes;
@@ -34,9 +35,17 @@ mod bank_view;
 mod travel_view;
 #[path = "../../worldbox-server/src/casino_view.rs"]
 mod casino_view;
+#[path = "../../worldbox-server/src/grocer_view.rs"]
+mod grocer_view;
+#[path = "../../worldbox-server/src/auction_view.rs"]
+mod auction_view;
+#[path = "../../worldbox-server/src/errand_view.rs"]
+mod errand_view;
 #[path = "../../worldbox-server/src/selfie.rs"]
 #[allow(dead_code)]
 mod selfie;
+
+use errand_view::{Errand, Goal, Till};
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
@@ -104,7 +113,49 @@ pub struct LocalTown {
     accounts: HashMap<String, Account>,
     /// And how it stands with the casinos, which the page keeps too.
     tables: HashMap<String, Table>,
+    /// The town whose Auction House this is. The page keeps it, and it goes along with whatever's on
+    /// screen, so that the bidding goes on wherever its people are.
+    house_of: String,
+    house_sent: Vec<u8>,
+    /// Who's going somewhere, and what for.
+    trips: HashMap<String, Trip>,
+    /// Who's come to the way out of here, and the place it leads to: the page takes them on.
+    crossing: HashMap<String, Spot>,
+    /// What came of somebody's journey, for the page to say, and what it's to have them do now.
+    came: HashMap<String, Value>,
 }
+
+/// Somebody on their way somewhere (the server's `Journey`). The page keeps it with the character,
+/// as it goes on in the next world.
+#[derive(Clone)]
+struct Trip {
+    to: Spot,
+    goal: Goal,
+    /// What they'll do there: the page's own requests, to be made again.
+    errands: Vec<Value>,
+    /// How often they've been held up on this stretch.
+    tries: u8,
+}
+
+impl Trip {
+    fn save(&self) -> Value {
+        json!({ "slug": self.to.slug().unwrap_or(""), "goal": self.goal.word(), "errands": self.errands })
+    }
+
+    fn load(v: &Value) -> Option<Trip> {
+        Some(Trip {
+            to: slugged(v.get("slug")?.as_str()?),
+            goal: Goal::from_word(v.get("goal")?.as_str()?),
+            errands: v.get("errands").and_then(Value::as_array).cloned().unwrap_or_default(),
+            tries: 0,
+        })
+    }
+}
+
+/// The most things somebody can have to do at the end of a journey, and how many times somebody
+/// who's got stuck looks for another way (as on the server).
+const MOST: usize = 12;
+const TRIES: u8 = 3;
 
 impl Default for LocalTown {
     fn default() -> Self {
@@ -118,6 +169,11 @@ impl Default for LocalTown {
             players: HashMap::new(),
             accounts: HashMap::new(),
             tables: HashMap::new(),
+            house_of: String::new(),
+            house_sent: Vec::new(),
+            trips: HashMap::new(),
+            crossing: HashMap::new(),
+            came: HashMap::new(),
         }
     }
 }
@@ -176,7 +232,8 @@ fn keep_everyone_inside(world: &mut World, sched: &AgentScheduler) {
     let outside: Vec<(u32, String, f32, f32)> = world
         .units
         .iter()
-        .filter(|u| u.hp > 0.0 && u.inside_home.is_none() && !out.contains(&u.id))
+        // (People's own characters stay out until they decide to go in.)
+        .filter(|u| u.hp > 0.0 && u.inside_home.is_none() && !u.own_mind && !out.contains(&u.id))
         .map(|u| (u.id, u.name.clone(), u.x, u.y))
         .collect();
     for (uid, name, ux, uy) in outside {
@@ -206,6 +263,11 @@ fn keep_everyone_inside(world: &mut World, sched: &AgentScheduler) {
     }
 }
 
+/// The town a world's part of (its own, for one of the places on the map round it).
+fn town_of(world_id: &str) -> &str {
+    world_id.rsplit_once("__").map_or(world_id, |w| w.0)
+}
+
 /// Builds the world for `world_id` and makes it the one on screen.
 fn switch_world(sandbox: &mut SandboxRes, chat: &mut ChatRes, town: &mut LocalTown, world_id: &str) {
     let seed = seed_for(world_id);
@@ -214,6 +276,12 @@ fn switch_world(sandbox: &mut SandboxRes, chat: &mut ChatRes, town: &mut LocalTo
     sched.open_country = travel::open_country(Spot::from_world_id(world_id));
     seed_residents(&mut world, &mut sched);
     keep_everyone_inside(&mut world, &sched);
+    let house_of = if !town.house_of.is_empty() && town.house_of == town_of(world_id) {
+        world.auction = std::mem::take(&mut sandbox.world.auction);
+        std::mem::take(&mut town.house_of)
+    } else {
+        String::new()
+    };
     sandbox.world = world;
     sandbox.mark_terrain_dirty();
     sandbox.selected_unit = None;
@@ -228,11 +296,12 @@ fn switch_world(sandbox: &mut SandboxRes, chat: &mut ChatRes, town: &mut LocalTo
         world_id: world_id.to_string(),
         sched,
         talk: TownTalk::new(seed),
+        house_of,
         ..Default::default()
     };
 }
 
-fn spawn_player(world: &mut World, town: &mut LocalTown, id: &str, name: &str, race: &str, bio: &str, n: usize, from: Option<Spot>) {
+fn spawn_player(world: &mut World, town: &mut LocalTown, id: &str, name: &str, race: &str, bio: &str, n: usize) {
     if town.players.contains_key(id) {
         return;
     }
@@ -240,9 +309,6 @@ fn spawn_player(world: &mut World, town: &mut LocalTown, id: &str, name: &str, r
     let angle = n as f32 * 2.399;
     let (cx, cy) = (WORLD_W as f32 / 2.0, WORLD_H as f32 / 2.0 + 1.0);
     let home = ((cx + 7.0 * angle.cos()).round().max(1.0) as usize, (cy + 5.0 * angle.sin()).round().max(1.0) as usize);
-    // Out in the country, they come in by the road from where they were, or are in the middle of it.
-    let here = Spot::from_world_id(&town.world_id);
-    let home = if travel::open_country(here) { from.and_then(|f| travel::way_in(f, here)).map_or_else(|| travel::middle(here), |w| w.1) } else { home };
     let made = town
         .sched
         .register_character(
@@ -259,6 +325,34 @@ fn spawn_player(world: &mut World, town: &mut LocalTown, id: &str, name: &str, r
     if let Ok(unit_id) = made {
         town.players.insert(id.to_string(), unit_id);
         keep_everyone_inside(world, &town.sched);
+        // (From here on they go where they decide to and nowhere else.)
+        if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
+            u.own_mind = true;
+        }
+    }
+}
+
+/// Where a character is as they turn up on screen: where they've been teleported to (`put`), just in
+/// from the place they've come `from`, or where they were when the page last looked (`pos`).
+fn stand_where_they_were(world: &mut World, town: &mut LocalTown, cmd: &Value) {
+    let here = Spot::from_world_id(&town.world_id);
+    let id = cmd.get("id").and_then(Value::as_str).unwrap_or("");
+    let word = |k: &str| cmd.get(k).and_then(Value::as_str);
+    let pos = cmd.get("pos").filter(|p| p.get("world").and_then(Value::as_str) == Some(town.world_id.as_str()));
+    let two = |k: &str| {
+        let v = pos?.get(k)?.as_array()?;
+        let n = |i: usize| v.get(i).and_then(Value::as_f64).map(|n| n.max(0.0) as usize);
+        n(0).zip(n(1)).filter(|&(x, y)| x < WORLD_W && y < WORLD_H)
+    };
+    let at = if let Some(goal) = word("put") {
+        goal_tile(world, &town.sched, id, here, &Goal::from_word(goal))
+    } else if let Some(from) = word("from") {
+        travel::way_in(slugged(from), here).map(|w| w.1)
+    } else {
+        two("inside").or_else(|| two("at"))
+    };
+    if let Some(at) = at.or_else(|| travel::open_country(here).then(|| travel::middle(here))) {
+        town.sched.put_down(world, id, at);
     }
 }
 
@@ -310,110 +404,125 @@ fn drunk_as_before(world: &mut World, unit_id: u32, bar: &Value) {
     }
 }
 
-/// What the page is told of something bought or done at the bar, the gun shop or the bank. The
-/// page keeps the account (`books`) with the character, as it does the coins.
-fn done_at_the_till(world: &World, uid: u32, account: &Account, table: &Table, cost: i64, text: String, now: i64) -> Value {
+/// Gives a character back the groceries they had (`food` is the `grocer_view::view` the page kept).
+fn stocked_as_before(world: &mut World, unit_id: u32, food: &Value) {
+    let Some(ui) = world.units.iter().position(|u| u.id == unit_id) else { return };
+    for c in food.get("carrying").and_then(Value::as_array).into_iter().flatten() {
+        let name = c.get("name").and_then(Value::as_str).unwrap_or("");
+        if let Some(i) = grocer::stock_of(name) {
+            let _ = grocer::pack(world, ui, i, c.get("qty").and_then(Value::as_i64).unwrap_or(1).clamp(1, 64) as u16);
+        }
+    }
+}
+
+/// Whatever else they're carrying that didn't come from one of the shops (won at auction, say), for
+/// the page to keep.
+fn things_of(u: &Unit) -> Value {
+    use worldbox_core::village::{bar, gun_shop};
+    let shops = |it: &CustomItem| gun_shop::stock_of(it).is_some() || grocer::stock_of(&it.name).is_some() || bar::MENU.iter().any(|d| d.name.eq_ignore_ascii_case(&it.name));
+    json!(u
+        .custom_items
+        .iter()
+        .filter(|it| !shops(it))
+        .map(|it| json!({ "name": it.name, "category": it.category, "description": it.description, "qty": it.qty, "art": it.art, "hold": it.hold_style, "rarity": it.rarity.as_str() }))
+        .collect::<Vec<_>>())
+}
+
+/// And back again.
+fn owns_as_before(world: &mut World, unit_id: u32, things: &Value) {
+    let Some(ui) = world.units.iter().position(|u| u.id == unit_id) else { return };
+    for v in things.as_array().into_iter().flatten() {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        if s("name").is_empty() || worldbox_core::validate_creation_art(&s("art"), false).is_err() {
+            continue;
+        }
+        let item = CustomItem {
+            id: 0,
+            name: s("name"),
+            category: s("category"),
+            description: s("description"),
+            qty: v.get("qty").and_then(Value::as_i64).unwrap_or(1).clamp(1, 64) as u16,
+            art: s("art"),
+            hold_style: s("hold"),
+            anim_frames: Vec::new(),
+            anim_fps: 0,
+            anim_motion: "none".to_string(),
+            rarity: ItemRarity::from_str_loose(&s("rarity")).unwrap_or(ItemRarity::Common),
+        };
+        auction::receive(world, ui, item);
+    }
+}
+
+/// What the page is told of something done, with how they stand now. The page keeps the coins, and
+/// the account (`books`) and how they are with the casinos with the character.
+fn done_at_the_till(world: &World, uid: u32, who: &str, till: &Till, had: i64, text: String, now: i64) -> Value {
     let u = world.units.iter().find(|u| u.id == uid);
     json!({
         "text": text,
-        "cost": cost,
+        "cost": had - till.gold,
+        "gems": till.gems,
         "bar": u.map(|u| bar_view::view(world, u, now)),
         "shop": u.map(|u| shop_view::view(world, u)),
-        "bank": u.map(|u| bank_view::view(world, u, account, now)),
-        "books": bank_view::save(account),
-        "casino": u.map(|u| casino_view::view(world, u, table)),
-        "tables": casino_view::save(table),
+        "bank": u.map(|u| bank_view::view(world, u, &till.account, now)),
+        "books": bank_view::save(&till.account),
+        "casino": u.map(|u| casino_view::view(world, u, &till.table)),
+        "tables": casino_view::save(&till.table),
         "cars": u.map(|u| car_view::view(world, u)),
         "sitting": u.and_then(|u| seats::sitting(world, u)),
+        "grocer": u.map(|u| grocer_view::view(world, u)),
+        "auction": u.map(|u| auction_view::view(world, u, who, now)),
+        "things": u.map(things_of),
+        "house": worldbox_core::b64_encode(&world.auction_bytes()),
     })
 }
 
-/// Whether that's where Lucky Bend is.
-fn lucky_bend(here: Spot) -> bool {
-    here.slug() == Some(worldbox_core::village::casino_town::CASINO_AREA_SLUG)
+/// Another world as it'd be if it were the one on screen, for looking into what's done there without
+/// going: they're all built the same way each time, so one's as good as another.
+fn world_like(world_id: &str) -> World {
+    thread_local! {
+        static BUILT: std::cell::RefCell<HashMap<String, String>> = std::cell::RefCell::new(HashMap::new());
+    }
+    let kept = BUILT.with(|b| b.borrow().get(world_id).cloned());
+    if let Some(Ok((world, _))) = kept.map(|k| World::from_snapshot_b64_with_speed(&k)) {
+        return world;
+    }
+    let mut world = World::generate_for_world_id(world_id, seed_for(world_id));
+    let mut sched = AgentScheduler::new();
+    seed_residents(&mut world, &mut sched);
+    keep_everyone_inside(&mut world, &sched);
+    BUILT.with(|b| b.borrow_mut().insert(world_id.to_string(), world.to_snapshot_b64_with_speed(1)));
+    world
 }
 
 /// The names of the buildings in town, wherever it is that's on screen.
-fn town_places(town: &LocalTown, world: &World) -> Vec<String> {
-    static TOWN: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+fn town_places(world_id: &str, world: &World) -> Vec<String> {
     let names = |w: &World| w.custom_structures.iter().map(|c| c.name.clone()).collect();
-    match town.world_id.rsplit_once("__") {
-        Some((id, _)) => TOWN.get_or_init(|| names(&World::generate_for_world_id(id, seed_for(id)))).clone(),
+    match world_id.rsplit_once("__") {
+        Some((id, _)) => names(&world_like(id)),
         None => names(world),
     }
 }
 
-/// Sends a character somewhere (the server's `WorldManager::go`). If it's in another world, says
-/// which (`travel`), and the page takes them there and says so (`arrive`), with what's to be done
-/// `then`.
-fn go(world: &mut World, sched: &mut AgentScheduler, world_id: &str, id: &str, uid: u32, name: &str, go: &Go, now: i64) -> Result<String, Value> {
-    let no = |why: String| json!({ "error": why });
-    let here = Spot::from_world_id(world_id);
-    let unit = world.units.iter().find(|u| u.id == uid).cloned().ok_or_else(|| no(format!("{name} isn't in the world right now.")))?;
-    if let Some(why) = worldbox_core::village::bar::cant_move(&unit, now) {
-        return Err(no(why));
-    }
-    // (Nobody takes the wheel after a few drinks.)
-    if unit.drinks >= worldbox_core::village::bar::TIPSY {
-        if let Some(c) = out_of_car(world, uid) {
-            let left = format!("{name} has had too much to drink to drive, so the {c} went back to the dealership.");
-            return match self::go(world, sched, world_id, id, uid, name, go, now) {
-                Ok(text) => Ok(format!("{left} {text}")),
-                Err(why) => Err(first_said(why, &left)),
-            };
+/// The tile somebody's going to in this world (the server's `WorldRuntime::goal_tile`).
+fn goal_tile(world: &World, sched: &AgentScheduler, id: &str, here: Spot, goal: &Goal) -> Option<(usize, usize)> {
+    match goal {
+        Goal::All => Some(travel::middle(here)),
+        Goal::At(x, y) => Some((*x, *y)),
+        Goal::In(b) => world.custom_structures.iter().find(|c| c.name.eq_ignore_ascii_case(b)).map(|c| (c.x, c.y)),
+        Goal::Home => {
+            let home = sched.characters.get(id)?.home;
+            let far = |c: &worldbox_core::CustomStructure| (c.x as i32 - home.0 as i32).pow(2) + (c.y as i32 - home.1 as i32).pow(2);
+            world.custom_structures.iter().filter(|c| world.interior_plane(c.x, c.y).is_some()).min_by_key(|c| far(c)).map(|c| (c.x, c.y))
         }
     }
-    let car = car_lot::driving(&unit).map(|i| car_lot::STOCK[i].name);
-    let went = car.map_or("went".to_string(), |c| format!("drove the {c}"));
-    let go = match go {
-        Go::Way(edge) => match travel_view::way(here, *edge).map_err(no)? {
-            Spot::TOWN => Go::Home,
-            spot => Go::To(spot, Mark::All),
-        },
-        other => other.clone(),
-    };
-    let off = |spot: Spot, then: String| Err(json!({ "travel": "go", "slug": spot.slug().unwrap_or(""), "place": spot.name(), "then": then }));
-    match go {
-        Go::Home if !here.is_town() => Err(json!({ "travel": "home" })),
-        Go::Home => {
-            let c = sched.characters.get(id).map_or((unit.x as usize, unit.y as usize), |c| c.home);
-            let far = |s: &worldbox_core::CustomStructure| (s.x as i32 - c.0 as i32).pow(2) + (s.y as i32 - c.1 as i32).pow(2);
-            let door = world.custom_structures.iter().min_by_key(|s| far(s)).map(|s| (s.x, s.y)).unwrap_or(c);
-            if !(car.is_some() && sched.walk(world, id, door)) && !worldbox_core::agent::go_inside(world, uid, door) {
-                return Err(no(format!("{name} is in town already.")));
-            }
-            Ok(format!("{name} {went} home."))
-        }
-        Go::InTown(place) if !here.is_town() => off(Spot::TOWN, format!("in:{place}")),
-        Go::InTown(place) => {
-            set_down(world, sched, id, uid, &place).map_err(no)?;
-            Ok(format!("{name} {went} to {}.", the(&place)))
-        }
-        Go::To(spot, mark) if spot != here => off(
-            spot,
-            match mark {
-                Mark::All => String::new(),
-                Mark::Inside(b) => format!("in:{b}"),
-                Mark::At(x, y) => format!("at:{x},{y}"),
-            },
-        ),
-        Go::To(spot, mark) => arrive(world, sched, id, uid, name, spot, spot, mark).map_err(no),
-        Go::Outside => {
-            let (x, y) = unit.inside_home.ok_or_else(|| no(format!("{name} is outside already.")))?;
-            sched.walk(world, id, (x, y + 3));
-            Ok(format!("{name} went outside."))
-        }
-        Go::Explore => {
-            if !sched.roam(world, id) {
-                return Err(no(format!("{name} couldn't find a way through.")));
-            }
-            Ok(match car {
-                Some(c) => format!("{name} took the {c} out for a drive round {}.", travel_view::name(here)),
-                None => format!("{name} went off to have a look round {}.", travel_view::name(here)),
-            })
-        }
-        Go::Way(_) => unreachable!(),
-    }
+}
+
+fn gap(a: (usize, usize), b: (usize, usize)) -> usize {
+    a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
+}
+
+fn on(u: &Unit) -> (usize, usize) {
+    (u.x.max(0.0) as usize, u.y.max(0.0) as usize)
 }
 
 /// Out of whatever car they're in, which goes back to the dealership. What it was.
@@ -421,162 +530,381 @@ fn out_of_car(world: &mut World, uid: u32) -> Option<&'static str> {
     world.units.iter_mut().find(|u| u.id == uid).and_then(car_lot::put_back).map(|i| car_lot::STOCK[i].name)
 }
 
-/// The page's to say this too, before whatever comes of it all (or it's the whole of what's wrong).
-fn first_said(mut why: Value, said: &str) -> Value {
-    if why.get("error").is_none() {
-        let rest = why.get("before").and_then(Value::as_str).map(|b| format!(" {b}")).unwrap_or_default();
-        why["before"] = json!(format!("{said}{rest}"));
-    }
-    why
-}
-
-/// Sends a character somewhere in one of their cars (the server's `WorldManager::drive`). If that
-/// starts with going back to town for it, the page is to ask `again` once they're there.
-fn drive(world: &mut World, sched: &mut AgentScheduler, places: &[String], world_id: &str, id: &str, uid: u32, name: &str, ask: &car_view::Ask, now: i64) -> Result<String, Value> {
-    let no = |why: String| json!({ "error": why });
-    let here = Spot::from_world_id(world_id);
-    let unit = world.units.iter().find(|u| u.id == uid).cloned().ok_or_else(|| no(format!("{name} isn't in the world right now.")))?;
-    if let Some(why) = worldbox_core::village::bar::cant_move(&unit, now) {
-        return Err(no(why));
-    }
-    let which = car_lot::could_drive(&unit, &ask.item).map_err(no)?;
-    let (out, car) = (car_lot::driving(&unit) == Some(which), car_lot::STOCK[which].name);
-    let to = match ask.to.trim() {
-        "" => Go::Explore,
-        to => travel_view::place(to, here, places).map_err(no)?,
-    };
-    let to = match to {
-        Go::Way(edge) => match travel_view::way(here, edge).map_err(no)? {
-            Spot::TOWN => Go::Home,
-            spot => Go::To(spot, Mark::All),
-        },
-        Go::Outside => Go::Explore,
-        // (Somewhere round here, once they've been back for the car.)
-        Go::Explore if !here.is_town() && !out => Go::To(here, Mark::All),
-        other => other,
-    };
-    if !out && !here.is_town() {
-        let said = match &to {
-            Go::To(spot, Mark::All) => spot.name().to_string(),
-            Go::Home => "home".to_string(),
-            _ => ask.to.clone(),
-        };
-        return Err(json!({ "travel": "town", "before": format!("{name} went back to town for the {car}."), "again": { "op": "car", "do": "drive", "item": car, "to": said } }));
-    }
-    if !out {
-        car_lot::take_out(world, uid, car, now).map_err(no)?;
-    }
-    let done = go(world, sched, world_id, id, uid, name, &to, now);
-    // (Not left sitting in it in the showroom.)
-    if done.as_ref().is_err_and(|why| why.get("error").is_some()) {
-        out_of_car(world, uid);
-    }
-    done
-}
-
-/// Has a character sit down (the server's `WorldManager::sit`), and whether they're off somewhere to
-/// do it. If that's in another world, the page has them sit when they `arrive`.
-fn sit(world: &mut World, sched: &mut AgentScheduler, places: &[String], world_id: &str, id: &str, uid: u32, name: &str, want: &str, to: &str, now: i64) -> Result<(String, bool), Value> {
-    let no = |why: String| json!({ "error": why });
-    let called = worldbox_core::village::bar::plain(to);
-    let called = called.strip_prefix("the ").unwrap_or(&called).to_string();
-    let named = world.custom_structures.iter().filter(|_| !called.is_empty()).find(|c| format!(" {} ", worldbox_core::village::bar::plain(&c.name)).contains(&format!(" {called} "))).map(|c| (c.x, c.y));
-    if called.is_empty() || named.is_some() {
-        return sched.sit(world, id, want, named, now).map(|t| (t, false)).map_err(no);
-    }
-    let to = travel_view::place(to, Spot::from_world_id(world_id), places).map_err(no)?;
-    let went = go(world, sched, world_id, id, uid, name, &to, now).map_err(|mut why| {
-        why["sit"] = json!(want);
-        why
-    })?;
-    let sat = sit_there(world, sched, id, uid, name, want, now).map_err(no)?;
-    Ok((format!("{went} {sat}"), true))
-}
-
-/// Down on a seat where they've just got to, or as soon as they've walked there.
-fn sit_there(world: &mut World, sched: &mut AgentScheduler, id: &str, uid: u32, name: &str, want: &str, now: i64) -> Result<String, String> {
-    if world.units.iter().any(|u| u.id == uid && u.inside_home.is_some()) {
-        return sched.sit(world, id, want, None, now);
-    }
-    sched.sit_when_there(id, want);
-    Ok(format!("{name} will sit down there."))
-}
-
-fn the(place: &str) -> String {
-    if place.starts_with("The ") || place.contains("'s ") {
-        place.to_string()
-    } else {
-        format!("the {place}")
-    }
-}
-
-/// Into a building here: on foot if they're out of doors, straight in if they aren't.
-fn set_down(world: &mut World, sched: &mut AgentScheduler, id: &str, uid: u32, building: &str) -> Result<(), String> {
-    let door = world.custom_structures.iter().find(|c| c.name.eq_ignore_ascii_case(building)).map(|c| (c.x, c.y)).ok_or_else(|| format!("There's no {building} here."))?;
-    let on_foot = world.units.iter().any(|u| u.id == uid && (u.inside_home.is_none() || car_lot::driving(u).is_some()));
-    if !(on_foot && sched.walk(world, id, door)) {
-        worldbox_core::agent::go_inside(world, uid, door);
-    }
-    Ok(())
-}
-
-/// Just come to a place (or there already): off to what they came for.
-fn arrive(world: &mut World, sched: &mut AgentScheduler, id: &str, uid: u32, name: &str, from: Spot, here: Spot, mark: Mark) -> Result<String, String> {
-    let car = car_of(world, uid);
-    let there = match mark {
-        Mark::Inside(b) if !travel::open_country(here) => straight_in(world, uid, b).is_ok(),
-        Mark::Inside(b) => set_down(world, sched, id, uid, b).is_ok(),
-        _ if !travel::open_country(here) => true,
-        Mark::At(x, y) => sched.walk(world, id, (x, y)),
-        Mark::All => sched.walk(world, id, travel::middle(here)),
-    };
-    if !there {
-        return Err(format!("{name} couldn't find a way there."));
-    }
-    Ok(match mark {
-        Mark::Inside(b) if from == here && !travel::open_country(here) => format!("{name} {} to {}.", car.map_or("went".to_string(), |c| format!("drove the {c}")), the(b)),
-        Mark::All if from == here => format!("{name} is in {} already.", here.name()),
-        _ => travel::told(name, from, here, mark, car),
+/// What the page's request is to have done at one of the shops, the bank or the tables, or on a seat.
+fn errand_of(cmd: &Value) -> Result<Errand, String> {
+    let s = |k: &str| cmd.get(k).and_then(Value::as_str).unwrap_or("");
+    let amount = cmd.get("amount").unwrap_or(&Value::Null);
+    Ok(match s("op") {
+        "drink" => Errand::Bar(bar_view::Ask::one(s("do"), s("drink"))?),
+        "gear" => Errand::Shop(shop_view::Ask::one(s("do"), s("item"))?),
+        "grocer" => Errand::Grocer(grocer_view::Ask::one(s("do"), s("item"), cmd.get("qty").and_then(Value::as_u64).unwrap_or(1).min(64) as u16)?),
+        "auction" => Errand::Auction(auction_view::Ask::from(s("do"), cmd)?),
+        "bank" => Errand::Bank(bank_view::Ask::one(s("do"), amount)?),
+        "casino" => Errand::Casino(casino_view::Ask::one(s("do"), s("game"), s("on"), amount, cmd.get("in_gems").and_then(Value::as_bool).unwrap_or(false))?),
+        "car" => Errand::Car(car_view::Ask::one(s("do"), s("item"), s("to"))?),
+        "sit" => Errand::Sit(s("seat").to_string()),
+        _ => Errand::Said(s("text").to_string()),
     })
 }
 
-fn car_of(world: &World, uid: u32) -> Option<&'static str> {
-    world.units.iter().find(|u| u.id == uid).and_then(car_lot::driving).map(|i| car_lot::STOCK[i].name)
+/// The page's request to drive somewhere, for making again once they've got to the car.
+fn drive_cmd(car: &str, go: &Go) -> Value {
+    let to = match go {
+        Go::Outside => String::new(),
+        Go::Home => "home".to_string(),
+        Go::InTown(b) => b.clone(),
+        Go::To(spot, mark) => match mark {
+            Mark::Inside(b) => b.to_string(),
+            Mark::At(..) => Some(travel::called(*spot, *mark)).filter(|c| !c.is_empty()).unwrap_or_else(|| spot.name().to_string()),
+            Mark::All => spot.name().to_string(),
+        },
+        Go::Way(edge) => edge.word().to_string(),
+        Go::Explore | Go::Stop => String::new(),
+    };
+    json!({ "op": "car", "do": "drive", "item": car, "to": to })
 }
 
-/// Into a building here, with no walking to it.
-fn straight_in(world: &mut World, uid: u32, building: &str) -> Result<(), String> {
-    let door = world.custom_structures.iter().find(|c| c.name.eq_ignore_ascii_case(building)).map(|c| (c.x, c.y)).ok_or_else(|| format!("There's no {building} here."))?;
-    worldbox_core::agent::go_inside(world, uid, door);
-    Ok(())
+/// Somebody the page has asked something of, and what they have to spend. This does for them what
+/// the server's `journeys.rs` does: nobody's ever put anywhere, so whatever's done somewhere else
+/// they go to first, and the page makes the request again (`arrived`) once they're there.
+struct Player<'a> {
+    world: &'a mut World,
+    sched: &'a mut AgentScheduler,
+    trips: &'a mut HashMap<String, Trip>,
+    world_id: &'a str,
+    id: String,
+    name: String,
+    uid: u32,
+    till: Till,
+    seed: u64,
+    now: i64,
+    /// They've gone somewhere to do this, and they're there.
+    arrived: bool,
 }
 
-/// Something at the casinos. If it's done in the other world to this one, says which that is
-/// (`travel`), and the page takes them there and asks again.
-fn at_the_casino(world: &mut World, here: Spot, uid: u32, name: &str, ask: &casino_view::Ask, table: &mut Table, purse: &mut Purse, seed: u64, now: i64) -> Result<String, Value> {
-    let no = |why: String| json!({ "error": why });
-    if *ask == casino_view::Ask::Home {
-        return Err(if !here.is_town() { json!({ "travel": "home" }) } else { no(format!("{} is in town already.", name)) });
+/// What came of it, and whether they're off somewhere.
+type Done = Result<(String, bool), String>;
+
+impl Player<'_> {
+    fn here(&self) -> Spot {
+        Spot::from_world_id(self.world_id)
     }
-    ask.check(name, table, purse).map_err(no)?;
-    if !lucky_bend(here) {
-        return Err(json!({ "travel": "casino" }));
+
+    /// Them, if they're up to going anywhere.
+    fn unit(&self) -> Result<Unit, String> {
+        let u = self.world.units.iter().find(|u| u.id == self.uid).cloned().ok_or_else(|| format!("{} isn't in the world right now.", self.name))?;
+        bar::cant_move(&u, self.now).map_or(Ok(u), Err)
     }
-    casino_view::act(world, uid, table, purse, ask, seed, now).map_err(no)
+
+    fn where_to(&self) -> String {
+        let round: Vec<String> = self.world.custom_structures.iter().map(|c| c.name.clone()).collect();
+        travel_view::where_to(&self.name, self.here(), &round)
+    }
+
+    fn places(&self) -> Vec<String> {
+        town_places(self.world_id, self.world)
+    }
+
+    fn go(&mut self, go: &Go) -> Done {
+        let unit = self.unit()?;
+        let name = self.name.clone();
+        let text = match go {
+            // (Nobody picks for them.)
+            Go::Explore => return Err(self.where_to()),
+            Go::Stop => {
+                let was = self.trips.remove(&self.id).is_some();
+                if !self.sched.stop(self.world, &self.id) && !was {
+                    return Err(format!("{name} isn't going anywhere."));
+                }
+                format!("{name} stopped.")
+            }
+            Go::Outside => {
+                let (x, y) = unit.inside_home.ok_or_else(|| format!("{name} is outside already."))?;
+                self.trips.remove(&self.id);
+                self.sched.walk(self.world, &self.id, (x, y + 3));
+                format!("{name} went outside.")
+            }
+            go => {
+                let (to, goal) = Goal::meant(self.here(), go)?;
+                return self.set_off(to, goal, None);
+            }
+        };
+        Ok((text, true))
+    }
+
+    /// Does it here and now if it's done here, and otherwise has them go where it is.
+    fn see_to(&mut self, errand: &Errand, cmd: &Value) -> Done {
+        match errand {
+            Errand::Sit(want) => {
+                self.unit()?;
+                return self.sched.sit(self.world, &self.id, want, None, self.now).map(|t| (t, false));
+            }
+            Errand::Casino(casino_view::Ask::Home) => {
+                if self.here().is_town() {
+                    return Err(format!("{} is in town already.", self.name));
+                }
+                return self.go(&Go::Home);
+            }
+            Errand::Casino(ask) => {
+                let purse = worldbox_core::village::casino::Purse { coins: self.till.gold, gems: self.till.gems };
+                ask.check(&self.name, &self.till.table, &purse)?;
+            }
+            _ => {}
+        }
+        let here = self.here();
+        let away = errand.spot().filter(|s| *s != here);
+        let who = auction::tag(&self.id);
+        // (From somewhere else on the map it's looked into first, as on the server.)
+        let said = match away {
+            Some(spot) => {
+                let unit = self.unit()?;
+                let mut there = world_like(&world_at(self.world_id, spot));
+                if spot.is_town() {
+                    let _ = there.set_auction_bytes(&self.world.auction_bytes());
+                }
+                let (x, y) = travel::middle(spot);
+                let uid = there.bring_in(unit, x, y).ok_or("There's no room for anybody else there.")?;
+                if let Some(u) = there.units.iter_mut().find(|u| u.id == uid) {
+                    u.own_mind = true;
+                }
+                let mut till = Till { gold: self.till.gold, gems: self.till.gems, account: self.till.account.clone(), table: self.till.table.clone() };
+                match errand.act(&mut there, uid, &who, &mut till, self.seed, self.now) {
+                    Ok((_, text)) => text,
+                    Err(why) if why.is_empty() => return Err(why),
+                    Err(why) => why,
+                }
+            }
+            None => match errand.act(self.world, self.uid, &who, &mut self.till, self.seed, self.now) {
+                Ok((cost, text)) if travel::wanted_at(&text).is_none() => {
+                    self.till.gold -= cost;
+                    return Ok((text, false));
+                }
+                Ok((_, text)) | Err(text) => text,
+            },
+        };
+        match travel::wanted_at(&said).map(str::to_string) {
+            Some(shop) if self.arrived => Err(format!("{} couldn't get into {}.", self.name, travel::the(&shop))),
+            Some(shop) => self.set_off(errand.spot().unwrap_or(here), Goal::In(shop), Some((errand, cmd))),
+            None if away.is_some() => Ok((said, false)),
+            None => Err(said),
+        }
+    }
+
+    /// Starts them off for somewhere, to do something there if there's something to do.
+    fn set_off(&mut self, to: Spot, goal: Goal, errand: Option<(&Errand, &Value)>) -> Done {
+        let unit = self.unit()?;
+        let (name, here) = (self.name.clone(), self.here());
+        let end = if here == to {
+            Some(goal_tile(self.world, self.sched, &self.id, here, &goal).ok_or_else(|| format!("There's no {} here.", if let Goal::In(b) = &goal { b } else { "such place" }))?)
+        } else {
+            None
+        };
+        let what = match &goal {
+            Goal::Home if here == to => self.world.custom_structures.iter().find(|c| Some((c.x, c.y)) == end).map_or(String::new(), |c| travel::the(&c.name)),
+            goal => goal.called(to),
+        };
+        let there = match (&goal, end) {
+            (Goal::In(_) | Goal::Home, Some(door)) => unit.inside_home == Some(door),
+            (Goal::All, Some(_)) => errand.is_none(),
+            _ => false,
+        };
+        if there {
+            self.trips.remove(&self.id);
+            return Err(match &goal {
+                Goal::In(_) => format!("{name} is in {what} already."),
+                Goal::Home => format!("{name} is home already."),
+                _ => format!("{name} is in {} already.", travel_view::name(to)),
+            });
+        }
+        // (What's asked for again is just what was asked, not what they had to spend then.)
+        let again = errand.map(|(_, cmd)| {
+            let mut again = cmd.clone();
+            if let Some(o) = again.as_object_mut() {
+                for k in ["ask", "id", "name", "gold", "gems", "bank", "casino", "seed", "arrived"] {
+                    o.remove(k);
+                }
+            }
+            again
+        });
+        let drives = |v: &Value| v.get("op") == Some(&json!("car")) && v.get("do") == Some(&json!("drive"));
+        if let (Some(more), Some(trip)) = (&again, self.trips.get_mut(&self.id).filter(|t| t.to == to && t.goal == goal && !t.errands.is_empty())) {
+            if trip.errands.len() >= MOST {
+                return Err(format!("{name} has enough to see to at {what} already."));
+            }
+            // (Driving off comes last, or the rest wouldn't be done.)
+            match trip.errands.last().filter(|e| drives(e)) {
+                Some(_) if drives(more) => *trip.errands.last_mut().unwrap() = more.clone(),
+                Some(_) => trip.errands.insert(trip.errands.len() - 1, more.clone()),
+                None => trip.errands.push(more.clone()),
+            }
+            return Ok((format!("{name} is on the way to {what} already, and will do that too."), true));
+        }
+        // (Nobody takes the wheel after a few drinks.)
+        let left = if unit.drinks >= bar::TIPSY { out_of_car(self.world, self.uid) } else { None };
+        let car = car_lot::driving(&unit).filter(|_| left.is_none()).map(|i| car_lot::STOCK[i].name);
+        let trip = Trip { to, goal, errands: again.into_iter().collect(), tries: 0 };
+        if !next_leg(self.world, self.sched, &self.id, here, &trip) {
+            self.trips.remove(&self.id);
+            self.sched.stop(self.world, &self.id);
+            return Err(format!("{name} couldn't find a way there."));
+        }
+        let mut text = travel::setting_out(&name, here, to, &what, car, travel::how_long(here, on(&unit), to, end));
+        text += errand.map_or("", |e| e.0.note());
+        self.trips.insert(self.id.clone(), trip);
+        Ok((left.map_or(text.clone(), |c| format!("{name} has had too much to drink to drive, so the {c} went back to the dealership. {text}")), true))
+    }
+
+    /// The server's `WorldManager::drive`.
+    fn drive(&mut self, ask: &car_view::Ask) -> Done {
+        let unit = self.unit()?;
+        let here = self.here();
+        let which = car_lot::could_drive(&unit, &ask.item)?;
+        let out = car_lot::driving(&unit) == Some(which);
+        let go = match ask.to.trim() {
+            // (Out of the dealership and no further: where to is for them to say.)
+            "" if !out => Go::Outside,
+            "" => return Err(self.where_to()),
+            to => travel_view::place(to, here, &self.places())?,
+        };
+        let go = match go {
+            // (The north of where they are now, not of where the car is.)
+            Go::Way(edge) => match travel_view::way(here, edge)? {
+                Spot::TOWN => Go::Home,
+                spot => Go::To(spot, Mark::All),
+            },
+            Go::Explore => return Err(self.where_to()),
+            other => other,
+        };
+        if out || go == Go::Stop {
+            return self.go(&go);
+        }
+        let car = car_lot::STOCK[which].name;
+        if here.is_town() {
+            match car_lot::take_out(self.world, self.uid, car, self.now) {
+                Ok(_) => {
+                    let done = self.go(&go);
+                    if done.is_err() {
+                        // (Not left sitting in it in the showroom.)
+                        out_of_car(self.world, self.uid);
+                    }
+                    let (text, trip) = done?;
+                    return Ok(if go == Go::Outside { (format!("{} has the {car} out in front of the Car Dealership. {}", self.name, self.where_to()), trip) } else { (text, trip) });
+                }
+                Err(why) if travel::wanted_at(&why).is_none() => return Err(why),
+                Err(_) if self.arrived => return Err(format!("{} couldn't get into the Car Dealership.", self.name)),
+                Err(_) => {}
+            }
+        }
+        let (errand, cmd) = (Errand::Drive(which, go.clone()), drive_cmd(car, &go));
+        self.set_off(Spot::TOWN, Goal::In(car_lot::SHOP.to_string()), Some((&errand, &cmd)))
+    }
+
+    /// The server's `WorldManager::sit`.
+    fn sit(&mut self, want: &str, to: &str) -> Done {
+        self.unit()?;
+        let called = bar::plain(to);
+        let called = called.strip_prefix("the ").unwrap_or(&called).to_string();
+        let named = self.world.custom_structures.iter().filter(|_| !called.is_empty()).find(|c| format!(" {} ", bar::plain(&c.name)).contains(&format!(" {called} "))).map(|c| (c.x, c.y));
+        if called.is_empty() || named.is_some() {
+            let text = self.sched.sit(self.world, &self.id, want, named, self.now)?;
+            let off = self.sched.walking(&self.id);
+            if off {
+                self.trips.remove(&self.id);
+            }
+            return Ok((text, off));
+        }
+        let go = travel_view::place(to, self.here(), &self.places())?;
+        match Goal::meant(self.here(), &go) {
+            Ok((spot, goal)) => {
+                let cmd = json!({ "op": "sit", "seat": want });
+                self.set_off(spot, goal, Some((&Errand::Sit(want.to_string()), &cmd)))
+            }
+            Err(_) => self.go(&go),
+        }
+    }
+
+    /// Puts them straight down somewhere (only ever because the person playing them asked for just
+    /// that). In another world, the page puts them there: where, and what's said.
+    fn teleport(&mut self, go: &Go) -> Result<Value, String> {
+        self.unit()?;
+        let (to, goal) = Goal::meant(self.here(), go)?;
+        self.trips.remove(&self.id);
+        let text = goal.teleported(&self.name, to);
+        if to != self.here() {
+            return Ok(json!({ "jump": to.slug().unwrap_or(""), "place": to.name(), "put": goal.word(), "text": text }));
+        }
+        let tile = goal_tile(self.world, self.sched, &self.id, to, &goal).ok_or("There's no such place there.")?;
+        if !self.sched.put_down(self.world, &self.id, tile) {
+            return Err(format!("There's no room for {} there.", self.name));
+        }
+        Ok(json!({ "text": text }))
+    }
 }
 
-/// (What they're driving as they set off, for the page to have them in when they get there.)
-fn with_cars(mut why: Value, world: &World, uid: u32) -> Value {
-    if why.get("error").is_none() {
-        why["cars"] = json!(world.units.iter().find(|u| u.id == uid).map(|u| car_view::view(world, u)));
-    }
-    why
+/// The world on the map of this one's town that's at a place (the server's sheet.rs `world_of`).
+fn world_at(world_id: &str, spot: Spot) -> String {
+    let town = town_of(world_id);
+    spot.slug().map_or(town.to_string(), |slug| format!("{town}__{slug}"))
 }
 
-/// (Off somewhere, so the page goes along with them.)
-fn with_trip(mut out: Value) -> Value {
-    out["trip"] = json!(true);
-    out
+/// Sends somebody on the next stretch of a journey (the server's `WorldManager::leg`).
+fn next_leg(world: &mut World, sched: &mut AgentScheduler, id: &str, here: Spot, trip: &Trip) -> bool {
+    let to = if here == trip.to {
+        goal_tile(world, sched, id, here, &trip.goal)
+    } else {
+        travel::route(here, trip.to).first().and_then(|next| travel::way_out(here, *next))
+    };
+    to.is_some_and(|to| sched.walk(world, id, to))
+}
+
+/// Looks to everybody's journeys (the server's `WorldManager::advance`): whoever's come to the way
+/// out is the page's to take on into the next place, and whoever's there does what they came for.
+fn keep_going(world: &mut World, town: &mut LocalTown, now: i64) {
+    let here = Spot::from_world_id(&town.world_id);
+    let going: Vec<String> = town.trips.keys().filter(|id| !town.sched.walking(id) && !town.crossing.contains_key(*id)).cloned().collect();
+    for id in going {
+        let (Some(mut trip), Some(uid)) = (town.trips.get(&id).cloned(), town.players.get(&id).copied()) else { continue };
+        let Some(unit) = world.units.iter().find(|u| u.id == uid).cloned() else { continue };
+        // (Passed out on the way, they go on when they wake.)
+        if bar::cant_move(&unit, now).is_some() {
+            continue;
+        }
+        let there = if here == trip.to {
+            match (&trip.goal, goal_tile(world, &town.sched, &id, here, &trip.goal)) {
+                (Goal::In(_) | Goal::Home, Some(door)) => unit.inside_home == Some(door),
+                (_, Some(end)) => gap(on(&unit), end) <= 8,
+                _ => false,
+            }
+        } else {
+            let next = travel::route(here, trip.to).first().copied();
+            if let Some(next) = next.filter(|n| travel::way_out(here, *n).is_some_and(|out| unit.inside_home.is_none() && gap(on(&unit), out) <= 8)) {
+                town.crossing.insert(id, next);
+                town.publish_in = 0.0;
+                continue;
+            }
+            false
+        };
+        let mut errands = Vec::new();
+        let text = if there {
+            errands = std::mem::take(&mut trip.errands);
+            let car = car_lot::driving(&unit).map(|i| car_lot::STOCK[i].name);
+            match &trip.goal {
+                _ if !errands.is_empty() => String::new(),
+                Goal::Home => format!("{} got home.", unit.name),
+                goal => travel::arrived(&unit.name, trip.to, &goal.called(trip.to), car),
+            }
+        } else {
+            trip.tries += 1;
+            if trip.tries <= TRIES && next_leg(world, &mut town.sched, &id, here, &trip) {
+                town.trips.insert(id, trip);
+                continue;
+            }
+            format!("{} couldn't get any further.", unit.name)
+        };
+        town.trips.remove(&id);
+        town.came.insert(id, json!({ "at": wb_local_now_ms(), "text": text, "errands": errands }));
+        town.publish_in = 0.0;
+    }
 }
 
 fn slugged(slug: &str) -> Spot {
@@ -585,6 +913,160 @@ fn slugged(slug: &str) -> Spot {
 
 fn data_url(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", worldbox_core::b64_encode(png))
+}
+
+/// What they have to spend, and their accounts, as the page keeps them.
+fn till_of(cmd: &Value) -> Till {
+    let n = |k: &str| cmd.get(k).and_then(Value::as_i64).unwrap_or(0);
+    Till { gold: n("gold"), gems: n("gems"), account: bank_view::load(cmd.get("bank").unwrap_or(&Value::Null)), table: casino_view::load(cmd.get("casino").unwrap_or(&Value::Null)) }
+}
+
+/// Does what's asked of a character, and says what came of it.
+fn asked(world: &mut World, town: &mut LocalTown, uid: u32, cmd: &Value) -> Value {
+    let s = |k: &str| cmd.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let now = (wb_local_now_ms() / 1000.0) as i64;
+    let till = till_of(cmd);
+    let had = till.gold;
+    let LocalTown { sched, trips, world_id, .. } = &mut *town;
+    let world_id: &str = world_id;
+    let mut them = Player {
+        world,
+        sched,
+        trips,
+        world_id,
+        id: s("id"),
+        name: s("name"),
+        uid,
+        till,
+        seed: cmd.get("seed").and_then(Value::as_u64).unwrap_or(1),
+        now,
+        arrived: cmd.get("arrived").and_then(Value::as_bool).unwrap_or(false),
+    };
+    let mut also = json!({});
+    let done: Done = match s("op").as_str() {
+        "talk" => {
+            let (done, more) = heard(&mut them, &s("text"), cmd);
+            also = more;
+            // (Whatever's gone wrong is said, and nothing at all is said about what isn't the game's.)
+            match done {
+                None => return also,
+                Some(done) => done.or_else(|why| Ok((why, false))),
+            }
+        }
+        "go" => {
+            let places = them.places();
+            travel_view::place(&s("to"), them.here(), &places).and_then(|to| {
+                if cmd.get("teleport").and_then(Value::as_bool) != Some(true) {
+                    return them.go(&to);
+                }
+                also = them.teleport(&to)?;
+                also["teleported"] = json!(true);
+                Ok((also["text"].as_str().unwrap_or_default().to_string(), true))
+            })
+        }
+        "sit" if !them.arrived => them.sit(&s("seat"), &s("to")),
+        _ => errand_of(cmd).and_then(|errand| match &errand {
+            Errand::Car(ask) if ask.what == "drive" => them.drive(ask),
+            errand => them.see_to(errand, cmd),
+        }),
+    };
+    let mut out = match done {
+        Ok((text, trip)) => {
+            let mut out = done_at_the_till(them.world, uid, &auction::tag(&them.id), &them.till, had, text, now);
+            out["trip"] = json!(trip);
+            out
+        }
+        Err(why) => json!({ "error": why }),
+    };
+    for (k, v) in also.as_object().into_iter().flatten() {
+        out[k] = v.clone();
+    }
+    let Player { id, till, .. } = them;
+    town.accounts.insert(id.clone(), till.account);
+    town.tables.insert(id, till.table);
+    out
+}
+
+/// A line typed to a character, as the server's `post_talk_handler` has it with no AI about. What
+/// came of it (nothing, if it isn't about anything the game sees to), and what the page is to show.
+fn heard(them: &mut Player, line: &str, cmd: &Value) -> (Option<Done>, Value) {
+    let here = them.here();
+    let places = them.places();
+    if let Some(to) = travel::teleport(line).filter(|_| !them.arrived) {
+        return match travel_view::place(&to, here, &places).and_then(|go| them.teleport(&go)) {
+            Ok(mut out) => {
+                out["teleported"] = json!(true);
+                (Some(Ok((out["text"].as_str().unwrap_or_default().to_string(), true))), out)
+            }
+            Err(why) => (Some(Err(why)), json!({})),
+        };
+    }
+    if travel_view::wants_map(line) {
+        return (Some(Ok((travel_view::MAP_LINE.to_string(), false))), json!({ "show_map": true }));
+    }
+    // (Sitting down comes first: "go to the park and sit on a bench" is both.)
+    let round_here: Vec<String> = them.world.custom_structures.iter().map(|c| c.name.clone()).chain(places.iter().cloned()).collect();
+    if let Some(seat) = seats::hear(line, &round_here).filter(|_| !them.arrived) {
+        let done = match seat {
+            seats::Heard::Up => them.see_to(&Errand::Bar(bar_view::Ask { what: "stand".to_string(), ..Default::default() }), cmd),
+            seats::Heard::Sit(want, place) => {
+                // ("Go to the lighthouse and sit on a bench": there, then sit.)
+                let to = place.unwrap_or_else(|| match travel::hear(line, here, &places) {
+                    Some(Go::To(spot, _)) if spot != here => travel_view::name(spot).to_string(),
+                    _ => String::new(),
+                });
+                them.sit(&want, &to)
+            }
+        };
+        return (Some(done), json!({}));
+    }
+    let said = Errand::Said(line.to_string());
+    if let Some(about) = auction_view::hear(line) {
+        let show = match &about {
+            auction_view::Heard::Do(a) if a.what == "list" && (a.secs == 0 || a.item.is_empty()) => json!({ "sell": a.item, "qty": a.qty, "start": a.start, "secs": a.secs }),
+            auction_view::Heard::Board => json!({}),
+            _ => Value::Null,
+        };
+        return (Some(them.see_to(&said, cmd)), json!({ "show_auction": show }));
+    }
+    if let Some(about) = grocer_view::hear(line) {
+        return (Some(them.see_to(&said, cmd)), json!({ "show_grocer": about == grocer_view::Heard::Stock }));
+    }
+    match car_view::hear(line) {
+        Some(car_view::Heard::Do(ask)) if ask.what == "drive" => return (Some(them.drive(&ask)), json!({})),
+        Some(about) => return (Some(them.see_to(&said, cmd)), json!({ "show_cars": about == car_view::Heard::Stock })),
+        None => {}
+    }
+    if let Some(to) = travel::hear(line, here, &places) {
+        if car_view::on_foot(line) {
+            out_of_car(them.world, them.uid);
+        }
+        return (Some(them.go(&to)), json!({}));
+    }
+    // (Across the room, if it's nowhere on the map: "walk over to the fireplace".)
+    if let Some(walked) = indoors::hear(line).and_then(|to| indoors::walk_to(them.world, them.uid, &to, them.now)) {
+        return (Some(walked.map(|t| (t, false))), json!({}));
+    }
+    // ("Hit" and "go home" only mean anything in the middle of a hand, or away from it.)
+    let casinos = casino_view::hear(line).filter(|h| match h {
+        casino_view::Heard::Do(casino_view::Ask::Home) => !here.is_town(),
+        casino_view::Heard::Do(casino_view::Ask::Decide(_)) => them.till.table.hand.is_some(),
+        _ => true,
+    });
+    match casinos {
+        Some(casino_view::Heard::Board(game)) => return (Some(Ok((casino_view::board_line(game).to_string(), false))), json!({ "show_casino": game.map_or("", |g| g.key()) })),
+        Some(casino_view::Heard::Do(ask)) => {
+            return (Some(them.see_to(&Errand::Casino(ask), cmd)), json!({}));
+        }
+        None => {}
+    }
+    let bank = bank_view::hear(line);
+    let shop = if bank.is_some() { None } else { shop_view::hear(line) };
+    let menu = bank.is_none() && shop.is_none() && bar_view::hear(line) == Some(bar_view::Heard::Menu);
+    let done = them.see_to(&said, cmd);
+    let show = json!({ "show_shop": shop == Some(shop_view::Heard::Stock), "show_menu": menu, "show_bank": bank.is_some_and(|b| b.shows()) });
+    // (Nothing at all, for something that isn't about any of them.)
+    (Some(done).filter(|d| !matches!(d, Err(why) if why.is_empty())), show)
 }
 
 /// Takes the page's requests: which world to show, characters to place, pictures to draw.
@@ -613,7 +1095,11 @@ pub fn local_commands(mut sandbox: ResMut<SandboxRes>, mut chat: ResMut<ChatRes>
                 }
                 let n = cmd.get("n").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let world = &mut sandbox.world;
-                spawn_player(world, &mut town, &s("id"), &s("name"), &s("race"), &s("bio"), n, cmd.get("from").and_then(Value::as_str).map(slugged));
+                spawn_player(world, &mut town, &s("id"), &s("name"), &s("race"), &s("bio"), n);
+                stand_where_they_were(world, &mut town, &cmd);
+                if let Some(trip) = cmd.get("trip").and_then(Trip::load) {
+                    town.trips.insert(s("id"), trip);
+                }
                 if let (Some(uid), Some(bar)) = (town.players.get(&s("id")), cmd.get("bar")) {
                     drunk_as_before(world, *uid, bar);
                 }
@@ -623,303 +1109,66 @@ pub fn local_commands(mut sandbox: ResMut<SandboxRes>, mut chat: ResMut<ChatRes>
                 if let (Some(uid), Some(cars)) = (town.players.get(&s("id")), cmd.get("cars")) {
                     drives_as_before(world, *uid, cars);
                 }
+                if let (Some(uid), Some(food)) = (town.players.get(&s("id")), cmd.get("grocer")) {
+                    stocked_as_before(world, *uid, food);
+                }
+                if let (Some(uid), Some(things)) = (town.players.get(&s("id")), cmd.get("things")) {
+                    owns_as_before(world, *uid, things);
+                }
+                // (The Auction House as the page last had it, if this is the first it's been seen.)
+                if town.house_of != town_of(&town.world_id) {
+                    let kept = worldbox_core::b64_decode(&s("house")).ok().filter(|b| !b.is_empty());
+                    if let Some(Err(why)) = kept.map(|b| world.set_auction_bytes(&b)) {
+                        warn!("couldn't open the Auction House: {why}");
+                    }
+                    town.house_of = town_of(&town.world_id).to_string();
+                }
                 town.accounts.insert(s("id"), bank_view::load(cmd.get("bank").unwrap_or(&Value::Null)));
                 town.tables.insert(s("id"), casino_view::load(cmd.get("casino").unwrap_or(&Value::Null)));
                 town.publish_in = 0.0;
             }
-            // A line typed to a character: if it's about the bank, the gun shop or the bar, it's done
-            // here and now. The page keeps the coins and the account, and says what's in them.
-            "talk" => {
-                let now = (wb_local_now_ms() / 1000.0) as i64;
-                let table = casino_view::load(cmd.get("casino").unwrap_or(&Value::Null));
-                let here = Spot::from_world_id(&town.world_id);
-                let away = !here.is_town();
-                let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
-                let mut account = bank_view::load(cmd.get("bank").unwrap_or(&Value::Null));
-                let world = &mut sandbox.world;
-                let (gems, line) = (cmd.get("gems").and_then(Value::as_i64).unwrap_or(0), s("text"));
-                // ("Hit" and "go home" only mean anything in the middle of a hand, or away from it.)
-                let places = town_places(&town, world);
-                let about_map = travel_view::wants_map(&line);
-                // (Sitting down comes first: "go to the park and sit on a bench" is both.)
-                let round_here: Vec<String> = world.custom_structures.iter().map(|c| c.name.clone()).chain(places.iter().cloned()).collect();
-                let about_seat = if about_map { None } else { seats::hear(&line, &round_here) };
-                let about_cars = if about_map || about_seat.is_some() { None } else { car_view::hear(&line) };
-                if let (true, Some(&uid)) = (about_seat.is_some() || about_cars.is_some(), town.players.get(&s("id"))) {
-                    let LocalTown { sched, world_id, .. } = &mut *town;
-                    let (id, name) = (s("id"), s("name"));
-                    let mut cost = 0;
-                    let done = match (&about_seat, &about_cars) {
-                        (Some(seats::Heard::Up), _) => bar_view::act(world, uid, &bar_view::Ask { what: "stand".to_string(), ..Default::default() }, gold, now).map(|(_, text)| (text, false)).map_err(|why| json!({ "error": why })),
-                        (Some(seats::Heard::Sit(want, place)), _) => {
-                            // ("Go to the lighthouse and sit on a bench": there, then sit.)
-                            let to = place.clone().unwrap_or_else(|| match travel::hear(&line, here, &places) {
-                                Some(Go::To(spot, _)) if spot != here => travel_view::name(spot).to_string(),
-                                _ => String::new(),
-                            });
-                            sit(world, sched, &places, world_id, &id, uid, &name, want, &to, now)
-                        }
-                        (_, Some(car_view::Heard::Do(ask))) if ask.what == "drive" => drive(world, sched, &places, world_id, &id, uid, &name, ask, now).map(|text| (text, true)),
-                        (_, Some(car_view::Heard::Do(ask))) if away && ask.needs_shop() => Err(json!({ "travel": "town" })),
-                        _ => Ok(car_view::answer(world, uid, &line, gold, now).map(|(c, text)| { cost = c; (text, false) }).unwrap_or_default()),
-                    };
-                    let mut out = match done {
-                        Ok((text, trip)) => {
-                            let out = done_at_the_till(world, uid, &account, &table, cost, text, now);
-                            if trip { with_trip(out) } else { out }
-                        }
-                        Err(why) => why.get("error").map(|w| json!({ "text": w })).unwrap_or_else(|| with_cars(why.clone(), world, uid)),
-                    };
-                    out["show_cars"] = json!(about_cars == Some(car_view::Heard::Stock));
-                    wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                    town.publish_in = 0.0;
+            // What the Auction House owes them.
+            "settle" => {
+                let who = auction::tag(&s("id"));
+                let Some(uid) = town.players.get(&s("id")).copied() else {
+                    wb_local_put("__wbLocalBar", &s("ask"), &json!({ "error": "They aren't in the world right now." }).to_string());
                     continue;
-                }
-                let going = if about_map || about_cars.is_some() { None } else { travel::hear(&line, here, &places) };
-                if about_map || going.is_some() {
-                    let out = match (going, town.players.get(&s("id"))) {
-                        (Some(to), Some(&uid)) => {
-                            let LocalTown { sched, world_id, .. } = &mut *town;
-                            if car_view::on_foot(&line) {
-                                out_of_car(world, uid);
-                            }
-                            match go(world, sched, world_id, &s("id"), uid, &s("name"), &to, now) {
-                                Ok(text) => with_trip(done_at_the_till(world, uid, &account, &table, 0, text, now)),
-                                Err(why) => why.get("error").map(|w| json!({ "text": w })).unwrap_or_else(|| with_cars(why.clone(), world, uid)),
-                            }
-                        }
-                        (Some(_), None) => json!({}),
-                        (None, _) => json!({ "text": travel_view::MAP_LINE, "show_map": true }),
-                    };
-                    wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                    town.publish_in = 0.0;
-                    continue;
-                }
-                let casinos = casino_view::hear(&line).filter(|h| match h {
-                    casino_view::Heard::Do(casino_view::Ask::Home) => away,
-                    casino_view::Heard::Do(casino_view::Ask::Decide(_)) => table.hand.is_some(),
-                    _ => true,
-                });
-                if let (Some(heard), Some(&uid)) = (&casinos, town.players.get(&s("id"))) {
-                    let mut table = table;
-                    let mut purse = Purse { coins: gold, gems };
-                    let out = match heard {
-                        casino_view::Heard::Board(game) => json!({ "text": casino_view::board_line(*game), "show_casino": game.map_or("", |g| g.key()) }),
-                        casino_view::Heard::Do(ask) => {
-                            let seed = cmd.get("seed").and_then(Value::as_u64).unwrap_or(1);
-                            match at_the_casino(world, here, uid, &s("name"), ask, &mut table, &mut purse, seed, now) {
-                                Ok(text) => {
-                                    let mut out = done_at_the_till(world, uid, &account, &table, gold - purse.coins, text, now);
-                                    out["gems"] = json!(purse.gems);
-                                    out
-                                }
-                                // (Said, not shown as something gone wrong.)
-                                Err(why) => why.get("error").map(|w| json!({ "text": w })).unwrap_or(why),
-                            }
-                        }
-                    };
-                    town.tables.insert(s("id"), table);
-                    wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                    town.publish_in = 0.0;
-                    continue;
-                }
-                if away && casino_view::in_town_only(&line) {
-                    wb_local_put("__wbLocalBar", &s("ask"), &json!({ "travel": "town" }).to_string());
-                    continue;
-                }
-                let done = match town.players.get(&s("id")) {
-                    Some(&uid) => bank_view::answer(world, uid, &mut account, &s("text"), gold, now)
-                        .or_else(|| shop_view::answer(world, uid, &s("text"), gold, now))
-                        .or_else(|| bar_view::answer(world, uid, &s("text"), gold, now).map(|a| (a.cost, a.text)))
-                        .map(|(cost, text)| done_at_the_till(world, uid, &account, &table, cost, text, now)),
-                    None => None,
                 };
-                let mut out = done.unwrap_or_else(|| json!({}));
-                let bank = bank_view::hear(&s("text"));
-                let shop = if bank.is_some() { None } else { shop_view::hear(&s("text")) };
-                out["show_shop"] = json!(shop == Some(shop_view::Heard::Stock));
-                out["show_menu"] = json!(bank.is_none() && shop.is_none() && bar_view::hear(&s("text")) == Some(bar_view::Heard::Menu));
-                town.accounts.insert(s("id"), account);
-                out["show_bank"] = json!(bank.is_some_and(|b| b.shows()));
+                let mut till = till_of(&cmd);
+                let had = till.gold;
+                let paid = auction::settle(&mut sandbox.world, &who, Some(uid));
+                till.gold += paid.coins;
+                let mut out = done_at_the_till(&sandbox.world, uid, &who, &till, had, String::new(), (wb_local_now_ms() / 1000.0) as i64);
+                out["notes"] = json!(paid.notes);
                 wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
                 town.publish_in = 0.0;
             }
-            // A bet at the casinos, a hand played on, gems bought or sold, or the trip there or back.
-            "casino" => {
-                let now = (wb_local_now_ms() / 1000.0) as i64;
-                let n = |k: &str| cmd.get(k).and_then(Value::as_i64).unwrap_or(0);
-                let mut table = casino_view::load(cmd.get("casino").unwrap_or(&Value::Null));
-                let account = bank_view::load(cmd.get("bank").unwrap_or(&Value::Null));
-                let here = Spot::from_world_id(&town.world_id);
-                let mut purse = Purse { coins: n("gold"), gems: n("gems") };
-                let in_gems = cmd.get("in_gems").and_then(Value::as_bool).unwrap_or(false);
-                let seed = cmd.get("seed").and_then(Value::as_u64).unwrap_or(1);
-                let world = &mut sandbox.world;
-                let out = match town.players.get(&s("id")) {
-                    Some(&uid) => match casino_view::Ask::one(&s("do"), &s("game"), &s("on"), cmd.get("amount").unwrap_or(&Value::Null), in_gems)
-                        .map_err(|why| json!({ "error": why }))
-                        .and_then(|ask| at_the_casino(world, here, uid, &s("name"), &ask, &mut table, &mut purse, seed, now))
-                    {
-                        Ok(text) => {
-                            let mut out = done_at_the_till(world, uid, &account, &table, n("gold") - purse.coins, text, now);
-                            out["gems"] = json!(purse.gems);
-                            out
-                        }
-                        Err(why) => why,
-                    },
-                    None => json!({ "error": "They aren't in the town right now." }),
+            // Something for a character to do: said to them, or asked for on one of the boards or the map.
+            "talk" | "go" | "car" | "sit" | "casino" | "grocer" | "auction" | "bank" | "drink" | "gear" => {
+                let Some(uid) = town.players.get(&s("id")).copied() else {
+                    wb_local_put("__wbLocalBar", &s("ask"), &json!({ "error": "They aren't in the world right now." }).to_string());
+                    continue;
                 };
-                town.tables.insert(s("id"), table);
+                let out = asked(&mut sandbox.world, &mut town, uid, &cmd);
                 wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
                 town.publish_in = 0.0;
             }
-            // Somewhere to go, picked off the map; or just come there, with what they came for to do.
-            "go" | "arrive" => {
+            "auction_board" => {
                 let now = (wb_local_now_ms() / 1000.0) as i64;
-                let table = casino_view::load(cmd.get("casino").unwrap_or(&Value::Null));
-                let account = bank_view::load(cmd.get("bank").unwrap_or(&Value::Null));
-                let world = &mut sandbox.world;
-                let here = Spot::from_world_id(&town.world_id);
-                let places = if s("op") == "go" { town_places(&town, world) } else { Vec::new() };
-                let (id, name) = (s("id"), s("name"));
-                let out = match town.players.get(&id).copied() {
-                    Some(uid) => {
-                        let LocalTown { sched, world_id, .. } = &mut *town;
-                        let went = if s("op") == "go" {
-                            travel_view::place(&s("to"), here, &places)
-                                .map_err(|why| json!({ "error": why }))
-                                .and_then(|to| go(world, sched, world_id, &id, uid, &name, &to, now))
-                        } else {
-                            let then = s("then");
-                            let mark = match (then.strip_prefix("in:"), then.strip_prefix("at:").and_then(|t| t.split_once(','))) {
-                                (Some(b), _) => travel::sights(here).into_iter().find(|n| *n == b).map(Mark::Inside),
-                                (_, Some((x, y))) => x.parse().ok().zip(y.parse().ok()).map(|(x, y)| Mark::At(x, y)),
-                                _ => Some(Mark::All),
-                            };
-                            match (mark, then.strip_prefix("in:")) {
-                                (None, Some(b)) => straight_in(world, uid, b).map(|_| match cmd.get("car").and_then(Value::as_str) {
-                                    Some(c) => format!("{name} drove the {c} back to {}.", the(b)),
-                                    None => format!("{name} came back to town and went to {}.", the(b)),
-                                }),
-                                (mark, _) => arrive(world, sched, &id, uid, &name, slugged(&s("from")), here, mark.unwrap_or(Mark::All)),
-                            }
-                            .and_then(|text| match cmd.get("sit").and_then(Value::as_str) {
-                                Some(want) => sit_there(world, sched, &id, uid, &name, want, now).map(|sat| format!("{text} {sat}")),
-                                None => Ok(text),
-                            })
-                            .map_err(|why| json!({ "error": why }))
-                        };
-                        went.map_or_else(|why| with_cars(why, world, uid), |text| with_trip(done_at_the_till(world, uid, &account, &table, 0, text, now)))
-                    }
-                    None => json!({ "error": "They aren't in the world right now." }),
-                };
+                let id = s("id");
+                let mut out = auction_view::board(&sandbox.world, (!id.is_empty()).then(|| auction::tag(&id)).as_deref(), now);
+                // (It's open in town, wherever they are.)
+                out["open"] = json!(true);
                 wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                town.publish_in = 0.0;
             }
-            // A car bought, sold, driven somewhere or put back; or a seat taken.
-            "car" | "sit" => {
-                let now = (wb_local_now_ms() / 1000.0) as i64;
-                let table = casino_view::load(cmd.get("casino").unwrap_or(&Value::Null));
-                let account = bank_view::load(cmd.get("bank").unwrap_or(&Value::Null));
-                let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
-                let world = &mut sandbox.world;
-                let away = !Spot::from_world_id(&town.world_id).is_town();
-                let places = town_places(&town, world);
-                let (id, name) = (s("id"), s("name"));
-                let out = match town.players.get(&id).copied() {
-                    Some(uid) => {
-                        let LocalTown { sched, world_id, .. } = &mut *town;
-                        let no = |why: String| json!({ "error": why });
-                        let done = if s("op") == "sit" {
-                            sit(world, sched, &places, world_id, &id, uid, &name, &s("seat"), &s("to"), now).map(|(text, trip)| (0, text, trip))
-                        } else {
-                            car_view::Ask::one(&s("do"), &s("item"), &s("to")).map_err(no).and_then(|ask| match ask.what.as_str() {
-                                "drive" => drive(world, sched, &places, world_id, &id, uid, &name, &ask, now).map(|text| (0, text, true)),
-                                _ if away && ask.needs_shop() => Err(json!({ "travel": "town" })),
-                                _ => car_view::act(world, uid, &ask, gold, now).map(|(cost, text)| (cost, text, false)).map_err(no),
-                            })
-                        };
-                        match done {
-                            Ok((cost, text, trip)) => {
-                                let out = done_at_the_till(world, uid, &account, &table, cost, text, now);
-                                if trip { with_trip(out) } else { out }
-                            }
-                            Err(why) => with_cars(why, world, uid),
-                        }
-                    }
-                    None => json!({ "error": "They aren't in the world right now." }),
-                };
-                wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                town.publish_in = 0.0;
+            "groceries" => {
+                wb_local_put("__wbLocalBar", "groceries", &json!(grocer_view::stock()).to_string());
             }
             "car_lot" => {
                 wb_local_put("__wbLocalBar", "cars", &json!(car_view::stock()).to_string());
             }
             "casino_games" => {
                 wb_local_put("__wbLocalBar", "casino", &casino_view::games().to_string());
-            }
-            // Coins put in the bank or taken out, or a loan.
-            "bank" => {
-                let now = (wb_local_now_ms() / 1000.0) as i64;
-                let table = casino_view::load(cmd.get("casino").unwrap_or(&Value::Null));
-                let here = Spot::from_world_id(&town.world_id);
-                let away = !here.is_town();
-                let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
-                let mut account = bank_view::load(cmd.get("bank").unwrap_or(&Value::Null));
-                let world = &mut sandbox.world;
-                let out = match town.players.get(&s("id")) {
-                    _ if away => json!({ "travel": "town" }),
-                    Some(&uid) => match bank_view::Ask::one(&s("do"), cmd.get("amount").unwrap_or(&Value::Null))
-                        .and_then(|ask| bank_view::act(world, uid, &mut account, &ask, gold, now))
-                    {
-                        Ok((cost, text)) => done_at_the_till(world, uid, &account, &table, cost, text, now),
-                        Err(why) => json!({ "error": why }),
-                    },
-                    None => json!({ "error": "They aren't in the town right now." }),
-                };
-                town.accounts.insert(s("id"), account);
-                wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                town.publish_in = 0.0;
-            }
-            // A drink bought off the board, or one of theirs drunk.
-            "drink" => {
-                let now = (wb_local_now_ms() / 1000.0) as i64;
-                let table = casino_view::load(cmd.get("casino").unwrap_or(&Value::Null));
-                let here = Spot::from_world_id(&town.world_id);
-                let away = !here.is_town();
-                let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
-                let account = bank_view::load(cmd.get("bank").unwrap_or(&Value::Null));
-                let world = &mut sandbox.world;
-                let out = match town.players.get(&s("id")) {
-                    _ if away && casino_view::needs_bar(&s("do")) => json!({ "travel": "town" }),
-                    Some(&uid) => match bar_view::Ask::one(&s("do"), &s("drink")).and_then(|ask| bar_view::act(world, uid, &ask, gold, now)) {
-                        Ok((cost, text)) => done_at_the_till(world, uid, &account, &table, cost, text, now),
-                        Err(why) => json!({ "error": why }),
-                    },
-                    None => json!({ "error": "They aren't in the town right now." }),
-                };
-                wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                town.publish_in = 0.0;
-            }
-            // A weapon or armour bought off the price board, or one of theirs used or put away.
-            "gear" => {
-                let now = (wb_local_now_ms() / 1000.0) as i64;
-                let table = casino_view::load(cmd.get("casino").unwrap_or(&Value::Null));
-                let here = Spot::from_world_id(&town.world_id);
-                let away = !here.is_town();
-                let gold = cmd.get("gold").and_then(Value::as_i64).unwrap_or(0);
-                let account = bank_view::load(cmd.get("bank").unwrap_or(&Value::Null));
-                let world = &mut sandbox.world;
-                let out = match town.players.get(&s("id")) {
-                    _ if away && casino_view::needs_shop(&s("do")) => json!({ "travel": "town" }),
-                    Some(&uid) => match shop_view::Ask::one(&s("do"), &s("item")).and_then(|ask| shop_view::act(world, uid, &ask, gold, now)) {
-                        Ok((cost, text)) => done_at_the_till(world, uid, &account, &table, cost, text, now),
-                        Err(why) => json!({ "error": why }),
-                    },
-                    None => json!({ "error": "They aren't in the town right now." }),
-                };
-                wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
-                town.publish_in = 0.0;
             }
             "gun_shop" => {
                 wb_local_put("__wbLocalBar", "stock", &json!(shop_view::stock()).to_string());
@@ -973,6 +1222,7 @@ pub fn local_step(time: Res<Time>, mut sandbox: ResMut<SandboxRes>, mut town: Re
             residents::town_talk(world, sched, talk);
         }
         keep_everyone_inside(world, sched);
+        keep_going(world, &mut town, now);
     }
     if n == 5 {
         town.accum = 0.0;
@@ -1020,7 +1270,7 @@ fn gathering_targets(world: &World, u: &Unit) -> Value {
 
 /// What the character sheet shows about a character in the world (the server's `sheet_view`
 /// stats and inventory parts).
-fn unit_view(world: &World, u: &Unit, race: Race, account: &Account, table: &Table) -> Value {
+fn unit_view(world: &World, u: &Unit, who: &str, race: Race, account: &Account, table: &Table) -> Value {
     use icons::{icon_data_url, item_kind_art, BOAT, STONE, WOOD};
     let inv = &u.inventory;
     let custom_weapon = u.held_item_id.and_then(|hid| {
@@ -1094,7 +1344,7 @@ fn unit_view(world: &World, u: &Unit, race: Race, account: &Account, table: &Tab
             "hp": u.hp.round(), "max_hp": u.max_hp.round(),
             "attack": ((race.base_atk() + worldbox_core::village::gun_shop::attack_of(u)) as f64 * 10.0).round() / 10.0,
             "defence_pct": ((1.0 - u.damage_multiplier() as f64) * 100.0).round(),
-            "speed": (u.move_speed() as f64 * 100.0).round() / 100.0,
+            "speed": (travel::PACE as f64 * 100.0).round() / 100.0,
             "kills": u.kills, "age": u.age_years(), "traits": u.traits.summary(),
             "x": u.x.round(), "y": u.y.round(),
         },
@@ -1112,6 +1362,10 @@ fn unit_view(world: &World, u: &Unit, race: Race, account: &Account, table: &Tab
         "casino": casino_view::view(world, u, table),
         "cars": car_view::view(world, u),
         "sitting": seats::sitting(world, u),
+        "grocer": grocer_view::view(world, u),
+        "auction": auction_view::view(world, u, who, (wb_local_now_ms() / 1000.0) as i64),
+        "owed": auction::owes(world, who, Some(u.id)),
+        "things": things_of(u),
         "targets": gathering_targets(world, u),
     })
 }
@@ -1127,11 +1381,26 @@ pub fn local_publish(time: Res<Time>, sandbox: Res<SandboxRes>, mut town: ResMut
     }
     town.publish_in = 0.5;
     let world = &sandbox.world;
+    if !town.house_of.is_empty() {
+        let house = world.auction_bytes();
+        if house != town.house_sent {
+            wb_local_put("__wbLocalHouse", &town.house_of, &worldbox_core::b64_encode(&house));
+            town.house_sent = house;
+        }
+    }
     let mut players = serde_json::Map::new();
     for (id, uid) in &town.players {
         let Some(u) = world.units.iter().find(|u| u.id == *uid && u.hp > 0.0) else { continue };
         let race = town.sched.characters.get(id).map(|c| c.race).unwrap_or(Race::Human);
-        players.insert(id.clone(), unit_view(world, u, race, town.accounts.get(id).unwrap_or(&Account::default()), town.tables.get(id).unwrap_or(&Table::default())));
+        let mut view = unit_view(world, u, &auction::tag(id), race, town.accounts.get(id).unwrap_or(&Account::default()), town.tables.get(id).unwrap_or(&Table::default()));
+        // (Where they are and where they're going, for the page to keep, and to take them on.)
+        view["pos"] = json!({ "world": town.world_id, "at": [u.x, u.y], "inside": u.inside_home.map(|h| [h.0, h.1]) });
+        let trip = town.trips.get(id);
+        view["trip"] = json!(trip.map(Trip::save));
+        view["on_the_way"] = json!(trip.map(|t| t.goal.bound_for(t.to)));
+        view["crossing"] = json!(town.crossing.get(id).map(|s| json!({ "slug": s.slug().unwrap_or(""), "place": s.name() })));
+        view["came"] = town.came.get(id).cloned().unwrap_or(Value::Null);
+        players.insert(id.clone(), view);
     }
     let places: Vec<Value> = places_in(world)
         .into_iter()
@@ -1146,4 +1415,82 @@ pub fn local_publish(time: Res<Time>, sandbox: Res<SandboxRes>, mut town: ResMut
         "players": players,
     });
     wb_local_publish(&state.to_string());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn town_with_wanda(world_id: &str) -> (World, LocalTown, u32) {
+        let mut world = World::generate_for_world_id(world_id, seed_for(world_id));
+        let mut town = LocalTown { world_id: world_id.to_string(), ..Default::default() };
+        seed_residents(&mut world, &mut town.sched);
+        keep_everyone_inside(&mut world, &town.sched);
+        spawn_player(&mut world, &mut town, "w", "Wanda", "human", "", 0);
+        let uid = town.players["w"];
+        (world, town, uid)
+    }
+
+    fn walk(world: &mut World, town: &mut LocalTown) {
+        for i in 0..6000 {
+            if town.came.contains_key("w") || town.crossing.contains_key("w") {
+                return;
+            }
+            town.sched.step(world, 0, 600);
+            world.tick();
+            world.tick();
+            keep_everyone_inside(world, &town.sched);
+            keep_going(world, town, i / 10);
+        }
+        panic!("still on the way");
+    }
+
+    #[test]
+    fn they_walk_to_what_they_are_sent_to_do_without_a_server_too() {
+        let (mut world, mut town, uid) = town_with_wanda("norcal-town");
+        let ask = |mut cmd: Value| {
+            cmd["id"] = json!("w");
+            cmd["name"] = json!("Wanda");
+            cmd["gold"] = json!(100);
+            cmd
+        };
+        let was = on(world.units.iter().find(|u| u.id == uid).unwrap());
+        // Bought off the board from somewhere else in town: they set out for it, and nothing's bought yet.
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "drink", "do": "buy", "drink": "Loggers Lager" })));
+        assert!(out["error"].is_null() && out["cost"] == json!(0) && out["trip"] == json!(true), "{out}");
+        assert!(out["text"].as_str().unwrap().contains("Loggers Bar"), "{}", out["text"]);
+        assert!(gap(on(world.units.iter().find(|u| u.id == uid).unwrap()), was) <= 3);
+        // (And another thing while they're about it.)
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "buy a Quarry Stout" })));
+        assert!(out["text"].as_str().unwrap().contains("do that too"), "{out}");
+        walk(&mut world, &mut town);
+        let came = town.came.remove("w").unwrap();
+        let errands = came["errands"].as_array().unwrap().clone();
+        assert_eq!(errands.len(), 2);
+        let costs: Vec<i64> = errands
+            .into_iter()
+            .map(|mut e| {
+                e["arrived"] = json!(true);
+                asked(&mut world, &mut town, uid, &ask(e))["cost"].as_i64().unwrap_or(-1)
+            })
+            .collect();
+        assert_eq!(costs, vec![3, 5]);
+
+        // Off across the map: to the edge, where the page takes them on; and in at the other side.
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "go to River Bend" })));
+        assert_eq!(out["trip"], json!(true), "{out}");
+        walk(&mut world, &mut town);
+        let next = town.crossing["w"];
+        let trip = town.trips["w"].save();
+        let (mut world, mut town, uid) = town_with_wanda(&format!("norcal-town__{}", next.slug().unwrap()));
+        stand_where_they_were(&mut world, &mut town, &json!({ "id": "w", "from": "" }));
+        let u = world.units.iter().find(|u| u.id == uid).unwrap();
+        assert!(gap(on(u), travel::way_in(Spot::TOWN, next).unwrap().1) <= 3);
+        town.trips.insert("w".into(), Trip::load(&trip).unwrap());
+        walk(&mut world, &mut town);
+
+        // Teleporting is only for when it's asked for.
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "teleport to the bank" })));
+        assert_eq!((&out["jump"], &out["put"], &out["teleported"]), (&json!(""), &json!("in:Pioneer Bank"), &json!(true)), "{out}");
+    }
 }

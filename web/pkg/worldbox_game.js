@@ -18,8 +18,10 @@ import * as import5 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
 import * as import6 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
 import * as import7 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
 import * as import8 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
-import * as import9 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js"
-import * as import10 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js"
+import * as import9 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
+import * as import10 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js"
+import * as import11 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js"
+import * as import12 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js"
 
 function __wbg_get_imports() {
     const import0 = {
@@ -1596,7 +1598,7 @@ function __wbg_get_imports() {
         __wbg_wb_local_put_fdfb067a0c8e4738: function(arg0, arg1, arg2, arg3, arg4, arg5) {
             wb_local_put(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3), getStringFromWasm0(arg4, arg5));
         },
-        __wbg_wb_open_casino_9493281643354357: function(arg0, arg1) {
+        __wbg_wb_open_casino_41292eb262d23a2c: function(arg0, arg1) {
             wb_open_casino(getStringFromWasm0(arg0, arg1));
         },
         __wbg_wb_pop_agent_sync_payload_daf7c61259e334c6: function(arg0) {
@@ -1868,8 +1870,10 @@ function __wbg_get_imports() {
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import6,
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import7,
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import8,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import9,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js": import10,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import9,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import10,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import11,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js": import12,
     };
 }
 

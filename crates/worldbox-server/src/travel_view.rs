@@ -20,6 +20,7 @@ pub fn place(to: &str, here: Spot, town: &[String]) -> Result<Go, String> {
         "" => return Err("Say where to go: a place on the map, or north, south, east or west.".to_string()),
         "home" | "town" | "back" | "norcal" | "norcal town" | "house" | "back to town" => return Ok(Go::Home),
         "outside" | "out" | "outdoors" => return Ok(Go::Outside),
+        "stop" | "stay" | "here" | "stop here" | "stay here" | "nowhere" => return Ok(Go::Stop),
         "explore" | "anywhere" | "around" | "somewhere" => return Ok(Go::Explore),
         "north" | "south" | "east" | "west" => return Ok(Go::Way(travel::side(said).unwrap())),
         _ => {}
@@ -31,6 +32,20 @@ pub fn place(to: &str, here: Spot, town: &[String]) -> Result<Go, String> {
         }
     }
     there.map(|(spot, mark)| Go::To(spot, mark)).ok_or_else(|| format!("There's nowhere called {} on the map.", to.trim()))
+}
+
+/// What somebody's told who hasn't said where: that it's for them to say, and what there is.
+/// `buildings` is what's here to go into.
+pub fn where_to(name: &str, here: Spot, buildings: &[String]) -> String {
+    let some: Vec<&str> = buildings.iter().take(6).map(String::as_str).collect();
+    let near = match some.as_slice() {
+        [] => String::new(),
+        all => format!(" Here there's {}.", all.join(", ")),
+    };
+    let mut ways: Vec<String> = ways_from(here).iter().map(|w| format!("{} to {}", w.0.word(), self::name(w.2))).collect();
+    ways.dedup();
+    let ways = if ways.is_empty() { String::new() } else { format!(" The ways out go {}.", ways.join(", ")) };
+    format!("Where to is up to {name}: say a place.{near}{ways} Or anywhere else on the map.")
 }
 
 /// Whether a line's asking to see the map.
@@ -73,7 +88,7 @@ pub fn brief(world_id: &str) -> Value {
         "place": if here.is_town() { "town".to_string() } else { format!("{} ({})", here.name(), about(here)) },
         "buildings_to_go_into": travel::sights(here),
         "roads_and_trails": ways,
-        "note": "You can go anywhere on the map: respond with action_type TRAVEL_TO and params.target_poi set to a place (Frost Hollow, the lighthouse, town...) or a side (north, south, east, west). The travel tool lists every place.",
+        "note": "You can go anywhere on the map: respond with action_type TRAVEL_TO and params.target_poi set to a place (Frost Hollow, the lighthouse, town...) or a side (north, south, east, west). The travel tool lists every place. Nobody picks for you: where you walk or drive, and when, is your decision, and you stay where you are until you make one. You go there step by step (about a minute an area) and are told when you've arrived; nobody but your player can teleport you.",
     })
 }
 
@@ -120,6 +135,7 @@ mod tests {
         assert!(go("atlantis").unwrap_err().contains("atlantis") && go(" ").is_err());
         assert_eq!(way(Spot::TOWN, Edge::South), Ok(at("south-woods")));
         assert!(way(at("dry-gulch"), Edge::East).unwrap_err().contains("west to Cattle Ranch"));
+        assert!(where_to("Wanda", Spot::TOWN, &town).contains("up to Wanda") && where_to("Wanda", Spot::TOWN, &town).contains("south to South Woods"));
         assert!(wants_map("Can you show me the map?") && wants_map("where can you go") && !wants_map("map out a plan"));
         assert_eq!(places("norcal-town__frost-hollow").as_array().unwrap().len(), 49);
     }

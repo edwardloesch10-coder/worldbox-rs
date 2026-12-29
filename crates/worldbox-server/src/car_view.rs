@@ -8,9 +8,9 @@ use worldbox_core::village::car_art::{picture, View};
 use worldbox_core::village::{bar, car_lot};
 use worldbox_core::{Unit, World};
 
-/// How fast one goes, in a few words.
-fn does(r: &car_lot::Ride) -> String {
-    format!("{} times walking pace{}", r.speed, if r.rough { ", on road or off it" } else { " on a road" })
+/// Where one goes, in a few words. (They all go at walking pace.)
+fn does(r: &car_lot::Ride) -> &'static str {
+    if r.rough { "Goes off the road too" } else { "Keeps to the road" }
 }
 
 /// Everything Dave sells, in the order it's on the price board, with a picture each.
@@ -19,7 +19,7 @@ pub fn stock() -> Vec<Value> {
         .iter()
         .map(|r| {
             let p = picture(r, View::Side, 84, false);
-            json!({ "name": r.name, "kind": r.kind, "price": r.price, "sells_for": car_lot::gives(r), "note": r.note, "does": does(r), "speed": r.speed, "off_road": r.rough,
+            json!({ "name": r.name, "kind": r.kind, "price": r.price, "sells_for": car_lot::gives(r), "note": r.note, "does": does(r), "off_road": r.rough,
                 "icon": super::icons::pixels_data_url(r.name, p.width, p.height, &p.pixels) })
         })
         .collect()
@@ -46,7 +46,7 @@ pub struct Ask {
     pub what: String,
     /// Which car: its name, or nothing for whichever there is.
     pub item: String,
-    /// Where to drive to (nothing for a drive around).
+    /// Where to drive to: theirs to say. (Nothing just gets the car out.)
     pub to: String,
 }
 
@@ -77,7 +77,7 @@ pub fn act(world: &mut World, unit_id: u32, ask: &Ask, gold: i64, now: i64) -> R
             let u = world.units.iter_mut().find(|u| u.id == unit_id).ok_or("They aren't in the world right now.")?;
             let name = u.name.clone();
             let car = car_lot::put_back(u).map(|i| car_lot::STOCK[i].name).ok_or_else(|| format!("{name} isn't out in a car."))?;
-            if u.inside_home.is_none() && car_lot::shop_at(world).is_some() {
+            if u.inside_home.is_none() && !u.own_mind && car_lot::shop_at(world).is_some() {
                 car_lot::go(world, unit_id, now)?;
             }
             Ok((0, format!("{name} parked. The {car} is back at the Car Dealership.")))
@@ -189,7 +189,7 @@ pub fn answer(world: &mut World, unit_id: u32, said: &str, gold: i64, now: i64) 
         Heard::Stock => (0, "Here's what Dave sells. Click a car to buy it: it's kept at the dealership, and I can drive it whenever you like.".to_string()),
         Heard::Price(i) => {
             let r = &car_lot::STOCK[i];
-            (0, format!("Dave wants {} coins for the {} ({}), and gives {} for one.", r.price, r.name, does(r), car_lot::gives(r)))
+            (0, format!("Dave wants {} coins for the {}, and gives {} for one. {}.", r.price, r.name, car_lot::gives(r), does(r)))
         }
         Heard::Theirs => {
             let mine: Vec<&str> = car_lot::owned(u).into_iter().map(|i| car_lot::STOCK[i].name).collect();

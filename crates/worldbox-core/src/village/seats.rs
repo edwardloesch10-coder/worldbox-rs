@@ -468,23 +468,25 @@ mod tests {
         let mut world = World::generate_for_world_id("norcal-town", 7);
         let (mut sched, id) = visitor(&mut world, false);
         let lib = bar::place_of(&world, "Pioneer Bank").unwrap();
-        bar::go(&mut world, id, NOW).unwrap();
+        sched.step(&mut world, NOW, 600);
+        let bar = bar::bar_at(&world).unwrap();
+        world.enter_home(id, bar.0, bar.1);
         let text = sched.sit(&mut world, "guest", "sofa", Some(lib), NOW).unwrap();
-        assert!(text.contains("on the sofa"), "{text}");
-        assert!(run(&mut sched, &mut world, 60, |w| settled(w, unit(w, id))) && unit(&world, id).inside_home == Some(lib));
+        assert!(text.contains("on the way into the Pioneer Bank to sit down"), "{text}");
+        assert!(run(&mut sched, &mut world, 240, |w| settled(w, unit(w, id))) && unit(&world, id).inside_home == Some(lib));
         // No pews in a bank: off to where there are some
         let text = sched.sit(&mut world, "guest", "pew", None, NOW).unwrap();
-        assert!(text.contains("in a pew") && unit(&world, id).inside_home != Some(lib), "{text}");
-        assert!(run(&mut sched, &mut world, 60, |w| settled(w, unit(w, id))));
+        assert!(text.contains("on the way") && unit(&world, id).inside_home != Some(lib), "{text}");
+        assert!(run(&mut sched, &mut world, 240, |w| settled(w, unit(w, id)) && unit(w, id).inside_home.is_some()));
         // Out to a bench, and there they stay
         sched.sit(&mut world, "guest", "bench outside", None, NOW).unwrap();
-        assert!(run(&mut sched, &mut world, 240, |w| settled(w, unit(w, id)) && unit(w, id).inside_home.is_none()), "{:?}", unit(&world, id).seat);
+        assert!(run(&mut sched, &mut world, 480, |w| settled(w, unit(w, id)) && unit(w, id).inside_home.is_none()), "{:?}", unit(&world, id).seat);
         let at = (unit(&world, id).x, unit(&world, id).y);
         assert!(benches(&world).iter().any(|b| (b.x, b.y) == at));
         assert!(!run(&mut sched, &mut world, 30, |w| (unit(w, id).x, unit(w, id).y) != at), "wandered off");
         assert!(sched.out_of_doors().contains(&id));
         stand(&mut world, id, NOW).unwrap();
-        assert!(run(&mut sched, &mut world, 60, |w| (unit(w, id).x, unit(w, id).y) != at), "stuck to the bench");
+        assert!(unit(&world, id).seat.is_none() && !run(&mut sched, &mut world, 30, |w| (unit(w, id).x, unit(w, id).y) != at), "wandered off");
     }
 
     #[test]
@@ -493,7 +495,7 @@ mod tests {
             let mut world = World::generate_area(7, Spot::from_slug(slug).unwrap());
             let (mut sched, id) = visitor(&mut world, true);
             sched.sit(&mut world, "guest", want, None, NOW).unwrap();
-            assert!(run(&mut sched, &mut world, 300, |w| settled(w, unit(w, id))), "{slug} {want}");
+            assert!(run(&mut sched, &mut world, 600, |w| settled(w, unit(w, id))), "{slug} {want}");
             let u = unit(&world, id);
             assert!(u.inside_home.is_some() || benches(&world).iter().any(|b| b.x == u.x && (what.is_empty() || b.what == what)));
         }
