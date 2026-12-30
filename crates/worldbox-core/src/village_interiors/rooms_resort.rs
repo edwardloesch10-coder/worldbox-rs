@@ -504,11 +504,11 @@ pub(super) fn build_rental(render_pixels: bool) -> HiResRoom {
 }
 
 pub(super) const GONDOLA_SPOTS: [(f32, f32, &str); 5] = [
-    (0.18, 0.30, "Watching the great wheel go round"),
-    (0.82, 0.30, "Pressing the red button again"),
+    (0.18, 0.30, "Trying to turn the great wheel by hand"),
+    (0.82, 0.30, "Pressing the red button, and nothing happening"),
     (0.50, 0.28, "Waiting for a cabin with nobody in it"),
     (0.18, 0.86, "Holding their ticket out to no one"),
-    (0.76, 0.86, "Listening to the cable hum"),
+    (0.76, 0.86, "Looking up at the end of the snapped cable"),
 ];
 
 pub(super) fn build_gondola(render_pixels: bool) -> HiResRoom {
@@ -534,11 +534,17 @@ pub(super) fn build_gondola(render_pixels: bool) -> HiResRoom {
     }
     r.mark_tiles(10, 7, 12, 11, CellState::Occupied);
     if r.render_pixels {
-        // The bullwheel, and the cable round it and out through the wall.
+        // The bullwheel, and the cable round it and out through the wall, as far as it goes.
         let (cx, cy) = (256.0f32, 200.0f32);
-        for dy in [-88.0f32, 88.0] {
-            stroke(&mut r, &[(cx, cy + dy), (1250.0, cy + dy * 0.72)], 4.4, 4.4, OUT);
-            stroke(&mut r, &[(cx, cy + dy), (1250.0, cy + dy * 0.72)], 2.4, 2.4, STEEL);
+        // (The upper side's snapped, and lies where it whipped back to.)
+        let whole = [(cx, cy + 88.0), (1250.0, cy + 63.0)];
+        let snapped = [(cx, cy - 88.0), (404.0, cy - 86.0), (432.0, cy - 66.0), (424.0, cy - 30.0), (398.0, cy - 14.0), (392.0, cy + 14.0), (416.0, cy + 26.0)];
+        for cable in [&whole[..], &snapped[..]] {
+            stroke(&mut r, cable, 4.4, 4.4, OUT);
+            stroke(&mut r, cable, 2.4, 2.4, STEEL);
+        }
+        for (dx, dy) in [(12.0f32, -5.0f32), (14.0, 3.0), (9.0, 9.0)] {
+            stroke(&mut r, &[(416.0, cy + 26.0), (416.0 + dx, cy + 26.0 + dy)], 1.6, 0.8, OUT);
         }
         r.ellipse_px(cx + 6.0, cy + 12.0, 96.0, 92.0, [34, 38, 54, 255]);
         for (rad, c) in [(94.0f32, OUT), (90.0, YELLOW), (78.0, OUT), (75.0, [52, 58, 78, 255])] {

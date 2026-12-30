@@ -1016,9 +1016,8 @@ fn next_job(rng: &mut crate::rng::Rng, guests: &[f32]) -> (f32, f32, &'static st
 /// One tick of Harry about his work.
 pub(crate) fn step_keeper(u: &mut Unit, rng: &mut crate::rng::Rng, guests: &[f32]) {
     mind_the_shop(u);
-    if !bar::amble(u, u.home_activity == SERVE) && rng.chance(0.028) {
-        let (x, y, doing) = next_job(rng, guests);
-        (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    if bar::done_there(u, rng, u.home_activity == SERVE) {
+        bar::next_errand(u, rng, BEHIND, "Minding the gun shop", |rng| next_job(rng, guests));
     }
 }
 
@@ -1372,7 +1371,7 @@ mod tests {
                 assert!((minute == 0 && t == 0) || step < 1.0, "he went {} tiles in a tick", step);
                 still += (step < 0.001) as usize;
                 // Stood still, he's never where the price board or the till hides him
-                assert!(step >= 0.001 || at.1 < 6.8 || (in_view(at.0) - at.0).abs() < 0.01, "he can't be seen at {:?}", at);
+                assert!(step >= 0.001 || at.1 < AT_COUNTER - 1.2 || (in_view(at.0) - at.0).abs() < 0.01, "he can't be seen at {:?}", at);
                 was = at;
                 seen.insert(at.0 as usize);
             }

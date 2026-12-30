@@ -166,6 +166,7 @@ fn resort_feet(thing: ski_resort::ResortThing) -> &'static [Foot] {
         OreCart => &[(-1.4, 1.5, 1.2)],
         IceSpikes => &[(-1.8, 1.8, 1.1)],
         FallenChair => &[(-1.4, 1.3, 0.9)],
+        FallenCabin => &[(-1.9, 1.9, 1.3)],
         Sled => &[(-1.2, 1.4, 0.7)],
         Boulder => &[(-1.6, 1.6, 1.2)],
     }
@@ -251,6 +252,8 @@ fn coast_feet(thing: coast::CoastThing) -> &'static [Foot] {
 
 /// What a lift's towers stand on.
 const TOWER: &[Foot] = &[(-0.8, 0.8, 0.8)];
+/// The stump of one, and its head on the ground beside it.
+const SNAPPED_TOWER: &[Foot] = &[(-0.8, 3.0, 0.9)];
 
 /// And a sign on a lot that's for sale.
 const SIGN: &[Foot] = &[(-1.1, 1.1, 0.5)];
@@ -273,8 +276,13 @@ fn standing(world: &World) -> Vec<Standing> {
     }
     if let Some(which) = ski_resort::quarter_of(world) {
         out.extend(ski_resort::resort_props(which).iter().map(|p| (p.x, p.y, p.flip, p.thing.big(), resort_feet(p.thing))));
-        let towers = ski_resort::LIFTS.iter().flat_map(|l| l.towers()).filter_map(|(x, y)| ski_resort::local(which, x, y));
-        out.extend(towers.map(|(x, y)| (x, y, false, 1.0, TOWER)));
+        for l in &ski_resort::LIFTS {
+            for (i, (x, y)) in l.towers().into_iter().enumerate() {
+                if let Some((x, y)) = ski_resort::local(which, x, y) {
+                    out.push((x, y, false, 1.0, if l.snapped.contains(&i) { SNAPPED_TOWER } else { TOWER }));
+                }
+            }
+        }
     }
     if summer_camp::is_camp(world) {
         out.extend(summer_camp::left_behind(world).iter().map(|p| (p.x, p.y, p.flip, p.what.big(), camp_feet(p.what))));

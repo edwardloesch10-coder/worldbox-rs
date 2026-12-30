@@ -143,7 +143,7 @@ pub fn on(what: &str) -> &'static str {
 }
 
 /// The same, as what they're doing.
-fn doing(what: &str) -> &'static str {
+pub(super) fn doing(what: &str) -> &'static str {
     match what {
         "sofa" => "Sitting on the sofa",
         "armchair" => "Sitting in an armchair",
@@ -267,6 +267,8 @@ pub fn choose(world: &World, u: &Unit, want: &str, place: Option<(usize, usize)>
     let house = world
         .custom_structures
         .iter()
+        // (Nobody goes across town to get into somebody else's bed.)
+        .filter(|c| !want.contains(&"bed") || super::land::house_at(world, (c.x, c.y)).is_some())
         .filter(|c| !outside && Some((c.x, c.y)) != u.inside_home && !locked_to(world, u, (c.x, c.y)) && free_in(world, (c.x, c.y), want, u.id, (0.5, 0.9)).is_some())
         .map(|c| (gap(c.x as f32, c.y as f32) + if indoors { 0.0 } else { 20.0 }, Choice::In((c.x, c.y))))
         .min_by(|a, b| a.0.total_cmp(&b.0));

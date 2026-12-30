@@ -257,7 +257,7 @@ pub fn mind_the_house(u: &mut Unit) {
 
 /// The nearest place along the rostrum where nothing standing on it hides him.
 fn in_view(x: f32) -> f32 {
-    x.clamp(35.4, 41.8)
+    x.clamp(32.0, 42.8)
 }
 
 const CALLING: &str = "Bringing down the gavel";
@@ -267,20 +267,21 @@ pub(crate) fn step_keeper(world: &mut World, ui: usize) {
     let lots = !world.auction.lots.is_empty();
     let (u, rng) = (&mut world.units[ui], &mut world.rng);
     mind_the_house(u);
-    if bar::amble(u, u.home_activity == CALLING) || !rng.chance(0.028) {
+    if !bar::done_there(u, rng, u.home_activity == CALLING) {
         return;
     }
-    let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
-    let (x, y, doing) = match rng.range_usize(10) {
-        0..=3 if lots => (in_view(anywhere), AT_COUNTER, "Taking bids"),
-        0..=1 => (anywhere, 8.4 + rng.next_f32(), "Practising going, going, gone"),
-        2..=3 => (anywhere, 9.0 + rng.next_f32(), "Holding something up to the light"),
-        4 => (32.8, AT_COUNTER, "Counting out what's owed"),
-        5 => (46.0, AT_COUNTER, "Chalking up the next lot"),
-        6 => (in_view(anywhere), AT_COUNTER, "Polishing his gavel"),
-        _ => (in_view(anywhere), AT_COUNTER, "Looking for a raised hand"),
-    };
-    (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    bar::next_errand(u, rng, BEHIND, "Looking for a raised hand", |rng| {
+        let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
+        match rng.range_usize(10) {
+            0..=3 if lots => (in_view(anywhere), AT_COUNTER, "Taking bids"),
+            0..=1 => (anywhere, 8.4 + rng.next_f32(), "Practising going, going, gone"),
+            2..=3 => (anywhere, 9.0 + rng.next_f32(), "Holding something up to the light"),
+            4 => (32.8, AT_COUNTER, "Counting out what's owed"),
+            5 => (46.0, AT_COUNTER, "Chalking up the next lot"),
+            6 => (in_view(anywhere), AT_COUNTER, "Polishing his gavel"),
+            _ => (in_view(anywhere), AT_COUNTER, "Looking for a raised hand"),
+        }
+    });
 }
 
 /// Abe calls it out, for the whole town.

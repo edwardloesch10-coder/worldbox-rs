@@ -297,18 +297,19 @@ const SERVING: &str = "Making the introductions";
 pub(crate) fn step_keeper(world: &mut World, ui: usize) {
     let (u, rng) = (&mut world.units[ui], &mut world.rng);
     mind_the_animals(u);
-    if bar::amble(u, u.home_activity == SERVING) || !rng.chance(0.028) {
+    if !bar::done_there(u, rng, u.home_activity == SERVING) {
         return;
     }
-    let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
-    let (x, y, doing) = match rng.range_usize(10) {
-        0..=2 => (anywhere, BEHIND.1 + 0.2 + rng.next_f32() * 0.4, "Weighing out breakfasts"),
-        3 => (34.6, AT_COUNTER, "Counting fingers, all still there"),
-        4..=5 => (anywhere, 8.6 + rng.next_f32(), "Asking who's a good one"),
-        // (Where nothing standing on the counter's in the way.)
-        _ => (anywhere.clamp(35.5, 41.8), AT_COUNTER, "Minding the animals"),
-    };
-    (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    bar::next_errand(u, rng, BEHIND, "Minding the animals", |rng| {
+        let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
+        match rng.range_usize(10) {
+            0..=2 => (anywhere, BEHIND.1 + 0.2 + rng.next_f32() * 0.4, "Weighing out breakfasts"),
+            3 => (34.6, AT_COUNTER, "Counting fingers, all still there"),
+            4..=5 => (anywhere, 8.6 + rng.next_f32(), "Asking who's a good one"),
+            // (Where nothing standing on the counter's in the way.)
+            _ => (anywhere.clamp(32.0, 42.6), AT_COUNTER, "Minding the animals"),
+        }
+    });
 }
 
 fn kit_says(world: &mut World, to: &str, lines: &[&str]) {

@@ -462,19 +462,50 @@ pub(super) fn amble(u: &mut Unit, serving: bool) -> bool {
         return false;
     }
     // Easing off as they get there
-    let step = if serving { SERVING } else { AMBLE }.min(0.05 + far * 0.35).min(far);
+    let pace = if serving { SERVING } else { AMBLE * u.stroll.gait() };
+    let step = pace.min(0.05 + far * 0.35).min(far);
     u.home_room_x += dx / far * step / ROOM.0;
     u.home_room_y += dy / far * step / ROOM.1;
     true
 }
 
+/// One tick of a shopkeeper about their work: whether they've got to where they were off to, and
+/// spent long enough there. How long that is differs, and so does how fast they walk to the next.
+pub(super) fn done_there(u: &mut Unit, rng: &mut crate::rng::Rng, serving: bool) -> bool {
+    !amble(u, serving) && u.stroll.waited(rng)
+}
+
+/// What a shopkeeper does next: `job` thinks of something that's to be done, and now and then they
+/// just stretch their legs behind the counter instead (`strip`), anywhere on the floor there. It's
+/// never the spot they're on already.
+pub(super) fn next_errand(
+    u: &mut Unit,
+    rng: &mut crate::rng::Rng,
+    strip: (f32, f32, f32, f32),
+    minding: &'static str,
+    mut job: impl FnMut(&mut crate::rng::Rng) -> (f32, f32, &'static str),
+) {
+    for _ in 0..4 {
+        let (x, y, doing) = if rng.chance(0.35) {
+            // (Back from the counter, where nothing on it hides them.)
+            let up_to = |rng: &mut crate::rng::Rng, a: f32, b: f32| a + rng.next_f32() * (b - a);
+            (up_to(rng, strip.0 + 0.3, strip.2 - 0.3), up_to(rng, strip.1 + 0.1, strip.3 - 1.3), minding)
+        } else {
+            job(rng)
+        };
+        let far = (x - u.home_room_x * ROOM.0).hypot(y - u.home_room_y * ROOM.1);
+        (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+        if far > 0.8 {
+            return;
+        }
+    }
+}
+
 /// One tick of Larry about his work: an unhurried walk to each thing, and a while spent at it.
 pub(crate) fn step_keeper(u: &mut Unit, rng: &mut crate::rng::Rng, taken: &[bool]) {
     mind_the_bar(u);
-    if !amble(u, u.home_activity == SERVE) && rng.chance(0.028) {
-        // (About three and a half seconds on average, sometimes a good deal more.)
-        let (x, y, doing) = next_job(rng, taken);
-        (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    if done_there(u, rng, u.home_activity == SERVE) {
+        next_errand(u, rng, BEHIND, "Tending the bar", |rng| next_job(rng, taken));
     }
 }
 

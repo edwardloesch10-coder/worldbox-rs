@@ -120,7 +120,7 @@ impl Scaled for ResortThing {
         match self {
             SkiJump => 1.0,
             GiantSnowman | IceSpikes | Boulder => 0.8,
-            Snowcat | FallenChair => 0.75,
+            Snowcat | FallenChair | FallenCabin => 0.75,
             WelcomeSign | Net => 0.7,
             RunSign(_) => 0.65,
             BuriedCar(_) => 0.62,

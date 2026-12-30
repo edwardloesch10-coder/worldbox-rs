@@ -1599,6 +1599,9 @@ pub struct Unit {
     pub last_drink: u8,
     /// The cigarette they lit last burns until then (Unix seconds); 0 for none (`village::smokes`).
     pub smoke_until: i64,
+    /// Where they're off to indoors and how long they'll stay, if they get about by themselves
+    /// (`village::wander`). Not saved.
+    pub stroll: crate::village::wander::Stroll,
 }
 
 const HOME_SPOTS: [(f32, f32, &str); 5] = [
@@ -3337,6 +3340,7 @@ impl World {
             out_until: 0,
             last_drink: 0,
             smoke_until: 0,
+            stroll: Default::default(),
         });
         Some(id)
     }
@@ -6517,8 +6521,10 @@ impl World {
                     if self.units[i].is_out() {
                         continue;
                     }
+                    let strolls = crate::village::wander::wanders(&self.units[i]);
                     if self.units[i].seat.is_some() {
                         match (self.interior_plane(hx, hy), crate::village::seats::seat_of(self, &self.units[i])) {
+                            (Some(_), Some(_)) if strolls => {}
                             (Some(room), Some(seat)) => {
                                 crate::village::seats::step_seated(&mut self.units[i], seat, &room);
                                 continue;
@@ -6586,7 +6592,7 @@ impl World {
 
                     let room_plane = self.interior_plane(hx, hy);
                     // A saved spot can have furniture on it since the room was last redone.
-                    if let Some(ref plane) = room_plane {
+                    if let Some(ref plane) = room_plane.as_ref().filter(|_| self.units[i].seat.is_none()) {
                         let u = &mut self.units[i];
                         if !plane.is_ground_norm(u.home_room_x, u.home_room_y) {
                             if let Some((fx, fy)) = plane.nearest_walkable_norm(u.home_room_x, u.home_room_y) {
@@ -6608,7 +6614,13 @@ impl World {
                     let rdx = self.units[i].home_target_x - self.units[i].home_room_x;
                     let rdy = self.units[i].home_target_y - self.units[i].home_room_y;
                     let rdist = (rdx * rdx + rdy * rdy).sqrt();
-                    if rdist > 0.01 {
+                    if let Some(room) = room_plane.as_ref().filter(|p| strolls && p.width >= 60) {
+                        // Whoever's at a loose end gets about by themselves.
+                        crate::village::wander::step(self, i, room, (hx, hy));
+                        if self.units[i].seat.is_some() {
+                            continue;
+                        }
+                    } else if rdist > 0.01 {
                         let max_step = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
                             if own { 0.0045 } else { 0.0085 }
                         } else {
@@ -6707,7 +6719,7 @@ impl World {
                         } else {
                             0.82
                         };
-                        self.units[i].home_activity = "Heading to the front door";
+                        self.units[i].home_activity = crate::village::wander::LEAVING;
                     } else if t_left == 0 {
                         let px = hx as f32 + 0.5;
                         let py_porch = (hy as f32 + 1.5).min(WORLD_H as f32 - 2.0);

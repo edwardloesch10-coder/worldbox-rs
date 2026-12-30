@@ -129,6 +129,12 @@ pub struct SandboxRes {
 }
 
 impl SandboxRes {
+    /// Nobody's picked out any more, and the yellow ring goes from round them.
+    pub fn let_go(&mut self) {
+        self.selected_unit = None;
+        self.selected_dragon = None;
+    }
+
     #[inline]
     pub fn mark_terrain_dirty(&mut self) {
         self.terrain_revision = self.terrain_revision.wrapping_add(1);

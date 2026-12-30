@@ -973,6 +973,7 @@ pub fn click_off_inspector(
     if let Some((who, pos)) = began {
         // (Open before the press, so whatever opens it doesn't shut it again. What's pressed on the
         // inspector itself never comes here: it's the page's, in front of the map.)
+        // And whoever has the yellow ring round them loses it, with the inspector open or not.
         *press = was_open.then_some((who, pos));
     }
     // A second finger makes it a pinch
@@ -994,13 +995,16 @@ pub fn click_off_inspector(
             *press = None;
         } else if let Some(to) = ended {
             *press = None;
-            if to.distance(from) < CLICK_SLOP && sandbox.show_inspector {
-                sandbox.show_inspector = false;
-                sandbox.inspector_clicked_off = true;
+            if to.distance(from) < CLICK_SLOP {
+                sandbox.let_go();
+                if sandbox.show_inspector {
+                    sandbox.show_inspector = false;
+                    sandbox.inspector_clicked_off = true;
+                }
             }
         }
     }
-    *was_open = sandbox.show_inspector;
+    *was_open = sandbox.show_inspector || sandbox.selected_unit.is_some() || sandbox.selected_dragon.is_some();
 }
 
 /// Maps mouse clicks/drags and touch taps on the open world to GodPower painting or Unit/Kingdom inspection.
@@ -1390,8 +1394,8 @@ pub fn map_pointer_input(
                     sandbox.selected_unit = None;
                 } else {
                     sandbox.selected_home = Some((hx, hy));
-                    let residents = sandbox.world.units_in_home(hx, hy);
-                    sandbox.selected_unit = residents.first().copied();
+                    // (Nobody in there's been picked out yet.)
+                    sandbox.selected_unit = None;
                 }
                 let owner = sandbox.world.owner[sandbox.world.idx(hx, hy)];
                 sandbox.selected_kingdom = if owner != 0 { Some(owner) } else { None };
@@ -1432,7 +1436,7 @@ pub fn map_pointer_input(
                     sandbox.selected_home = Some((bx, by));
                     let residents = sandbox.world.units_in_home(bx, by);
                     let first_uid = residents.first().copied();
-                    sandbox.selected_unit = first_uid;
+                    sandbox.selected_unit = None;
                     sandbox.selected_kingdom = if owner != 0 {
                         Some(owner)
                     } else {

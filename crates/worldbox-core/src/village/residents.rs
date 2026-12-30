@@ -566,13 +566,9 @@ fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Keeps a resident inside their place, whatever their routine says: anywhere else (outside, or
-/// in some other building), they're put straight back in. Returns the place's door (the tile
-/// their routine aims them at), or `None` if this world doesn't have their place.
-pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usize)> {
-    let (hx, hy) = home_building(world, idx)?;
-    keep_inside(world, unit_id, hx, hy);
-    let mind: fn(&mut crate::world::Unit) = match RESIDENTS[idx].name {
+/// What keeps a resident who has a shop to mind behind its counter.
+fn minder(idx: usize) -> Option<fn(&mut crate::world::Unit)> {
+    Some(match RESIDENTS[idx].name {
         super::bar::KEEPER => super::bar::mind_the_bar,
         super::gun_shop::KEEPER => super::gun_shop::mind_the_shop,
         super::bank::KEEPER => super::bank::mind_the_bank,
@@ -583,8 +579,22 @@ pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usiz
         super::land::KEEPER => super::land::mind_the_office,
         super::storage::KEEPER => super::storage::mind_the_lockers,
         super::pets::KEEPER => super::pets::mind_the_animals,
-        _ => return Some((hx, hy)),
-    };
+        _ => return None,
+    })
+}
+
+/// Whether a resident has a counter to stay behind.
+pub fn minds_a_shop(idx: usize) -> bool {
+    minder(idx).is_some()
+}
+
+/// Keeps a resident inside their place, whatever their routine says: anywhere else (outside, or
+/// in some other building), they're put straight back in. Returns the place's door (the tile
+/// their routine aims them at), or `None` if this world doesn't have their place.
+pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usize)> {
+    let (hx, hy) = home_building(world, idx)?;
+    keep_inside(world, unit_id, hx, hy);
+    let Some(mind) = minder(idx) else { return Some((hx, hy)) };
     if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
         mind(u);
     }
@@ -723,22 +733,25 @@ pub fn town_talk(world: &mut World, sched: &AgentScheduler, talk: &mut TownTalk)
         (r.lines[n % r.lines.len()], None)
     };
     talk.last_speaker = Some(ri);
+    if let Some(uj) = to.as_ref().and_then(|n| world.units.iter().position(|u| u.name == *n)) {
+        super::wander::go_over_to(world, ui, uj);
+    }
     world.push_chat_message(ui, to.as_deref(), text).ok()
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::agent::{validate_and_normalize_routine, MAX_SAY_LENGTH};
     use crate::world::{CellState, Race, WorldGenConfig};
 
-    fn town() -> World {
+    pub(in crate::village) fn town() -> World {
         World::generate_empty_with_config(7, &WorldGenConfig::classic())
     }
 
     /// Registers every resident with a scheduler, with their day, and moves them in, as the
     /// server does. Returns the scheduler and their unit ids, in `RESIDENTS` order.
-    fn move_everyone_in(world: &mut World) -> (AgentScheduler, Vec<u32>) {
+    pub(in crate::village) fn move_everyone_in(world: &mut World) -> (AgentScheduler, Vec<u32>) {
         let mut sched = AgentScheduler::new();
         let mut ids = Vec::new();
         for (i, r) in RESIDENTS.iter().enumerate() {

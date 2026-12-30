@@ -111,7 +111,7 @@ pub fn mind_the_cafe(u: &mut Unit) {
 
 /// The nearest place along the bar where nothing standing on it hides her.
 fn in_view(x: f32) -> f32 {
-    x.clamp(35.4, 40.8)
+    x.clamp(BEHIND.0, BEHIND.2)
 }
 
 /// How far along the bar (in tiles) each customer at it is, on a stool or on their feet.
@@ -128,21 +128,22 @@ pub(crate) fn step_keeper(world: &mut World, ui: usize) {
     let guests = at_the_counter(world);
     let (u, rng) = (&mut world.units[ui], &mut world.rng);
     mind_the_cafe(u);
-    if bar::amble(u, u.home_activity == SERVE) || !rng.chance(0.028) {
+    if !bar::done_there(u, rng, u.home_activity == SERVE) {
         return;
     }
-    let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
-    let (x, y, doing) = match rng.range_usize(10) {
-        0..=3 if !guests.is_empty() => (in_view(guests[rng.range_usize(guests.len())]), AT_COUNTER, "Explaining the means of production"),
-        0..=1 => (25.4 + rng.next_f32() * 4.0, BEHIND.1 + rng.next_f32() * 0.4, "Choosing the beans"),
-        2 => (28.2, AT_COUNTER, "Pulling a shot"),
-        3 => (33.2, AT_COUNTER, "Steaming the oat milk"),
-        4 => (46.0, AT_COUNTER, "Filling the pastry case"),
-        5 => (53.8, AT_COUNTER, "Counting the tip jar"),
-        6 => (in_view(anywhere), 8.0 + rng.next_f32() * 0.8, "Wiping down the bar"),
-        _ => (in_view(anywhere), AT_COUNTER, "Drawing hearts in the foam"),
-    };
-    (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    bar::next_errand(u, rng, BEHIND, "Drawing hearts in the foam", |rng| {
+        let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
+        match rng.range_usize(10) {
+            0..=3 if !guests.is_empty() => (in_view(guests[rng.range_usize(guests.len())]), AT_COUNTER, "Explaining the means of production"),
+            0..=1 => (25.4 + rng.next_f32() * 4.0, BEHIND.1 + rng.next_f32() * 0.4, "Choosing the beans"),
+            2 => (28.2, AT_COUNTER, "Pulling a shot"),
+            3 => (33.2, AT_COUNTER, "Steaming the oat milk"),
+            4 => (46.0, AT_COUNTER, "Filling the pastry case"),
+            5 => (53.8, AT_COUNTER, "Counting the tip jar"),
+            6 => (in_view(anywhere), 8.0 + rng.next_f32() * 0.8, "Wiping down the bar"),
+            _ => (in_view(anywhere), AT_COUNTER, "Drawing hearts in the foam"),
+        }
+    });
 }
 
 /// She says it across the bar, and gets on with the order.

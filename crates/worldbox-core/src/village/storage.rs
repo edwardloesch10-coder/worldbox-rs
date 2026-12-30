@@ -175,7 +175,7 @@ pub fn mind_the_lockers(u: &mut Unit) {
 
 /// The nearest place along the counter where nothing standing on it hides Lou.
 fn in_view(x: f32) -> f32 {
-    x.clamp(34.6, 41.8)
+    x.clamp(31.0, 42.6)
 }
 
 const SERVING: &str = "Finding the right key";
@@ -184,18 +184,19 @@ const SERVING: &str = "Finding the right key";
 pub(crate) fn step_keeper(world: &mut World, ui: usize) {
     let (u, rng) = (&mut world.units[ui], &mut world.rng);
     mind_the_lockers(u);
-    if bar::amble(u, u.home_activity == SERVING) || !rng.chance(0.028) {
+    if !bar::done_there(u, rng, u.home_activity == SERVING) {
         return;
     }
-    let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
-    let (x, y, doing) = match rng.range_usize(10) {
-        0..=2 => (anywhere, BEHIND.1 + 0.2 + rng.next_f32() * 0.4, "Putting the keys in order"),
-        3 => (32.0, AT_COUNTER, "Counting the rent"),
-        4 => (47.0, AT_COUNTER, "Watching the security cameras"),
-        5 => (anywhere, 8.6 + rng.next_f32(), "Trying to guess what's in number 12"),
-        _ => (in_view(anywhere), AT_COUNTER, "Minding the lockers"),
-    };
-    (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    bar::next_errand(u, rng, BEHIND, "Minding the lockers", |rng| {
+        let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
+        match rng.range_usize(10) {
+            0..=2 => (anywhere, BEHIND.1 + 0.2 + rng.next_f32() * 0.4, "Putting the keys in order"),
+            3 => (32.0, AT_COUNTER, "Counting the rent"),
+            4 => (47.0, AT_COUNTER, "Watching the security cameras"),
+            5 => (anywhere, 8.6 + rng.next_f32(), "Trying to guess what's in number 12"),
+            _ => (in_view(anywhere), AT_COUNTER, "Minding the lockers"),
+        }
+    });
 }
 
 fn lou_says(world: &mut World, to: &str, lines: &[&str]) {

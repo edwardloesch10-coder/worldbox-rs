@@ -786,6 +786,7 @@ impl World {
                 out_until,
                 last_drink,
                 smoke_until,
+                stroll: Default::default(),
             });
         }
 

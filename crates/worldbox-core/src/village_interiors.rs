@@ -275,6 +275,9 @@ fn things_in(drawn: &[(&'static str, (isize, isize, isize, isize))], plane: &Pla
         .collect()
 }
 
+/// The beds in the townspeople's own homes, by where they're drawn (`town_homes.rs`).
+const LIVED_IN: [(&str, isize, isize); 4] = [("lurve mansion", 3, 4), ("yellow cottage", 72, 4), ("yellow cottage", 9, 28), ("old trailer", 3, 4)];
+
 /// The two sides of every bed in a house that's been built, with a head on the pillow and the rest
 /// under the covers: they come after the seats.
 fn beds_in(drawn: &[(&'static str, (isize, isize, isize, isize))]) -> Vec<(&'static str, isize, isize)> {
@@ -414,6 +417,10 @@ fn fitted(name: &str) -> Option<&'static Fitted> {
                 // (Nobody's allowed on the furniture in Walt's show home.)
                 if crate::village::land::PLANS.iter().any(|p| p.name.eq_ignore_ascii_case(k)) {
                     drawn.extend(beds_in(&things));
+                }
+                // (Nor in the inn's beds, but the townspeople sleep in their own.)
+                for (_, x, y) in LIVED_IN.iter().filter(|b| b.0 == k) {
+                    drawn.extend(beds_in(&[("bed", (*x, *y, 5, 5))]));
                 }
                 let (seats, things) = (seats_in(&drawn, &plane), things_in(&things, &plane));
                 m.insert(k, Fitted { plane, seats, things });

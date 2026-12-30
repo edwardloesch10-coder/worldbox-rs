@@ -50,6 +50,7 @@ pub mod summer_camp;
 mod town_extras;
 use town_extras as te;
 pub mod travel;
+pub mod wander;
 pub mod ways;
 pub use ways::{highway_row, links, way_out, ways_from, Edge, Link, Spot};
 

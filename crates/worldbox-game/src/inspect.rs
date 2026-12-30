@@ -105,8 +105,12 @@ fn clicked_on(sandbox: &mut SandboxRes, cmd: &str) {
     let (what, n) = cmd.split_once(':').unwrap_or((cmd, ""));
     let n = n.parse::<u32>().ok();
     match (what, n) {
-        ("close", _) => sandbox.show_inspector = false,
+        ("close", _) => {
+            sandbox.let_go();
+            sandbox.show_inspector = false;
+        }
         ("outside", _) => {
+            sandbox.let_go();
             sandbox.selected_home = None;
             sandbox.show_inspector = false;
         }
@@ -158,7 +162,8 @@ fn name_of(world: &World, (x, y): (usize, usize)) -> String {
 
 /// Where somebody is, and what they're doing there.
 fn whereabouts(world: &World, u: &Unit) -> (String, String) {
-    let sat = seats::sitting(world, u).map(|on| format!("Sitting {on}"));
+    let asleep = !u.own_mind && seats::settled(world, u) && worldbox_core::village::wander::bedtime(world, u);
+    let sat = seats::sitting(world, u).map(|on| format!("{} {on}", if asleep { "Fast asleep" } else { "Sitting" }));
     if let Some(at) = u.inside_home {
         return (name_of(world, at), at_home::doing(world, u).map(str::to_string).or(sat).unwrap_or_else(|| busy_with(world, u, at)));
     }
@@ -181,6 +186,9 @@ fn busy_with(world: &World, u: &Unit, (x, y): (usize, usize)) -> String {
     }
     if u.own_mind {
         return "Looking around".to_string();
+    }
+    if residents::resident_index(&u.name).is_some_and(residents::minds_a_shop) {
+        return "Behind the counter".to_string();
     }
     let far = |s: &&(f32, f32, &str)| (s.0 - u.home_room_x).powi(2) + (s.1 - u.home_room_y).powi(2);
     world.home_spots_for(x, y).iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or("At home", |s| s.2).to_string()
@@ -346,6 +354,11 @@ mod tests {
         s.show_inspector = true;
         clicked_on(&mut s, "outside");
         assert!(s.selected_home.is_none() && !s.show_inspector);
+        // Shut, there's nobody picked out any more, and so no ring round them
+        assert!(s.selected_unit.is_none());
+        (s.selected_unit, s.show_inspector) = (Some(id), true);
+        clicked_on(&mut s, "close");
+        assert!(s.selected_unit.is_none() && !s.show_inspector);
     }
 
     #[test]

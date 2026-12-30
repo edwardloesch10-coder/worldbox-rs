@@ -893,6 +893,7 @@ mod tests {
             (left(Left::Bus), 2.2, 3.6),
             (ghost(Lying::SchoolBus), 2.0, 3.2),
             (ski(ResortThing::Snowcat), 1.8, 3.2),
+            (ski(ResortThing::FallenCabin), 1.2, 2.4),
             (camp(CampThing::Locomotive), 2.4, 4.0),
             // Gone into, or under
             (ghost(Lying::PhoneBooth), 1.4, 2.0),

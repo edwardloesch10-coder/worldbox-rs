@@ -19,8 +19,7 @@
 //! among the graves, down by the falls (ghost.rs draws the rest of the place).
 //!
 //! And they have the run of Cold Crown, the ski resort (core village/ski_resort.rs): white with rime,
-//! wandering its four worlds, and coming down the pistes on skis made of whole trees (ski.rs draws the
-//! rest of the place).
+//! wandering its four worlds on foot, runs and all (ski.rs draws the rest of the place).
 //!
 //! Like the critters they are scenery, drawn by each viewer's page.
 
@@ -34,8 +33,8 @@ use worldbox_core::village::crater::{
 use worldbox_core::village::deep_woods::{glade_depth, glades, in_forest, Glade};
 use worldbox_core::village::ghost_town::is_ghost_town;
 use worldbox_core::village::logging_town::{by_a_building, is_logging_town};
-use worldbox_core::village::ski_mountain::{Which, RUNS};
-use worldbox_core::village::ski_resort::{local, quarter_of, run_on_map};
+use worldbox_core::village::ski_mountain::Which;
+use worldbox_core::village::ski_resort::quarter_of;
 use worldbox_core::village::Spot;
 use worldbox_core::{TileKind, WORLD_H, WORLD_W};
 
@@ -95,11 +94,8 @@ const PROWLERS: usize = 6;
 const IN_TOWN: usize = 18;
 const TOWN_PROWLERS: usize = 7;
 /// How many wander each of the ski resort's worlds, and how many of those go about on all fours.
-const IN_RESORT: usize = 13;
-const RESORT_PROWLERS: usize = 4;
-/// How fast they ski, and how fast they come back up on their hands (tiles a second).
-const SKI_SPEED: f32 = 8.5;
-const BOUND_SPEED: f32 = 3.6;
+const IN_RESORT: usize = 16;
+const RESORT_PROWLERS: usize = 5;
 
 pub(crate) fn tile_to_world(tx: f32, ty: f32) -> Vec2 {
     Vec2::new(
@@ -592,95 +588,6 @@ fn draw_giant(pose: Pose) -> (Vec<u8>, usize, usize) {
     (s.finish(), w, h)
 }
 
-/// How big the picture of one on skis is.
-const SKIER: (usize, usize) = (72, 62);
-
-/// One of them coming downhill to the right, crouched, on a pair of split trees, with a sapling
-/// in each hand.
-fn draw_skier() -> (Vec<u8>, usize, usize) {
-    const LOG: [u8; 3] = [122, 80, 48];
-    const CUT: [u8; 3] = [214, 178, 122];
-    const FIR: [u8; 3] = [62, 104, 84];
-    let (w, h) = SKIER;
-    let mut s = Sheet::new(w, h);
-    let v = |x: f32, y: f32| Vec2::new(x, y);
-    // Snow thrown up behind.
-    for i in 0..60 {
-        let (a, b) = (hash(i, 1, 77), hash(i, 2, 77));
-        let (x, y) = (1.0 + a * 17.0, 60.0 - b * b * (17.0 - a * 11.0));
-        s.blob(x, y, 1.6, 1.3, if i % 3 == 0 { [196, 214, 238] } else { [248, 251, 255] });
-    }
-    // The far ski, arm and pole.
-    s.part(|l| l.limb(&[v(14.0, 55.0), v(54.0, 55.0), v(65.0, 50.0)], 1.9, 1.3, LOG));
-    s.part(|l| {
-        l.limb(&[v(56.0, 30.0), v(47.0, 50.0)], 1.0, 0.8, LOG);
-        for k in 0..4 {
-            l.limb(&[v(56.5 - k as f32 * 1.3, 27.0 + k as f32 * 3.0), v(60.5 - k as f32 * 1.3, 29.0 + k as f32 * 3.0)], 0.9, 0.5, FIR);
-        }
-    });
-    s.part(|l| l.limb(&[v(38.0, 27.0), v(48.0, 33.0), v(55.0, 31.0)], 3.8, 2.8, FAR));
-    s.part(|l| l.limb(&[v(26.0, 40.0), v(41.0, 43.0), v(35.0, 54.0)], 4.6, 3.4, FAR));
-    // Folded over his knees.
-    s.part(|l| {
-        l.blob(24.0, 38.0, 8.5, 7.5, SKIN);
-        l.blob(31.0, 31.0, 9.5, 8.0, SKIN);
-        l.blob(38.0, 25.0, 9.0, 7.5, SKIN);
-        for i in 0..5 {
-            l.dot(20 + i * 4, 32 - i * 3, SKIN_DK);
-        }
-        l.limb(&[v(28.0, 27.0), v(32.0, 34.0)], 0.5, 0.5, SCAR);
-        l.limb(&[v(33.0, 24.0), v(37.0, 31.0)], 0.5, 0.5, SCAR);
-    });
-    s.part(|l| {
-        l.blob(23.0, 41.0, 8.0, 5.0, HIDE);
-        l.limb(&[v(17.0, 42.0), v(10.0, 41.0)], 1.8, 0.9, HIDE_DK);
-        l.limb(&[v(17.0, 45.0), v(9.0, 46.0)], 1.8, 0.9, HIDE_DK);
-    });
-    // The near ski, and the leg down to it.
-    s.part(|l| {
-        l.limb(&[v(10.0, 59.0), v(56.0, 59.0), v(68.0, 53.0)], 2.2, 1.5, LOG);
-        for x in (12..54).step_by(7) {
-            l.dot(x, 58, CUT);
-            l.dot(x + 1, 58, CUT);
-        }
-        l.blob(69.0, 52.5, 1.6, 1.6, CUT);
-    });
-    s.part(|l| {
-        l.limb(&[v(25.0, 42.0), v(42.0, 46.0), v(34.0, 56.0)], 5.2, 3.8, SKIN);
-        l.blob(38.0, 57.0, 5.0, 2.0, SKIN_DK);
-    });
-    // Head down, eyes on the slope, hair and beard streaming.
-    s.part(|l| {
-        l.blob(47.0, 18.0, 5.8, 6.0, SKIN);
-        l.blob(51.0, 20.5, 3.2, 2.8, SKIN_DK);
-        l.limb(&[v(47.5, 14.5), v(52.5, 15.5)], 0.6, 0.6, SKIN_DK);
-        l.dot(49, 16, OUTLINE);
-        l.dot(50, 17, EYE);
-        l.dot(51, 17, EYE);
-        l.limb(&[v(49.5, 22.0), v(52.5, 21.6)], 0.5, 0.5, BONE);
-    });
-    s.part(|l| {
-        l.blob(43.5, 13.0, 5.4, 3.4, HAIR);
-        l.limb(&[v(40.0, 13.0), v(30.0, 12.0), v(19.0, 16.0)], 3.0, 1.0, HAIR);
-        l.limb(&[v(41.0, 15.0), v(31.0, 17.0), v(23.0, 21.0)], 1.6, 0.7, HAIR_LT);
-        l.limb(&[v(49.0, 24.0), v(44.0, 27.0), v(38.0, 28.0)], 2.0, 0.8, HAIR);
-    });
-    // The near arm, and a whole young fir for a pole.
-    s.part(|l| {
-        l.limb(&[v(61.0, 30.0), v(50.0, 57.0)], 1.2, 0.9, LOG);
-        for k in 0..5 {
-            let (x, y) = (62.0 - k as f32 * 1.2, 24.0 + k as f32 * 3.2);
-            l.limb(&[v(x - 3.5, y + 3.0), v(x, y), v(x + 4.5, y + 3.0)], 1.0, 0.8, FIR);
-        }
-    });
-    s.part(|l| {
-        l.limb(&[v(38.0, 28.0), v(48.0, 38.0), v(57.0, 38.0)], 4.4, 3.2, SKIN);
-        l.blob(58.0, 37.5, 3.6, 3.2, SKIN_DK);
-        l.blob(53.5, 38.0, 1.3, 3.6, BRONZE);
-    });
-    (s.finish(), w, h)
-}
-
 /// The same giant a winter on the mountain later: skin blue with cold, hair and shoulders white.
 fn rime(mut raw: Vec<u8>, w: usize, h: usize) -> Vec<u8> {
     let was = raw.clone();
@@ -721,7 +628,7 @@ fn rime(mut raw: Vec<u8>, w: usize, h: usize) -> Vec<u8> {
 pub struct NephilimBank {
     /// Stand, walk A, walk B, crawl A, crawl B: image and size (world units).
     poses: Vec<(Handle<Image>, Vec2)>,
-    /// The same, white with rime, and last of all one on skis.
+    /// The same, white with rime.
     rimed: Vec<(Handle<Image>, Vec2)>,
 }
 
@@ -735,7 +642,7 @@ pub fn setup_nephilim(mut commands: Commands, mut images: ResMut<Assets<Image>>)
             .map(|(raw, w, h)| (image_of(&mut images, w, h, raw), Vec2::new(w as f32, h as f32) * GIANT_SCALE))
             .collect()
     };
-    let rimed = drawn.iter().cloned().chain([draw_skier()]).map(|(raw, w, h)| (rime(raw, w, h), w, h)).collect();
+    let rimed = drawn.iter().cloned().map(|(raw, w, h)| (rime(raw, w, h), w, h)).collect();
     let (rimed, poses) = (bank(rimed), bank(drawn));
     commands.insert_resource(NephilimBank { poses, rimed });
     commands.insert_resource(crate::ski::SkiScene::default());
@@ -776,12 +683,6 @@ enum Doing {
     /// Back down the wall to the pit, then sinking into it.
     Descending,
     Sinking(f32),
-    /// Down a run, this far along it (in points of its line).
-    Skiing(f32),
-    /// Back up it, on all fours.
-    Bounding(f32),
-    /// Over the edge of the map, or not yet over the crest: seconds until it's seen again.
-    Away(f32),
 }
 
 #[derive(Component)]
@@ -796,8 +697,6 @@ pub struct Giant {
     step: f32,
     /// Goes about on all fours.
     prowls: bool,
-    /// The run it skis, as far as it shows on this map.
-    line: Vec<Vec2>,
 }
 
 fn next(rng: &mut u64) -> u64 {
@@ -900,7 +799,7 @@ pub fn sync_crater(
         }
         return;
     }
-    if let Some(which) = resort {
+    if resort.is_some() {
         scene.rng = world.seed ^ 0x0C01_DC20_3B00_7E55 | 1;
         let mut taken: Vec<Vec2> = Vec::new();
         for k in 0..IN_RESORT {
@@ -917,14 +816,6 @@ pub fn sync_crater(
             let rest = 0.5 + (k * 5 % IN_RESORT) as f32 * 0.6;
             let e = spawn_giant(&mut commands, p, Doing::Resting(rest), k * RESORT_PROWLERS % IN_RESORT < RESORT_PROWLERS, rng);
             scene.entities.push(e);
-        }
-        for (k, line) in lines_here(which).into_iter().enumerate() {
-            for n in 0..1 + line.len() / 150 {
-                let rng = next(&mut scene.rng) | 1;
-                let at = (line.len() as f32 * (0.15 + 0.37 * (k + n * 2) as f32)) % line.len() as f32;
-                let e = spawn_skier(&mut commands, line.clone(), at, rng);
-                scene.entities.push(e);
-            }
         }
         return;
     }
@@ -969,34 +860,9 @@ fn spawn_giant(commands: &mut Commands, pos: Vec2, doing: Doing, prowls: bool, m
         .spawn((
             Sprite::default(),
             Transform::from_xyz(0.0, 0.0, 2.0),
-            Giant { pos, goal: pos, doing, stay, rng, facing_left: unit(&mut rng) < 0.5, step: 0.0, prowls, line: Vec::new() },
+            Giant { pos, goal: pos, doing, stay, rng, facing_left: unit(&mut rng) < 0.5, step: 0.0, prowls },
         ))
         .id()
-}
-
-/// Puts one on skis, `at` points down its run.
-fn spawn_skier(commands: &mut Commands, line: Vec<Vec2>, at: f32, rng: u64) -> Entity {
-    let pos = line[at as usize];
-    commands
-        .spawn((
-            Sprite::default(),
-            Transform::from_xyz(0.0, 0.0, 2.0),
-            Giant { pos, goal: pos, doing: Doing::Skiing(at), stay: 0.0, rng, facing_left: false, step: 0.0, prowls: false, line },
-        ))
-        .id()
-}
-
-/// The runs of the resort, as far as each shows on one of its maps (in that map's own tiles).
-fn lines_here(which: Which) -> Vec<Vec<Vec2>> {
-    (0..RUNS.len())
-        .map(|i| run_on_map(i).into_iter().filter_map(|(x, y)| local(which, x, y)).map(|(x, y)| Vec2::new(x, y)).collect::<Vec<_>>())
-        .filter(|l| l.len() > 30)
-        .collect()
-}
-
-/// Does a run go on past the edge of this map?
-fn goes_on(p: Vec2) -> bool {
-    p.x < 4.0 || p.y < 4.0 || p.x > WORLD_W as f32 - 4.0 || p.y > WORLD_H as f32 - 4.0
 }
 
 /// Somewhere on the snow within `reach` of `from`, away from the others in `taken`, that can be
@@ -1343,54 +1209,12 @@ pub fn animate_nephilim(
                 }
                 g.doing = Doing::Sinking(k);
             }
-            Doing::Skiing(at) => {
-                let at = at + SKI_SPEED * dt / 0.8;
-                let end = g.line.len() as f32 - 2.0;
-                if at >= end {
-                    // On down into the next world, or to a stop at the bottom.
-                    let gone = goes_on(g.line[g.line.len() - 1]);
-                    let wait = 3.0 + unit(&mut g.rng) * 7.0;
-                    g.doing = if gone { Doing::Away(wait) } else { Doing::Bounding(end) };
-                } else {
-                    // Long easy turns from one side of the run to the other.
-                    let i = at as usize;
-                    let p = g.line[i].lerp(g.line[i + 1], at.fract());
-                    let swing = |a: f32| (a * 0.105).sin() * 3.0 * (a / 12.0).min(1.0) * ((end - a) / 12.0).min(1.0);
-                    g.pos = p + Vec2::new(swing(at), 0.0);
-                    let drift = g.line[(i + 3).min(g.line.len() - 1)].x - p.x + swing(at + 3.0) - swing(at);
-                    if drift.abs() > 0.25 {
-                        g.facing_left = drift < 0.0;
-                    }
-                    g.doing = Doing::Skiing(at);
-                }
-            }
-            Doing::Bounding(at) => {
-                let at = at - BOUND_SPEED * dt / 0.8;
-                if at <= 1.0 {
-                    g.doing = Doing::Skiing(0.0);
-                } else {
-                    let i = at as usize;
-                    // Up the edge of the run, out of the way.
-                    let side = 3.4 * (at / 10.0).min(1.0);
-                    let p = g.line[i].lerp(g.line[(i + 1).min(g.line.len() - 1)], at.fract()) + Vec2::new(side, 0.0);
-                    if (p.x - g.pos.x).abs() > 0.02 {
-                        g.facing_left = p.x < g.pos.x;
-                    }
-                    g.pos = p;
-                    g.step += BOUND_SPEED * dt;
-                    g.doing = Doing::Bounding(at);
-                }
-            }
-            Doing::Away(left) => {
-                g.doing = if left > dt { Doing::Away(left - dt) } else { Doing::Skiing(0.0) };
-            }
         }
 
         // Which picture, and how much of it shows above the ground.
         let crawl =
-            g.prowls || matches!(g.doing, Doing::Rising(_) | Doing::Climbing | Doing::Descending | Doing::Sinking(_) | Doing::Bounding(_));
-        let skis = matches!(g.doing, Doing::Skiing(_));
-        let moving = matches!(g.doing, Doing::Climbing | Doing::Walking | Doing::Descending | Doing::Bounding(_));
+            g.prowls || matches!(g.doing, Doing::Rising(_) | Doing::Climbing | Doing::Descending | Doing::Sinking(_));
+        let moving = matches!(g.doing, Doing::Climbing | Doing::Walking | Doing::Descending);
         let stride = ((g.step / if crawl { 1.6 } else { 2.2 }) as i32) & 1;
         let pose = match (crawl, moving, stride) {
             (true, true, 0) => 3,
@@ -1398,7 +1222,7 @@ pub fn animate_nephilim(
             (true, false, _) => 3,
             (false, true, 0) => 1,
             (false, true, _) => 2,
-            _ => if skis { 5 } else { 0 },
+            _ => 0,
         };
         let (img, full) = if resort { &bank.rimed } else { &bank.poses }[pose].clone();
         let shown = match g.doing {
@@ -1408,7 +1232,6 @@ pub fn animate_nephilim(
         };
         let (img_w, img_h) = match pose {
             3 | 4 => (64.0, 40.0),
-            5 => (SKIER.0 as f32, SKIER.1 as f32),
             _ => (40.0, 64.0),
         };
         sprite.image = img;
@@ -1423,7 +1246,7 @@ pub fn animate_nephilim(
         let grown = if woods { WOODS_GROWTH } else { 1.0 };
         tf.translation = Vec3::new(at.x, at.y + hgt * grown * 0.5 + bob, depth(g.pos.y));
         tf.scale = Vec3::new(grown, grown * if crawl { 1.0 } else { 0.85 + 0.15 * lift }, 1.0);
-        *vis = if indoors || matches!(g.doing, Doing::Away(_)) { Visibility::Hidden } else { Visibility::Visible };
+        *vis = if indoors { Visibility::Hidden } else { Visibility::Visible };
         report.push(format!("{:?}@{:.0},{:.0}", g.doing, g.pos.x, g.pos.y));
     }
 
@@ -1457,9 +1280,7 @@ mod tests {
             let solid = raw.chunks(4).filter(|c| c[3] == 255).count();
             assert!(solid > w * h / 5, "{solid} of {}", w * h);
         }
-        let mut all: Vec<_> = [Pose::Stand, Pose::WalkA, Pose::CrawlA].map(draw_giant).to_vec();
-        all.push(draw_skier());
-        for (k, (raw, w, h)) in all.into_iter().enumerate() {
+        for (k, (raw, w, h)) in [Pose::Stand, Pose::WalkA, Pose::CrawlA].map(draw_giant).into_iter().enumerate() {
             let white = rime(raw, w, h);
             assert!(white.chunks(4).filter(|c| c[3] == 255 && c[2] > 220).count() > 40, "{k}: no rime on it");
             if let Ok(dir) = std::env::var("ART_OUT") {
@@ -1492,14 +1313,19 @@ mod tests {
     }
 
     #[test]
-    fn they_ski_the_runs_of_all_four_worlds() {
-        for which in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-            let lines = lines_here(which);
-            assert!(!lines.is_empty(), "{which:?}: nothing to ski");
-            for l in &lines {
-                assert!(l.last().unwrap().y > l[0].y + 15.0, "{which:?}: downhill");
-                assert!(l.windows(2).all(|w| w[0].distance(w[1]) < 12.0), "{which:?}: in one piece");
+    fn they_get_about_the_mountain_on_foot() {
+        use worldbox_core::village::ski_resort::RESORT_SLUGS;
+        for (slug, _) in RESORT_SLUGS {
+            let world = worldbox_core::World::generate_area(7, Spot::from_slug(slug).unwrap());
+            let mut rng = 7u64;
+            let mut p = resort_goal(&world, Vec2::new(120.0, 75.0), 16.0, &[], false, &mut rng);
+            let mut moved = 0;
+            for _ in 0..60 {
+                let to = resort_goal(&world, p, 24.0, &[], true, &mut rng);
+                moved += (to.distance(p) > 3.0) as i32;
+                p = to;
             }
+            assert!(moved > 45, "{slug}: only moved {moved} times");
         }
     }
 }

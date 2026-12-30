@@ -282,7 +282,7 @@ pub fn mind_the_lot(u: &mut Unit) {
 
 /// The nearest place along the counter where nothing standing on it (price board, till) hides him.
 fn in_view(x: f32) -> f32 {
-    x.clamp(39.2, 42.0)
+    x.clamp(38.8, 46.1)
 }
 
 /// How far along the counter (in tiles) each customer standing at it is.
@@ -304,19 +304,20 @@ pub(crate) fn step_keeper(world: &mut World, ui: usize) {
     let guests = at_the_counter(world);
     let (u, rng) = (&mut world.units[ui], &mut world.rng);
     mind_the_lot(u);
-    if bar::amble(u, u.home_activity == SERVE) || !rng.chance(0.028) {
+    if !bar::done_there(u, rng, u.home_activity == SERVE) {
         return;
     }
-    let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
-    let (x, y, doing) = match rng.range_usize(10) {
-        0..=4 if !guests.is_empty() => (in_view(guests[rng.range_usize(guests.len())]), AT_COUNTER, "Talking somebody into the bigger engine"),
-        0..=1 => (anywhere, BEHIND.1 + 0.2, "Polishing the best-seller cups"),
-        2 => (42.0, AT_COUNTER, "Counting the day's takings"),
-        3..=4 => (in_view(anywhere), 11.0 + rng.next_f32(), "Practising his handshake"),
-        5 => (anywhere, 12.0, "On the phone about a canoe"),
-        _ => (in_view(anywhere), AT_COUNTER, "Waving at everyone who walks past"),
-    };
-    (u.home_target_x, u.home_target_y, u.home_activity) = (x / ROOM.0, y / ROOM.1, doing);
+    bar::next_errand(u, rng, BEHIND, "Selling cars", |rng| {
+        let anywhere = BEHIND.0 + 0.6 + rng.next_f32() * (BEHIND.2 - BEHIND.0 - 1.2);
+        match rng.range_usize(10) {
+            0..=4 if !guests.is_empty() => (in_view(guests[rng.range_usize(guests.len())]), AT_COUNTER, "Talking somebody into the bigger engine"),
+            0..=1 => (anywhere, BEHIND.1 + 0.2, "Polishing the best-seller cups"),
+            2 => (42.0, AT_COUNTER, "Counting the day's takings"),
+            3..=4 => (in_view(anywhere), 11.0 + rng.next_f32(), "Practising his handshake"),
+            5 => (anywhere, 12.0, "On the phone about a canoe"),
+            _ => (in_view(anywhere), AT_COUNTER, "Waving at everyone who walks past"),
+        }
+    });
 }
 
 fn dave_says(world: &mut World, to: &str, line: String) {
