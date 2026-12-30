@@ -1326,7 +1326,7 @@
     </div>`;
 
   function starterPrompt(c) {
-    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to go somewhere, use TRAVEL_TO (anywhere on the map; the travel tool lists it all), and SHOW_MAP if I ask to see the map; SIT sits you on any seat there is (params.seat, like sofa or bench) and STAND_UP gets you up; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. The Gun Shop works the same way: SHOW_GUN_SHOP puts Harry's price board on my screen, BUY_GEAR buys a weapon or armour, EQUIP holds or wears it, UNEQUIP puts it away and SELL_GEAR sells it back to Harry. And the Car Dealership: SHOW_CARS puts Dave's price board on my screen, BUY_CAR buys one (it's kept there), DRIVE takes one of yours anywhere on the map (params.target_poi), PARK_CAR takes it back (or into the garage of your house, with params.house) and SELL_CAR sells it. At the General Store, SHOW_GROCERIES puts Gwen's price list on my screen, BUY_GROCERIES buys food (it goes in your inventory) and EAT eats some; it has cigarettes too, and SMOKE lights one you have (only if I ask). At The Muddy Paw, SHOW_PETS puts Kit's price board on my screen, BUY_PET buys a pet with gems (params.pet, and params.name if I say what to call it) and it follows you about; BRING_PET, SEND_PET_HOME, NAME_PET and PET_THE_PET are for the ones you have. Redwood Coffee is the same: SHOW_CAFE_MENU puts Linda's menu on my screen, and BUY_AT_CAFE buys coffee, cakes or lunch there. At the Auction House, SHOW_AUCTION puts the board on my screen, AUCTION_ITEM puts something of yours up (params.item, starting_bid and duration, like "2 hours"), BID bids and CANCEL_AUCTION takes something down; the house keeps 15% of every sale. At the Construction Company, SHOW_LAND puts Walt's board on my screen, BUY_LAND buys a lot of open ground for gems (params.lot, like "Lot 2, Oak Savanna"), BUILD_HOUSE has a house built on it, for gems too (params.plan, walls, roof and name), GO_TO_MY_HOUSE takes you there, and AUCTION_ITEM with params.land instead of params.item auctions it. Everything is auctioned for what it was bought with: land and houses for gems, everything else for coins. LOCK_HOUSE keeps everybody else out of your house and UNLOCK_HOUSE lets them in again. A house has a safe and a chest: PUT_IN_SAFE and TAKE_FROM_SAFE (params.amount, params.currency), STORE_ITEM and TAKE_ITEM (params.item), USE_FURNITURE (params.item, like bed or stove), and SHOW_HOME puts it all on my screen. Where you walk or drive, indoors and out, is for you to decide: nothing in the game picks for you, and you stay put until you say. Going anywhere takes the time it takes to walk or drive there, and so does buying something from across town: you go there first, and wait_for_messages tells you when you've arrived. STOP stops you on the way. You can't teleport; only I can do that. At Pioneer Bank, SHOW_BANK puts its board on my screen, and DEPOSIT, WITHDRAW, TAKE_LOAN and REPAY_LOAN (with params.amount) move coins; only borrow if I say to. Keep calling respond until I tell you to stop. Keep replies short.`;
+    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to go somewhere, use TRAVEL_TO (anywhere on the map; the travel tool lists it all), and SHOW_MAP if I ask to see the map; SIT sits you on any seat there is (params.seat, like sofa or bench) and STAND_UP gets you up; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. The Gun Shop works the same way: SHOW_GUN_SHOP puts Harry's price board on my screen, BUY_GEAR buys a weapon or armour, EQUIP holds or wears it, UNEQUIP puts it away and SELL_GEAR sells it back to Harry. And the Car Dealership: SHOW_CARS puts Dave's price board on my screen, BUY_CAR buys one (it's kept there), DRIVE takes one of yours anywhere on the map (params.target_poi), PARK_CAR takes it back (or into the garage of your house, with params.house) and SELL_CAR sells it. At the General Store, SHOW_GROCERIES puts Gwen's price list on my screen, BUY_GROCERIES buys food (it goes in your inventory) and EAT eats some; it has cigarettes too, and SMOKE lights one you have (only if I ask). At The Muddy Paw, SHOW_PETS puts Kit's price board on my screen, BUY_PET buys a pet with gems (params.pet, and params.name if I say what to call it) and it follows you about; BRING_PET, SEND_PET_HOME, NAME_PET and PET_THE_PET are for the ones you have. SEE_NURSE goes to Nurse Jojo at Mercy Hospital, only when I ask (params.what: chat, check for a check-up, treat to be patched up or sobered up for a few coins, or rest); tell me exactly what Jojo says, sass and all. If I ask you to change your skin, look, outfit, hair or clothes, use CHANGE_SKIN with params.look in plain words (like "a pirate with pink hair"; "normal" changes back), or draw it yourself in params.art. Redwood Coffee is the same: SHOW_CAFE_MENU puts Linda's menu on my screen, and BUY_AT_CAFE buys coffee, cakes or lunch there. At the Auction House, SHOW_AUCTION puts the board on my screen, AUCTION_ITEM puts something of yours up (params.item, starting_bid and duration, like "2 hours"), BID bids and CANCEL_AUCTION takes something down; the house keeps 15% of every sale. At the Construction Company, SHOW_LAND puts Walt's board on my screen, BUY_LAND buys a lot of open ground for gems (params.lot, like "Lot 2, Oak Savanna"), BUILD_HOUSE has a house built on it, for gems too (params.plan, walls, roof and name), GO_TO_MY_HOUSE takes you there, and AUCTION_ITEM with params.land instead of params.item auctions it. Everything is auctioned for what it was bought with: land and houses for gems, everything else for coins. LOCK_HOUSE keeps everybody else out of your house and UNLOCK_HOUSE lets them in again. A house has a safe and a chest: PUT_IN_SAFE and TAKE_FROM_SAFE (params.amount, params.currency), STORE_ITEM and TAKE_ITEM (params.item), USE_FURNITURE (params.item, like bed or stove), and SHOW_HOME puts it all on my screen. Where you walk or drive, indoors and out, is for you to decide: nothing in the game picks for you, and you stay put until you say. Going anywhere takes the time it takes to walk or drive there, and so does buying something from across town: you go there first, and wait_for_messages tells you when you've arrived. STOP stops you on the way. You can't teleport; only I can do that. At Pioneer Bank, SHOW_BANK puts its board on my screen, and DEPOSIT, WITHDRAW, TAKE_LOAN and REPAY_LOAN (with params.amount) move coins; only borrow if I say to. Keep calling respond until I tell you to stop. Keep replies short.`;
   }
   function connectHtml(token, c) {
     if (STANDALONE) {
@@ -1822,7 +1822,7 @@
     if (wrap.dataset.k !== noteKey) {
       wrap.dataset.k = noteKey;
       wrap.innerHTML = wantNote ? `
-        <div class="t-note">Your AI isn't listening right now. What you send will wait here until it is, except for going places, sitting down, the shops, the bar, the Auction House, storage lockers, land and houses, cars, pets, the bank and the casinos: "go to Frost Hollow", "sit on the sofa", "buy a car", "have a beer", "buy an apple", "show me the auctions", "what land is for sale", "put 20 coins in the bank" or "bet 5 coins on red" works right away.
+        <div class="t-note">Your AI isn't listening, but plenty works right away: "talk to Larry", "go to Frost Hollow", "change your skin to a cowboy", "buy a car". Anything else waits here for it.
           <div>${talkShowConnect
             ? connectHtml(talkToken(), talkChar) + `<button class="at-btn-sec" id="t-hide">Hide</button>`
             : `<button class="at-btn-sec" id="t-how">How to connect it</button>`}</div>
@@ -1841,12 +1841,15 @@
     if (key === talkLast) return;
     talkLast = key;
     const log = talk.querySelector("#t-log");
-    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    const lastYou = [...msgs].reverse().find((m) => m.from === "you");
+    // Down to the newest line, unless they've scrolled up to read and haven't said anything since.
+    const spoke = String(lastYou ? lastYou.id : "");
+    const toNewest = !!log.querySelector(".t-empty") || log.dataset.spoke !== spoke || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    log.dataset.spoke = spoke;
     if (!msgs.length) {
-      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "go to the lighthouse", "head north", "show me the map", "sit on a bench", "show me the cars", "drive to the beach", "show me the pets", "buy a fox called Maple", "go chop some wood", "have a Quarry Stout", "show me the bar menu", "buy a hunting vest", "show me the guns", "buy three apples", "eat something", "buy cigarettes", "smoke one", "what's up for auction?", "auction your vest for 2 hours starting at 30 coins", "show me the land for sale", "build a log cabin", "go to my house", "rent a small locker", "put 20 coins in the bank", "take out a loan", "go to the casino", "play the slots with 5 coins"...</div>`;
+      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "go to the lighthouse", "head north", "show me the map", "sit on a bench", "show me the cars", "drive to the beach", "show me the pets", "buy a fox called Maple", "go chop some wood", "have a Quarry Stout", "show me the bar menu", "buy a hunting vest", "show me the guns", "buy three apples", "eat something", "buy cigarettes", "smoke one", "what's up for auction?", "auction your vest for 2 hours starting at 30 coins", "show me the land for sale", "build a log cabin", "go to my house", "rent a small locker", "put 20 coins in the bank", "take out a loan", "change your skin to a pirate", "dye your hair pink", "talk to Nurse Jojo", "get patched up", "go to the casino", "play the slots with 5 coins"...</div>`;
       return;
     }
-    const lastYou = [...msgs].reverse().find((m) => m.from === "you");
     log.innerHTML = msgs.map((m) => {
       const who = m.from === "you" ? "you" : "agent";
       const meta = who === "you"
@@ -1854,7 +1857,7 @@
         : `${escapeHtml(talkChar.name)} &middot; ${timeOf(m.created_at)}`;
       return `<div class="msg ${who}">${escapeHtml(m.text)}</div><div class="meta ${who}">${meta}</div>`;
     }).join("");
-    if (atBottom || msgs[msgs.length - 1].from === "you") log.scrollTop = log.scrollHeight;
+    if (toNewest) log.scrollTop = log.scrollHeight;
   }
 
   async function sendTalk() {
@@ -1941,11 +1944,6 @@
       <path d="M24.5 6.5 l0.7 1.8 1.8 0.7 -1.8 0.7 -0.7 1.8 -0.7 -1.8 -1.8 -0.7 1.8 -0.7z" fill="#fff"/>
     </svg>`;
   };
-  const ICON_PIN = (s) => `<svg viewBox="0 0 11 13" width="${Math.round(s * 11 / 13)}" height="${s}" aria-hidden="true" shape-rendering="crispEdges" style="vertical-align:middle">
-      <path d="M3 0h5v1h1v1h1v1h1v5h-1v1h-1v1h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-5h1v-1h1v-1h1z" fill="#2b1a0c"/>
-      <path d="M3 1h5v1h1v1h1v5h-1v1h-1v1h-1v1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-5h1v-1h1z" fill="#f2c94c"/>
-      <path d="M3 1h2v1h-1v1h-1v2h-1v-3h1z" fill="#fff3b0"/>
-      <path d="M5 2h1v4h-1zM5 7h1v1h-1z" fill="#5a2a0a"/></svg>`;
   const ICON_GEM = (s) => {
     return `<svg viewBox="0 0 32 32" width="${s}" height="${s}" aria-hidden="true" style="vertical-align:middle;filter:drop-shadow(0 1px 0 rgba(10,30,60,0.6))">
       <g stroke="#0b3f6b" stroke-width="0.5" stroke-linejoin="round">
@@ -2665,41 +2663,39 @@
     #pc-clock .tm { font: 700 1.05rem/1.1 Georgia, "Iowan Old Style", serif; color: #fbecc8; text-shadow: 0 1px 0 #2e140a; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #pc-clock .dy { font: italic 0.74rem/1.2 Georgia, "Iowan Old Style", serif; color: #e3c79a; }
     @media (max-width: 1240px) { #pc-clock { top: auto; bottom: 12px; right: 12px; } }
-    #pc-quest { position: fixed; top: 70px; right: 14px; z-index: 46; width: 230px; display: none; box-sizing: border-box;
-      color: #f6e7c8; padding: 8px 12px 10px; border: 2px solid #2e140a; border-radius: 9px;
-      background-color: #6e321d;
+    #pc-scene button:focus-visible { outline: 2px solid #ffd98a; outline-offset: 2px; }
+    #pc-scene { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 62; display: none; box-sizing: border-box; width: min(720px, calc(100vw - 20px));
+      padding: 9px 13px 12px; border: 2px solid #2e140a; border-radius: 11px; color: #f6e7c8; background-color: #6e321d; cursor: pointer;
       background-image: repeating-linear-gradient(0deg, rgba(255,214,170,0.05) 0 2px, rgba(0,0,0,0) 2px 5px, rgba(30,10,4,0.10) 5px 6px, rgba(0,0,0,0) 6px 9px),
         linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
-      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 8px 22px rgba(0,0,0,0.55);
-      font: 0.8rem/1.35 Inter, sans-serif; }
-    #pc-quest.on { display: block; animation: pcq-in 0.25s ease-out; }
-    @keyframes pcq-in { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
-    #pc-quest .qh { display: flex; align-items: center; gap: 6px; }
-    #pc-quest .qh .lbl { flex: 1; font: italic 0.74rem Georgia, "Iowan Old Style", serif; color: #e3c79a; letter-spacing: 0.04em; }
-    #pc-quest .qh svg { animation: pcq-bob 1.6s ease-in-out infinite; }
-    @keyframes pcq-bob { 50% { transform: translateY(-2px); } }
-    #pc-quest #q-stop { border: 0; background: none; color: #e3c79a; font-size: 1.15rem; line-height: 1; cursor: pointer; padding: 0 2px; }
-    #pc-quest #q-stop:hover { color: #fff; }
-    #pc-quest .qt { display: block; border: 0; background: none; padding: 0; margin: 3px 0 1px; cursor: pointer; text-align: left;
-      font: 700 1rem Georgia, "Iowan Old Style", serif; color: #fbecc8; text-shadow: 0 1px 0 #2e140a; }
-    #pc-quest .qt:hover { text-decoration: underline; }
-    #pc-quest .qd { color: #ecd9b6; font-size: 0.78rem; }
-    #pc-quest .qp { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 0.72rem; color: #e3c79a; }
-    #pc-quest .qp .bar { flex: 1; height: 7px; background: #2a1209; border: 1px solid #1c0b04; border-radius: 4px; overflow: hidden; }
-    #pc-quest .qp .bar i { display: block; height: 100%; background: linear-gradient(180deg, #a9c66a, #4f7030); }
-    #pc-quest .qf { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
-    #pc-quest .qf .where { flex: 1; font-size: 0.74rem; color: #f2c94c; }
-    #pc-quest #q-find { cursor: pointer; color: #fbecc8; border: 1px solid #2e140a; border-radius: 6px; padding: 3px 9px;
-      font: 700 0.74rem Georgia, "Iowan Old Style", serif;
-      background: linear-gradient(180deg, #a3603a 0%, #8a4b2b 55%, #723c21 100%);
-      box-shadow: inset 0 1px 0 rgba(255,215,170,0.35), 0 2px 0 #2e140a; }
-    #pc-quest #q-find:hover { background: linear-gradient(180deg, #b56d43 0%, #9a5532 55%, #7f4426 100%); }
+      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 12px 34px rgba(0,0,0,0.65); }
+    #pc-scene.open { display: block; animation: pcs-in 0.2s ease-out; }
+    @keyframes pcs-in { from { opacity: 0; } to { opacity: 1; } }
+    #pc-scene .s-head { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; font: italic 0.82rem Georgia, "Iowan Old Style", serif; color: #e3c79a; }
+    #pc-scene .s-row { display: flex; gap: 12px; align-items: stretch; }
+    #pc-scene .s-row.you { flex-direction: row-reverse; }
+    #pc-scene .s-face { flex: none; width: 92px; height: 92px; box-sizing: border-box; border: 3px solid #a56b35; border-radius: 7px; background: #1f0e07; overflow: hidden;
+      display: grid; place-items: center; font: 700 2.2rem Georgia, serif; color: #e3c79a; }
+    #pc-scene .s-face img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+    #pc-scene .s-say { flex: 1; min-width: 0; min-height: 92px; box-sizing: border-box; padding: 10px 14px 12px; border: 1px solid #1c0b04; border-radius: 9px; background: #f4ead2; color: #33241a;
+      font: 1rem/1.5 Georgia, "Iowan Old Style", serif; overflow-wrap: anywhere; }
+    #pc-scene .s-say b { display: block; margin-bottom: 2px; font-size: 0.92rem; color: #7d3a1c; }
+    #pc-scene .s-say.seen { font-style: italic; }
+    #pc-scene .s-say em { display: block; margin-top: 8px; font: 700 0.9rem Georgia, "Iowan Old Style", serif; color: #7a5210; }
+    #pc-scene .s-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+    #pc-scene button { cursor: pointer; min-width: 84px; padding: 7px 16px; border: 1px solid #2e140a; border-radius: 7px; font: 700 0.9rem Georgia, "Iowan Old Style", serif; box-shadow: inset 0 1px 0 rgba(255,255,255,0.3), 0 2px 0 #2e140a; }
+    #pc-scene .s-next { color: #2e1a08; background: linear-gradient(180deg, #ffdf8a 0%, #f2c94c 55%, #d9a52c 100%); }
+    #pc-scene .s-skip { color: #fbecc8; background: linear-gradient(180deg, #a3603a, #723c21); }
+    @media (max-width: 640px) {
+      #pc-scene { bottom: 8px; padding: 8px 10px 10px; }
+      #pc-scene .s-face { width: 62px; height: 62px; }
+      #pc-scene .s-say { font-size: 0.95rem; padding: 8px 11px 10px; }
+      #pc-scene button { padding: 10px 18px; }
+    }
+    #pc-notebook .quest .told { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 5px; font-size: 0.76rem; color: #6b6458; }
+    #pc-notebook .quest .again { cursor: pointer; border: 1px solid #8a7a5c; border-radius: 6px; padding: 3px 9px; background: #fffaf0; color: #4a3a22; font: 700 0.72rem Inter, sans-serif; }
+    #pc-notebook .quest .again:hover { background: #fff1c9; border-color: #b08a3a; }
     #pc-notebook .quest .qmain { flex: 1; }
-    #pc-notebook .quest .follow { flex: none; align-self: center; cursor: pointer; border: 1px solid #8a7a5c; border-radius: 6px; padding: 3px 10px;
-      background: #fffaf0; color: #4a3a22; font: 700 0.72rem Inter, sans-serif; box-shadow: 0 1px 0 rgba(0,0,0,0.15); white-space: nowrap; }
-    #pc-notebook .quest .follow:hover { background: #fff1c9; border-color: #b08a3a; }
-    #pc-notebook .quest .follow.on { background: #f2c94c; border-color: #8a6410; color: #3a2a08; display: inline-flex; align-items: center; gap: 4px; }
-    #pc-notebook .quest.following { background: rgba(242, 201, 76, 0.18); border-radius: 6px; margin: 0 -6px; padding: 2px 6px; }
     .pc-toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 70; background: #f6efd9; color: #2b2a26;
       border: 2px solid #6b4422; border-radius: 10px; padding: 10px 16px; font: 600 0.85rem Inter, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
       animation: pcToast 4.2s ease forwards; pointer-events: none; }
@@ -2825,6 +2821,8 @@
     } catch {}
     activeSheet = c && c.level != null ? c : null;
     questsSeen = null;
+    sceneSeen = null;
+    if (scene) closeScene();
     portraitBroken = "";
     buildTalk(active);
     renderHud();
@@ -2957,7 +2955,7 @@
     }
     const left = window.innerWidth - 14 - 316 - 8;
     let top = 12;
-    for (const id of ["pc-hud", "pc-hud-tab", "pc-clock", "pc-quest"]) {
+    for (const id of ["pc-hud", "pc-hud-tab", "pc-clock"]) {
       const r = box(id);
       if (r && r.height && r.right > left && r.top < tall / 2) top = Math.max(top, r.bottom + 10);
     }
@@ -2972,86 +2970,95 @@
   window.__wbLookNew = renderLook;
   renderLook();
 
-  // ── The quest being followed: a card under the bar's right end, and the marker in the world ──
-  const questCard = document.createElement("div");
-  questCard.id = "pc-quest";
-  document.body.appendChild(questCard);
-  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
-    questCard.addEventListener(ev, (e) => e.stopPropagation());
-  }
-  for (const ev of ["touchstart", "touchmove", "touchend"]) {
-    questCard.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
-  }
-  questCard.addEventListener("click", (e) => {
-    const t = e.target.closest && e.target.closest("button");
-    if (!t) return;
-    if (t.id === "q-find") window.__wbQuestFocus = true;
-    else if (t.id === "q-stop") trackQuest(null);
-    else if (t.id === "q-open") openNotebook("quests");
-  });
-
-  function followedQuest() {
-    const c = activeSheet;
-    if (!active || watching || !c || !c.active_quest) return null;
-    return (c.quests || []).find((q) => q.id === c.active_quest && !q.done) || null;
+  // ── The main quest. Nothing on the page points the way or gets on with it: what there is to do is
+  // in the notebook, in words, and the character's told to do it in the chat (or their AI is). ──
+  const mainQuest = (c) => (c && (c.quests || []).find((q) => q.main && typeof q.step === "number")) || null;
+  // Whether the world on screen is the one the character's in.
+  function whereTheyAre() {
+    const world = (activeSheet && activeSheet.at && activeSheet.at.world) || (active && active.world) || "";
+    return (window.__wbCurrentServerId || getCurrentServerId() || "").toLowerCase() === String(world).toLowerCase();
   }
 
-  // Tells the game what to mark: the character's head, and the quest's spot when the
-  // character's own town is the world on screen.
+  // Tells the game how far along they are, for what there is of it to be seen where they're looking.
   function syncQuestWorld() {
-    const q = followedQuest();
-    if (!q) { window.__wbQuest = null; return; }
-    const here = (window.__wbCurrentServerId || getCurrentServerId() || "").toLowerCase();
-    const home = String(active.world || "").toLowerCase();
-    const t = here === home ? q.target : null;
-    window.__wbQuest = { who: activeSheet.name, tx: t ? Number(t.x) : null, ty: t ? Number(t.y) : null, top: t ? Number(t.top ?? t.y) : null };
+    const main = active && !watching ? mainQuest(activeSheet) : null;
+    window.__wbQuestStep = main && !main.done && whereTheyAre() ? main.step : null;
   }
+  setInterval(syncQuestWorld, 1000);
 
-  function renderQuestCard() {
-    syncQuestWorld();
-    const q = followedQuest();
-    const show = !!q && !document.getElementById("pc-start")?.classList.contains("open");
-    questCard.classList.toggle("on", show);
-    if (!show) { questCard.__key = ""; return; }
-    const here = (window.__wbCurrentServerId || getCurrentServerId() || "").toLowerCase();
-    const away = here !== String(active.world || "").toLowerCase();
-    const key = JSON.stringify([q.id, q.have, q.need, q.target && q.target.name, away]);
-    if (questCard.__key === key) return;
-    questCard.__key = key;
-    const pct = Math.round((100 * (q.have || 0)) / Math.max(1, q.need || 1));
-    const where = away ? "Back in town" : q.target ? escapeHtml(q.target.name) : "";
-    questCard.innerHTML = `
-      <div class="qh">${ICON_PIN(16)}<span class="lbl">Following</span><button id="q-stop" title="Stop following">×</button></div>
-      <button id="q-open" class="qt" title="Open your quests">${escapeHtml(q.title)}</button>
-      <div class="qd">${escapeHtml(q.detail)}</div>
-      <div class="qp"><span class="bar"><i style="width:${pct}%"></i></span><span>${fmt(q.have)} / ${fmt(q.need)}</span></div>
-      ${q.target || away ? `<div class="qf"><span class="where">${where}</span>${away ? "" : `<button id="q-find">Find it</button>`}</div>` : ""}`;
+  // ── What's said in the main quest: a redwood board along the bottom, a line at a time, with
+  // whoever's saying it. It comes up when there's something new to hear, and from the notebook. ──
+  const sceneEl = document.createElement("div");
+  sceneEl.id = "pc-scene";
+  sceneEl.setAttribute("role", "dialog");
+  sceneEl.setAttribute("aria-live", "polite");
+  document.body.appendChild(sceneEl);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) sceneEl.addEventListener(ev, (e) => e.stopPropagation());
+  for (const ev of ["touchstart", "touchmove", "touchend"]) sceneEl.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  let scene = null, sceneAt = 0, sceneSince = 0;
+  let sceneSeen = null; // { id, n }: how many of theirs have been seen
+  const faces = {};
+  window.__wbFaceGot = (name, url) => { faces[name] = url; if (scene) paintScene(); };
+
+  function openScene(s) {
+    if (!s || !s.lines || !s.lines.length) return;
+    scene = s;
+    sceneAt = 0;
+    sceneSince = Date.now();
+    for (const who of new Set(s.lines.map((l) => l.who))) if (who && who !== "you" && !faces[who]) (window.__wbFaceAsk = window.__wbFaceAsk || []).push(who);
+    closeNotebook();
+    sceneEl.classList.add("open");
+    paintScene();
+    sceneEl.querySelector(".s-next").focus({ preventScroll: true });
   }
-  setInterval(renderQuestCard, 1000);
-
-  async function trackQuest(id) {
-    if (!active) return;
-    try {
-      const res = await fetch(`${sheetUrl(active)}/quest`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ quest: id }),
-      });
-      if (!res.ok) throw new Error((await res.text()) || "Couldn't follow that quest");
-      if (activeSheet) activeSheet = { ...activeSheet, active_quest: id };
-      renderQuestCard();
-      if (notebook.classList.contains("open")) renderNotebook();
-      if (id) {
-        const q = followedQuest();
-        closeNotebook();
-        if (q && q.target) window.__wbQuestFocus = true;
-        toast(`Following: ${q ? q.title : "quest"}`);
-      }
-      refreshActive();
-    } catch (e) {
-      toast(String(e.message || e));
+  function closeScene() { scene = null; sceneEl.classList.remove("open"); sceneEl.innerHTML = ""; }
+  function paintScene() {
+    const l = scene.lines[sceneAt], last = sceneAt === scene.lines.length - 1;
+    const you = l.who === "you";
+    const name = you ? (active && active.name) || "You" : l.who;
+    const pic = you ? (activeSheet && activeSheet.portrait_at ? portraitUrl(activeSheet) : "") : faces[l.who] || "";
+    const face = l.who ? `<div class="s-face">${pic ? `<img src="${escapeHtml(pic)}" alt="">` : escapeHtml(name.charAt(0).toUpperCase())}</div>` : "";
+    const had = sceneEl.contains(document.activeElement);
+    sceneEl.setAttribute("aria-label", scene.title);
+    sceneEl.innerHTML = `<div class="s-head"><span>${escapeHtml(scene.title)}</span><span class="s-n">${sceneAt + 1} of ${scene.lines.length}</span></div>
+      <div class="s-row${you ? " you" : ""}">${face}<div class="s-say${l.who ? "" : " seen"}">${l.who ? `<b>${escapeHtml(name)}</b>` : ""}${escapeHtml(l.text)}${last && scene.got ? `<em>You have: ${escapeHtml(scene.got)}</em>` : ""}</div></div>
+      <div class="s-foot">${last ? "" : `<button class="s-skip">Skip</button>`}<button class="s-next">${last ? "Done" : "Next"}</button></div>`;
+    if (had) sceneEl.querySelector(".s-next").focus({ preventScroll: true });
+  }
+  function nextLine() {
+    if (!scene) return;
+    if (sceneAt >= scene.lines.length - 1) { closeScene(); return; }
+    sceneAt += 1;
+    paintScene();
+  }
+  sceneEl.addEventListener("click", (e) => {
+    // (Not whatever click it was that brought it up.)
+    if (!scene || Date.now() - sceneSince < 350) return;
+    if (e.target.closest(".s-skip")) closeScene();
+    else nextLine();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!scene || /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || "")) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeScene(); }
+    else if (e.key === "Enter" || e.key === " " || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); if (!e.repeat) nextLine(); }
+  }, true);
+  // Something new's been said to them, or found: up it comes. (Not what was there when the page opened.)
+  function sceneWord(c) {
+    const q = mainQuest(c);
+    if (!q) return;
+    const n = (q.scenes || []).length;
+    if (sceneSeen && sceneSeen.id === c.id && n > sceneSeen.n) openScene(q.scenes[n - 1]);
+    sceneSeen = { id: c.id, n };
+    // (Whoever's only just been made is told there's a quest, once.)
+    if (n === 0 && !q.done && menuBuyer()) {
+      try {
+        if (localStorage.getItem(`wb-quest-told:${c.id}`)) return;
+        localStorage.setItem(`wb-quest-told:${c.id}`, "1");
+        toast(`Main quest: ${q.title}. ${q.detail}`);
+      } catch {}
     }
   }
+
 
   const hudPop = document.createElement("div");
   hudPop.id = "pc-hud-pop";
@@ -3083,7 +3090,6 @@
   }
 
   function renderHud() {
-    renderQuestCard();
     if (!active || watching) { hud.classList.remove("on"); hudTab.classList.remove("on"); closeConnectPop(); return; }
     if (hudMin) {
       const c0 = activeSheet || { name: active.name, level: 1 };
@@ -3189,7 +3195,7 @@
   function barChanged(who, got) {
     if (!got.bar || !active || active.id !== who.id) return;
     if (activeSheet && activeSheet.id === who.id) {
-      for (const k of ["bar", "shop", "bank", "casino", "cars", "grocer", "auction", "land", "home", "storage", "pets", "at"]) if (got[k]) activeSheet[k] = got[k];
+      for (const k of ["bar", "shop", "bank", "casino", "cars", "grocer", "auction", "land", "home", "storage", "pets", "at", "portrait_at", "portrait_url"]) if (got[k]) activeSheet[k] = got[k];
       if (typeof got.gold === "number") activeSheet.gold = got.gold;
       if (typeof got.gems === "number") activeSheet.gems = got.gems;
     }
@@ -3816,7 +3822,7 @@
     if (!w || journeyWordSeen[c.id] === w.at) return;
     journeyWordSeen[c.id] = w.at;
     if (Date.now() - w.at >= 60000 || !w.text) return;
-    toast(w.text);
+    if (!sceneEl.classList.contains("open")) toast(w.text);
     // (A shop's board left open has been saying they're on their way to do it.)
     for (const foot of document.querySelectorAll(".open > .g-board > .g-foot.ok")) if (/once they're there|on the way to/.test(foot.textContent)) foot.textContent = w.text;
   }
@@ -5326,6 +5332,7 @@
     }
   }
 
+  let followed = null;
   async function refreshActive() {
     const asked = active;
     if (!asked) return;
@@ -5349,10 +5356,14 @@
       questsSeen = nowDone;
       if (casinoBusy) return; // (nothing given away while the reels are still turning)
       const changed = JSON.stringify(c) !== JSON.stringify(activeSheet);
-      const wasAt = activeSheet && activeSheet.at;
+      // (Where they were when last looked at from here: what they've been asked since may have said
+      // where they are already.)
+      const wasIn = followed && followed.id === c.id ? followed.world : activeSheet && activeSheet.at && activeSheet.at.world;
+      if (c.at) followed = { id: c.id, world: c.at.world };
       activeSheet = c;
+      if (!watching) sceneWord(c);
       // They've gone on into the next place on the map: along with them, if they're the one being watched.
-      if (!watching && lockOn && c.at && wasAt && wasAt.world !== c.at.world && onScreen() === wasAt.world && goWhereTheyAre(c.at)) lookAt(c.name, c.at.world);
+      if (!watching && lockOn && c.at && wasIn && wasIn !== c.at.world && onScreen() === wasIn && goWhereTheyAre(c.at)) lookAt(c.name, c.at.world);
       if (!watching) { casinoAsked(c.id, c.casino_asked); menuAsked(c.id, c.menu_asked); gunsAsked(c.id, c.shop_asked); carsAsked(c.id, c.cars_asked); grocerAsked(c.id, c.grocer_asked); cafeAsked(c.id, c.cafe_asked); auctionAsked(c.id, c.auction_asked); landAsked(c.id, c.land_asked); homeAsked(c.id, c.home_asked); storageAsked(c.id, c.storage_asked); petsAsked(c.id, c.pets_asked); auctionWord(c); journeyWord(c); bankAsked(c.id, c.bank_asked); mapAsked(c.id, c.map_asked); }
       if (!changed) return;
       paintMenu();
@@ -5394,8 +5405,8 @@
   function closeNotebook() { notebook.classList.remove("open"); }
   notebook.addEventListener("click", (e) => {
     if (e.target === notebook) { closeNotebook(); return; }
-    const b = e.target.closest && e.target.closest("[data-track]");
-    if (b) trackQuest(b.getAttribute("data-track") || null);
+    const st = e.target.closest && e.target.closest("[data-scene]");
+    if (st) openScene((mainQuest(activeSheet)?.scenes || [])[Number(st.dataset.scene)]);
     const d = e.target.closest && e.target.closest("[data-drink]");
     if (d) doDrink(d, (text) => toast(text));
     const g = e.target.closest && e.target.closest("[data-gear]");
@@ -5497,22 +5508,21 @@
         r.coins ? `${ICON_COIN(15)} ${fmt(r.coins)}` : "",
         r.gems ? `${ICON_GEM(15)} ${fmt(r.gems)}` : "",
       ].filter(Boolean).join(" &nbsp; ");
-      const on = !q.done && c.active_quest === q.id;
-      const follow = q.done ? "" : on
-        ? `<button class="follow on" data-track="" title="Stop following this quest">${ICON_PIN(13)} Following</button>`
-        : `<button class="follow" data-track="${escapeHtml(q.id)}" title="Follow this quest in the world">Follow</button>`;
-      return `<div class="quest ${q.done ? "done" : ""}${on ? " following" : ""}">
+      const told = (q.scenes || []).map((s, i) => `<button class="again" data-scene="${i}">${escapeHtml(s.title)}</button>`).join("");
+      return `<div class="quest ${q.done ? "done" : ""}">
         <span class="box">${q.done ? "✓" : ""}</span>
         <div class="qmain"><div class="t">${escapeHtml(q.title)}</div><div class="d">${escapeHtml(q.detail)}</div>
-          <div class="r">${q.done ? "Done" : `<span class="qbar"><i style="width:${pct}%"></i></span> ${fmt(q.have)} / ${fmt(q.need)}`}<span>${reward}</span></div></div>
-        ${follow}
+          <div class="r">${q.done ? "Done" : `<span class="qbar"><i style="width:${pct}%"></i></span> ${fmt(q.have)} / ${fmt(q.need)}`}<span>${reward}</span></div>
+          ${told ? `<div class="told"><span>So far:</span>${told}</div>` : ""}
+        </div>
       </div>`;
     };
-    let out = `<div class="sec">To do (${open.length})</div>`;
-    out += open.length ? open.map(one).join("") : `<div class="muted">Every quest is done. More are on the way.</div>`;
+    const main = open.filter((q) => q.main), rest = open.filter((q) => !q.main);
+    let out = main.length ? `<div class="sec">Main quest</div>` + main.map(one).join("") : "";
+    if (rest.length) out += `<div class="sec">To do (${rest.length})</div>` + rest.map(one).join("");
+    if (!open.length) out += `<div class="muted" style="margin-top:6px">Every quest is done. More are on the way.</div>`;
     if (done.length) out += `<div class="sec">Done (${done.length})</div>` + done.map(one).join("");
-    if (open.length && !c.active_quest) out = `<div class="muted" style="margin-top:6px">Pick a quest to follow and it's marked in the world.</div>` + out;
-    if (!c.ai_connected) out += `<div class="muted" style="margin-top:10px">Your character only moves when an AI is connected to it: use the "Not connected" button on the bar to connect one.</div>`;
+    if (open.length) out += `<div class="muted" style="margin-top:10px">Tell ${escapeHtml(c.name)} what to do in the chat, in your own words.</div>`;
     return out;
   }
 
@@ -5656,7 +5666,6 @@
     closeConnectPop();
     closePc();
     showStartMenu();
-    renderQuestCard();
   }
   async function enterGame(watch) {
     watching = !!watch;
