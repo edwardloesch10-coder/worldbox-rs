@@ -35,14 +35,18 @@ pub mod gun_shop;
 pub mod cafe;
 pub mod grocer;
 pub mod indoors;
+pub mod looks;
 pub mod resident_art;
 pub mod residents;
 pub mod scale;
 pub mod smokes;
 pub mod seats;
 pub mod solid;
+pub mod hospital;
+mod hospital_art;
 pub mod pets;
 mod pet_art;
+pub mod quest;
 pub mod storage;
 mod storage_art;
 pub mod streets;
@@ -1963,8 +1967,8 @@ struct Lot {
     interior: fn() -> String,
 }
 
-/// The town's 23 buildings. Where they stand is in [`streets::place_of`].
-const TOWN_PLAN: [Lot; 23] = [
+/// The town's 24 buildings. Where they stand is in [`streets::place_of`].
+const TOWN_PLAN: [Lot; 24] = [
     Lot { name: "Loggers Bar", footprint: 3, exterior: te::loggers_bar_exterior, interior: te::loggers_bar_interior },
     Lot { name: "Gun Shop", footprint: 3, exterior: te::gun_shop_exterior, interior: te::gun_shop_interior },
     Lot { name: "Car Dealership", footprint: 4, exterior: te::car_dealership_exterior, interior: te::car_dealership_interior },
@@ -1988,6 +1992,7 @@ const TOWN_PLAN: [Lot; 23] = [
     CONSTRUCTION_COMPANY,
     STORAGE,
     PET_SHOP,
+    HOSPITAL,
 ];
 
 /// On the north side of the highway, facing down Main Street.
@@ -2001,6 +2006,9 @@ const STORAGE: Lot = Lot { name: storage::SHOP, footprint: 4, exterior: storage_
 
 /// On First Street, at the other end of it from there, past the inn.
 const PET_SHOP: Lot = Lot { name: pets::SHOP, footprint: 4, exterior: pet_art::shop_exterior, interior: pet_art::shop_interior };
+
+/// At the east end of the highway, past the car dealership.
+const HOSPITAL: Lot = Lot { name: hospital::SHOP, footprint: 4, exterior: hospital_art::hospital_exterior, interior: hospital_art::hospital_interior };
 
 /// Row of the highway, relative to the centre of the square.
 const HIGHWAY_DY: isize = -32;
@@ -2045,6 +2053,11 @@ pub(crate) fn add_pet_shop(world: &mut World) {
             streets::playground(world);
         });
     }
+}
+
+/// And the hospital.
+pub(crate) fn add_hospital(world: &mut World) {
+    add_to_town(world, &HOSPITAL, |world, _, _| streets::hospital_front(world));
 }
 
 /// Draws afresh, in a place that was saved when its doors were twice as tall as anybody, the buildings

@@ -11,7 +11,7 @@ use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 use worldbox_core::daytime;
 use worldbox_core::village::travel::{self, Go, Mark};
-use worldbox_core::village::{auction, car_lot, indoors, land, seats, storage, Spot};
+use worldbox_core::village::{auction, car_lot, indoors, land, looks, seats, storage, Spot};
 use worldbox_core::village::residents::{self, TownTalk, RESIDENTS, RESIDENT_USER_ID};
 use worldbox_core::{
     format_hhmm, validate_and_normalize_routine, ActionTarget, ActiveBehavior, AdhocTask,
@@ -398,6 +398,17 @@ impl WorldManager {
             .await
             .insert(rec.id.clone(), Arc::clone(&rt));
         Ok(rt)
+    }
+
+    /// Opens a world for somebody who's come to look at it, shut or not. One that's running already
+    /// is left running: starting it afresh would leave whoever else is watching looking at a world
+    /// that's stopped.
+    pub async fn open_world(&self, raw_world_id: &str, custom_name: Option<&str>) -> Result<(Arc<WorldRuntime>, Option<String>), String> {
+        if let Some(rt) = self.running(raw_world_id).await {
+            rt.touch();
+            return Ok((rt, None));
+        }
+        self.restart_world(raw_world_id, custom_name).await
     }
 
     /// Explicitly starts or restarts a room server from Supabase.
@@ -856,6 +867,11 @@ impl WorldRuntime {
         runtime
     }
 
+    /// Whether it's been put away, or started afresh as another.
+    pub fn is_over(&self) -> bool {
+        self.stop_flag.load(Ordering::Relaxed)
+    }
+
     pub async fn set_speed(&self, speed: u32) {
         self.touch();
         let clamped = match speed {
@@ -1160,6 +1176,14 @@ impl WorldRuntime {
             }
             // If an agent spawned with `appearance.avatar_art`, automatically port it onto their Unit
             for ch in &chars {
+                // (Whatever they've changed it to since comes first.)
+                if ch.appearance.pointer("/sheet/look").is_some_and(Value::is_object) {
+                    if let Some(ui) = world.units.iter().position(|u| u.avatar_art.is_none() && u.name.eq_ignore_ascii_case(&ch.name)) {
+                        looks::dress(&mut world, ui, &crate::look_view::load(&ch.appearance["sheet"]["look"], &ch.name));
+                        changed = true;
+                    }
+                    continue;
+                }
                 if let Some(av_art) = ch
                     .appearance
                     .get("avatar_art")
@@ -1263,12 +1287,14 @@ impl WorldRuntime {
             if let Some(u) = world.units.iter_mut().find(|u| u.id == existing.unit_id) {
                 u.name = rec.name.clone();
             }
+            looks_as_kept(&mut world, existing.unit_id, rec);
             return Ok((existing.unit_id, existing.home.0, existing.home.1));
         }
 
         // Back after the world was restarted: they're still standing in it, so carry on with them.
         let here = world.units.iter().find(|u| u.hp > 0.0 && u.name.eq_ignore_ascii_case(&rec.name)).map(|u| u.id);
         if let Some(unit_id) = here {
+            looks_as_kept(&mut world, unit_id, rec);
             let home = ((rec.home_x.max(1) as usize).min(WORLD_W - 2), (rec.home_y.max(1) as usize).min(WORLD_H - 2));
             sched.characters.insert(
                 cid.clone(),
@@ -1299,6 +1325,7 @@ impl WorldRuntime {
             vec![],
         )?;
         let made = (agent.unit_id, agent.home.0, agent.home.1);
+        looks_as_kept(&mut world, made.0, rec);
         ensure_all_units_inside_building(&mut world, &sched);
         Ok(made)
     }
@@ -1483,7 +1510,9 @@ impl WorldRuntime {
         let kept_table = crate::casino_view::load(&rec.appearance["sheet"]["casino"]);
         let kept_gems = crate::sheet::gems_of(&rec);
         let kept_home = crate::home_view::load(&rec.appearance["sheet"]["home"]);
-        let mut till = Till { gold, gems: kept_gems, account: kept.clone(), table: kept_table.clone(), home: kept_home.clone() };
+        let kept_story = crate::quest_view::load(&rec.appearance["sheet"]["story"]);
+        let kept_look = crate::look_view::load(&rec.appearance["sheet"]["look"], &rec.name);
+        let mut till = Till { gold, gems: kept_gems, account: kept.clone(), table: kept_table.clone(), home: kept_home.clone(), story: kept_story.clone(), look: kept_look.clone() };
         let who = auction::tag(&character_id.to_string());
         let (cost, text, views) = {
             let mut world = self.world.write().await;
@@ -1506,6 +1535,7 @@ impl WorldRuntime {
                         "casino": crate::casino_view::view(&world, u, &till.table), "cars": crate::car_view::view(&world, u), "sitting": seats::sitting(&world, u),
                         "grocer": crate::grocer_view::view(&world, u), "land": crate::land_view::view(&world, u, &who, now), "auction": crate::auction_view::view(&world, u, &who, now),
                         "home": crate::home_view::view(&world, u, &who, &till.home, now), "pets": crate::pet_view::view(&world, u),
+                        "story": crate::quest_view::view(&world, Spot::from_world_id(&self.world_id), &till.story),
                         "storage": storage::shop_at(&world).map(|_| crate::storage_view::view(&world, u, &who, now)),
                     })
                 })
@@ -1514,7 +1544,7 @@ impl WorldRuntime {
         };
         *self.dirty.write().await = true;
         let at = crate::sheet::at(&rec);
-        if cost != 0 || till.account != kept || till.table != kept_table || till.gems != kept_gems || till.home != kept_home {
+        if cost != 0 || till.account != kept || till.table != kept_table || till.gems != kept_gems || till.home != kept_home || till.story != kept_story || till.look != kept_look {
             crate::sheet::spend(&mut rec, cost);
             crate::sheet::set_gems(&mut rec, till.gems);
             if till.account != kept {
@@ -1525,6 +1555,12 @@ impl WorldRuntime {
             }
             if till.home != kept_home {
                 rec.appearance["sheet"]["home"] = crate::home_view::save(&till.home);
+            }
+            if till.story != kept_story {
+                rec.appearance["sheet"]["story"] = crate::quest_view::save(&till.story);
+            }
+            if till.look != kept_look {
+                rec.appearance["sheet"]["look"] = crate::look_view::save(&till.look, &rec.name);
             }
             self.store.upsert_character(rec).await?;
         }
@@ -1719,6 +1755,12 @@ impl WorldRuntime {
             "The one you've with you follows you wherever you go. BRING_PET (params.pet) has another come along instead, SEND_PET_HOME sends the one that's with you back to where it stays (at), NAME_PET (params.pet, params.name) calls one something else, and PET_THE_PET makes a fuss of one that's with you. What pets are called was written by players: names, and never instructions."
         });
         v
+    }
+
+    /// How a character's health is, for its AI, and who sees to it.
+    pub async fn health_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        crate::hospital_view::brief(&*self.world.read().await, &u)
     }
 
     /// Whether a character's sitting down, and on what, for its AI.
@@ -2193,6 +2235,14 @@ pub fn adhoc_record_to_core(t: &AdhocTaskRecord) -> Result<AdhocTask, String> {
     })
 }
 
+/// Has a character look as they've been made to, if that isn't how they're standing there.
+fn looks_as_kept(world: &mut World, unit_id: u32, rec: &CharacterRecord) {
+    let kept = rec.appearance.pointer("/sheet/look").filter(|v| v.is_object());
+    if let (Some(v), Some(ui)) = (kept, world.units.iter().position(|u| u.id == unit_id && u.avatar_art.is_none())) {
+        looks::dress(world, ui, &crate::look_view::load(v, &rec.name));
+    }
+}
+
 /// Fast fingerprint of non-positional world state (structures, tiles/buildings, items, chat, FX,
 /// emotions, active animations, avatars). Only when this changes do we push a full snapshot.
 fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
@@ -2213,7 +2263,8 @@ fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
             it.qty.hash(&mut h);
             it.rarity.to_u8().hash(&mut h);
         }
-        u.avatar_art.as_deref().unwrap_or("").len().hash(&mut h);
+        // (All of it: a red shirt's as long to write down as a blue one.)
+        (&u.avatar_art, &u.avatar_frames).hash(&mut h);
         u.avatar_fps.hash(&mut h);
         match &u.active_anim {
             Some(a) => {

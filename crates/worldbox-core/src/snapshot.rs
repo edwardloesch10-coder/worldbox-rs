@@ -18,7 +18,7 @@ use crate::world::{
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
 const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
-const SNAPSHOT_VERSION: u8 = 27;
+const SNAPSHOT_VERSION: u8 = 28;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -1120,6 +1120,9 @@ impl World {
         }
         if ver < 26 {
             crate::village::add_pet_shop(&mut world);
+        }
+        if ver < 28 {
+            crate::village::add_hospital(&mut world);
         }
         Ok((world, sim_speed))
     }

@@ -116,6 +116,7 @@ pub fn on(what: &str) -> &'static str {
         "sofa" => "on the sofa",
         "armchair" => "in an armchair",
         "chair" => "on a chair",
+        "wheelchair" => "in a wheelchair",
         "stool" => "on a stool",
         "booth" => "in a booth",
         "pew" => "in a pew",
@@ -165,7 +166,8 @@ pub(super) fn doing(what: &str) -> &'static str {
 }
 
 /// What people call seats, and the seats it could mean (any whose name has one of these words).
-const CALLED: [(&[&str], &[&str]); 22] = [
+const CALLED: [(&[&str], &[&str]); 23] = [
+    (&["wheelchair", "wheel chair"], &["wheelchair"]),
     (&["bed", "beds"], &["bed"]),
     (&["sofa", "couch", "settee", "loveseat", "sofas", "couches"], &["sofa"]),
     (&["armchair", "easy chair", "comfy chair", "arm chair"], &["armchair"]),

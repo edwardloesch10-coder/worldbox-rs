@@ -113,7 +113,7 @@ pub struct SandboxRes {
     pub pending_focus_unit: Option<String>,
     /// Somebody the camera's locked onto: it goes along with them whenever they move.
     pub lock: Option<input::Lock>,
-    /// Point the camera here (world units), for the page's quest Find button.
+    /// Point the camera here (world units), to somebody in a room.
     pub pending_focus_tile: Option<Vec2>,
     /// After taking a way off the map: where to meet you in the other world (`"<area>|town"` or
     /// `"<area>|area"`), when it was asked for and when the other world first showed (seconds),
@@ -238,7 +238,6 @@ fn main() {
                 dragons::setup_dragon_sprites,
                 ui::setup_ui,
                 chat::spawn_floating_bubble,
-                quest::setup_quest_marker,
                 critters::setup_critters,
                 nephilim::setup_nephilim,
                 night::setup_night,
@@ -311,7 +310,7 @@ fn main() {
                     )
                         .chain(),
                     render::draw_effects_and_gizmos,
-                    quest::sync_quest_marker,
+                    quest::sync_quest_signs,
                 )
                     .chain(),
                 (

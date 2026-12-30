@@ -1,12 +1,12 @@
 
-export function wb_quest_target() {
-  const q = (typeof window !== 'undefined') ? window.__wbQuest : null;
-  if (!q || !q.who) return '';
-  const n = (v) => (typeof v === 'number' && isFinite(v)) ? String(v) : '';
-  return n(q.tx) + '|' + n(q.ty) + '|' + n(q.top) + '|' + String(q.who);
+export function wb_quest_step() {
+  const n = (typeof window !== 'undefined') ? window.__wbQuestStep : null;
+  return typeof n === 'number' ? n : -1;
 }
-export function wb_take_quest_focus() {
-  if (typeof window === 'undefined' || !window.__wbQuestFocus) return false;
-  window.__wbQuestFocus = false;
-  return true;
+export function wb_pop_face() {
+  const q = (typeof window !== 'undefined') && window.__wbFaceAsk;
+  return Array.isArray(q) && q.length ? String(q.shift() || '') : '';
+}
+export function wb_put_face(name, url) {
+  if (typeof window !== 'undefined' && typeof window.__wbFaceGot === 'function') window.__wbFaceGot(name, url);
 }

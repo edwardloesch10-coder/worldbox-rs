@@ -3,10 +3,10 @@
 #![allow(dead_code)] // (each of the two uses its own share of it)
 
 use worldbox_core::village::travel::{self, Go, Mark};
-use worldbox_core::village::{at_home, bank, casino, land, Spot};
+use worldbox_core::village::{at_home, bank, casino, land, looks, quest, Spot};
 use worldbox_core::World;
 
-use super::{auction_view, bank_view, bar_view, car_view, casino_view, grocer_view, home_view, land_view, pet_view, shop_view, storage_view, travel_view};
+use super::{auction_view, bank_view, bar_view, car_view, casino_view, grocer_view, home_view, hospital_view, land_view, look_view, pet_view, quest_view, shop_view, storage_view, travel_view};
 
 /// What somebody has to spend, and how they stand with those who keep a note of it.
 pub struct Till {
@@ -16,6 +16,10 @@ pub struct Till {
     pub table: casino::Table,
     /// What they've put away in their houses.
     pub home: Vec<at_home::Kept>,
+    /// How far they've got with the main quest.
+    pub story: quest::Story,
+    /// What they look like.
+    pub look: looks::Look,
 }
 
 /// Where Lucky Bend is.
@@ -41,6 +45,12 @@ pub enum Errand {
     Pet(pet_view::Ask),
     /// Their safe, their chest, or the furniture of the house they're in (or their own, gone to first).
     Home(home_view::Ask),
+    /// The next of the main quest, or a word with somebody about it, in the part of the map it's in.
+    Quest(quest_view::Ask, Spot),
+    /// How they look, changed.
+    Look(look_view::Ask),
+    /// Something at the hospital, with Jojo.
+    Hospital(hospital_view::Ask),
     /// Whatever a line typed to them asks of the shops, the bank or the bar.
     Said(String),
     /// Sit down there, on this kind of seat.
@@ -58,13 +68,15 @@ impl Errand {
             Errand::Bar(a) => town(c::needs_bar(&a.what)),
             Errand::Shop(a) => town(c::needs_shop(&a.what)),
             Errand::Grocer(a) => town(a.needs_shop()),
-            Errand::Bank(_) | Errand::Auction(_) | Errand::Storage(_) | Errand::Drive(..) => Some(Spot::TOWN),
+            Errand::Bank(_) | Errand::Auction(_) | Errand::Storage(_) | Errand::Hospital(_) | Errand::Drive(..) => Some(Spot::TOWN),
             Errand::Car(a) => town(a.needs_shop()),
             Errand::Land(a) => town(a.needs_shop()),
             Errand::Pet(a) => town(a.needs_shop()),
             // (The key works from anywhere.)
             Errand::Home(a) if a.is_key() => None,
             Errand::Home(a) => a.lot.and_then(land::plot).map(|p| p.spot),
+            // (They're sent to where it is before it's asked of them.)
+            Errand::Quest(..) | Errand::Look(_) => None,
             Errand::Casino(c::Ask::BuyGems) | Errand::Sit(_) => None,
             Errand::Casino(_) => Some(lucky_bend()),
             Errand::Said(said) => town(c::in_town_only(said)),
@@ -109,6 +121,9 @@ impl Errand {
                 till.gems -= deal.gems;
                 Ok((deal.coins, deal.text))
             }
+            Errand::Quest(ask, here) => quest_view::act(world, unit_id, *here, &mut till.story, ask, now).map(|t| (0, t)),
+            Errand::Hospital(ask) => hospital_view::act(world, unit_id, ask, gold, now),
+            Errand::Look(ask) => look_view::act(world, unit_id, &mut till.look, ask, seed, now).map(|t| (0, t)),
             Errand::Said(said) => {
                 // (Whose "storage" is the chest at home has been seen to by now.)
                 if let Some(done) = storage_view::answer(world, unit_id, who, said, true, gold, now) {
@@ -159,6 +174,8 @@ impl Errand {
             Errand::Casino(casino_view::Ask::Go(_)) => "",
             Errand::Land(land_view::Ask { what, .. }) | Errand::Storage(storage_view::Ask { what, .. }) if what == "go" => "",
             Errand::Pet(pet_view::Ask { what, .. }) if what == "go" => "",
+            Errand::Hospital(hospital_view::Ask { what }) if what == "go" => "",
+            Errand::Quest(ask, _) if matches!(ask.what.as_str(), "look" | "next" | "talk") => "",
             Errand::Said(said) if only_going(said) => "",
             _ => " They'll do that once they're there.",
         }

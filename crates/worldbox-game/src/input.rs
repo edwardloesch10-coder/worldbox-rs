@@ -473,7 +473,7 @@ pub fn camera_controls(
         }
     }
 
-    // The page's quest Find button: go to the quest's spot, close enough to see it.
+    // To a spot in particular, close enough to see it.
     if let Some(p) = sandbox.pending_focus_tile.take() {
         cam_tf.translation.x = p.x;
         cam_tf.translation.y = p.y;

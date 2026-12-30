@@ -1247,7 +1247,8 @@ pub fn sync_unit_sprites(
             Race::Orc => 2,
             Race::Dwarf => 3,
         };
-        let v_idx = ((world.seed.wrapping_mul(31) ^ (u.id as u64).wrapping_mul(17)) as usize) % 6;
+        // (By their name: whatever else they go by changes from one part of the map to the next.)
+        let v_idx = worldbox_core::village::looks::preset_of(&u.name);
         const CASUAL_SHIRTS: [[u8; 3]; 6] = [
             [74, 134, 204],  // denim blue
             [92, 162, 108],  // sage green

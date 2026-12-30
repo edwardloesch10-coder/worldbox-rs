@@ -635,6 +635,9 @@ pub fn list(world: &mut World, unit_id: u32, who: &str, text: &str, qty: u16, st
         return Err("Say what to put up for auction.".to_string());
     }
     let at = carrying(u, text).ok_or_else(|| format!("{name} doesn't have '{}' in the inventory to auction.", text.trim()))?;
+    if super::quest::keepsake(&u.custom_items[at].name) {
+        return Err(format!("{name} isn't selling the {}. That was given to them for a reason.", u.custom_items[at].name));
+    }
     if !(MIN_START..=MAX_BID).contains(&start) {
         return Err(format!("Bidding has to start at {MIN_START} coins or more."));
     }

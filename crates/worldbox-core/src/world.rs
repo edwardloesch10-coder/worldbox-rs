@@ -6584,6 +6584,11 @@ impl World {
                         crate::village::pets::step_keeper(self, i);
                         continue;
                     }
+                    // And Jojo everybody.
+                    if crate::village::hospital::keeps_shop(self, &self.units[i]) {
+                        crate::village::hospital::step_keeper(self, i);
+                        continue;
+                    }
                     // And Lou the lockers.
                     if crate::village::storage::keeps_shop(self, &self.units[i]) {
                         crate::village::storage::step_keeper(self, i);
@@ -11495,6 +11500,7 @@ mod tests {
             "Construction Company",
             "Stowaway Storage",
             "The Muddy Paw",
+            "Mercy Hospital",
         ];
         assert_eq!(world.custom_structures.len(), expected.len());
         for name in expected {

@@ -5,11 +5,11 @@
 
 use super::residents::RESIDENTS;
 
-type Rgba = [u8; 4];
+pub(super) type Rgba = [u8; 4];
 
-const W: i32 = 24;
-const H: i32 = 32;
-const CLEAR: Rgba = [0, 0, 0, 0];
+pub(super) const W: i32 = 24;
+pub(super) const H: i32 = 32;
+pub(super) const CLEAR: Rgba = [0, 0, 0, 0];
 const OUTLINE: Rgba = [24, 22, 26, 255];
 const EYE: Rgba = [32, 34, 42, 255];
 
@@ -27,17 +27,17 @@ pub(crate) struct Pic {
 }
 
 impl Pic {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self { px: vec![CLEAR; (W * H) as usize] }
     }
 
-    fn set(&mut self, x: i32, y: i32, c: Rgba) {
+    pub(super) fn set(&mut self, x: i32, y: i32, c: Rgba) {
         if (0..W).contains(&x) && (0..H).contains(&y) {
             self.px[(y * W + x) as usize] = c;
         }
     }
 
-    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
+    pub(super) fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: Rgba) {
         for yy in y..y + h {
             for xx in x..x + w {
                 self.set(xx, yy, c);
@@ -45,22 +45,22 @@ impl Pic {
         }
     }
 
-    fn row(&mut self, x0: i32, x1: i32, y: i32, c: Rgba) {
+    pub(super) fn row(&mut self, x0: i32, x1: i32, y: i32, c: Rgba) {
         self.rect(x0, y, x1 - x0 + 1, 1, c);
     }
 
-    fn col(&mut self, x: i32, y0: i32, y1: i32, c: Rgba) {
+    pub(super) fn col(&mut self, x: i32, y0: i32, y1: i32, c: Rgba) {
         self.rect(x, y0, 1, y1 - y0 + 1, c);
     }
 
-    fn dots(&mut self, pts: &[(i32, i32)], c: Rgba) {
+    pub(super) fn dots(&mut self, pts: &[(i32, i32)], c: Rgba) {
         for &(x, y) in pts {
             self.set(x, y, c);
         }
     }
 
     /// The villagers' dark outline round every solid pixel.
-    fn outline(&mut self) {
+    pub(super) fn outline(&mut self) {
         let orig = self.px.clone();
         let solid = |x: i32, y: i32| {
             (0..W).contains(&x) && (0..H).contains(&y) && orig[(y * W + x) as usize][3] > 0
@@ -76,7 +76,7 @@ impl Pic {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Build {
+pub(super) enum Build {
     Adult,
     /// A broad grown-up (a belly, or just big).
     Big,
@@ -88,25 +88,25 @@ enum Build {
 
 /// Where the parts of a body are (all inclusive), for the hair and clothes drawn on top.
 #[derive(Clone, Copy)]
-struct Geo {
-    hx: i32,
-    hy: i32,
-    tx0: i32,
-    tx1: i32,
-    ty0: i32,
-    ty1: i32,
-    al: i32,
-    ar: i32,
-    arm_top: i32,
-    arm_len: i32,
-    leg_y0: i32,
-    ll: i32,
-    rl: i32,
-    leg_w: i32,
-    shoe_y: i32,
+pub(super) struct Geo {
+    pub(super) hx: i32,
+    pub(super) hy: i32,
+    pub(super) tx0: i32,
+    pub(super) tx1: i32,
+    pub(super) ty0: i32,
+    pub(super) ty1: i32,
+    pub(super) al: i32,
+    pub(super) ar: i32,
+    pub(super) arm_top: i32,
+    pub(super) arm_len: i32,
+    pub(super) leg_y0: i32,
+    pub(super) ll: i32,
+    pub(super) rl: i32,
+    pub(super) leg_w: i32,
+    pub(super) shoe_y: i32,
 }
 
-fn geo(b: Build) -> Geo {
+pub(super) fn geo(b: Build) -> Geo {
     match b {
         Build::Adult => Geo { hx: 8, hy: 5, tx0: 7, tx1: 16, ty0: 13, ty1: 20, al: 5, ar: 17, arm_top: 13, arm_len: 6, leg_y0: 21, ll: 8, rl: 13, leg_w: 3, shoe_y: 28 },
         Build::Big => Geo { hx: 8, hy: 5, tx0: 6, tx1: 17, ty0: 13, ty1: 20, al: 4, ar: 18, arm_top: 13, arm_len: 6, leg_y0: 21, ll: 8, rl: 13, leg_w: 3, shoe_y: 28 },
@@ -116,7 +116,7 @@ fn geo(b: Build) -> Geo {
 }
 
 #[derive(Clone, Copy)]
-enum Sleeves {
+pub(super) enum Sleeves {
     Long,
     /// This many rows of sleeve, then bare arm.
     Short(i32),
@@ -124,7 +124,7 @@ enum Sleeves {
 }
 
 #[derive(Clone, Copy)]
-enum Legs {
+pub(super) enum Legs {
     Pants(Rgba),
     /// Shorts, then bare legs.
     Shorts(Rgba),
@@ -132,22 +132,22 @@ enum Legs {
     Skirt(Rgba, i32, Rgba),
 }
 
-struct Outfit {
-    skin: Rgba,
-    shade: Rgba,
-    top: Rgba,
-    sleeves: Sleeves,
-    legs: Legs,
-    shoes: Rgba,
+pub(super) struct Outfit {
+    pub(super) skin: Rgba,
+    pub(super) shade: Rgba,
+    pub(super) top: Rgba,
+    pub(super) sleeves: Sleeves,
+    pub(super) legs: Legs,
+    pub(super) shoes: Rgba,
 }
 
 /// Where the hands ended up (top-left of each 2x2 hand), after the arms' swing.
-struct Hands {
-    l: (i32, i32),
-    r: (i32, i32),
+pub(super) struct Hands {
+    pub(super) l: (i32, i32),
+    pub(super) r: (i32, i32),
 }
 
-fn body(p: &mut Pic, g: &Geo, step: Step, o: &Outfit) -> Hands {
+pub(super) fn body(p: &mut Pic, g: &Geo, step: Step, o: &Outfit) -> Hands {
     // Legs and shoes; the forward foot is lifted a row.
     let (l_up, r_up) = match step {
         Step::Left => (1, 0),
@@ -220,7 +220,7 @@ fn body(p: &mut Pic, g: &Geo, step: Step, o: &Outfit) -> Hands {
     hands
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> Rgba {
+pub(super) fn rgb(r: u8, g: u8, b: u8) -> Rgba {
     [r, g, b, 255]
 }
 
@@ -1024,6 +1024,50 @@ fn kit(step: Step) -> Pic {
     p
 }
 
+fn jojo(step: Step) -> Pic {
+    let mut p = Pic::new();
+    let g = geo(Build::Adult);
+    let (hx, hy) = (g.hx, g.hy);
+    let pink = rgb(238, 118, 150);
+    let deep = rgb(198, 78, 114);
+    let white = rgb(250, 250, 250);
+    let h = body(&mut p, &g, step, &Outfit {
+        skin: rgb(238, 194, 160),
+        shade: rgb(206, 154, 122),
+        top: pink,
+        sleeves: Sleeves::Short(4),
+        legs: Legs::Pants(pink),
+        shoes: white,
+    });
+    // Pink scrubs with a V at the neck, a pocket with a pen in it, and a watch pinned on.
+    p.dots(&[(11, g.ty0), (12, g.ty0), (13, g.ty0), (12, g.ty0 + 1)], rgb(238, 194, 160));
+    p.dots(&[(10, g.ty0), (11, g.ty0 + 1), (13, g.ty0 + 1), (14, g.ty0), (12, g.ty0 + 2)], deep);
+    p.row(13, 15, g.ty0 + 4, deep);
+    p.dots(&[(14, g.ty0 + 3)], rgb(62, 92, 168));
+    p.dots(&[(10, g.ty0 + 3)], rgb(240, 194, 74));
+    p.row(g.tx0, g.tx1, g.ty1, deep);
+    // A clipboard, with your name on it.
+    p.rect(h.r.0 - 1, h.r.1 - 3, 4, 5, rgb(150, 100, 60));
+    p.rect(h.r.0, h.r.1 - 2, 2, 3, white);
+    // Platinum hair piled up on top, with a pink streak, and a little white cap with a heart on it.
+    let hair = rgb(246, 222, 150);
+    let dark = rgb(212, 176, 96);
+    p.rect(hx - 1, hy - 1, 10, 3, hair);
+    p.dots(&[(hx - 1, hy + 2), (hx - 1, hy + 3), (hx - 1, hy + 4), (hx, hy + 2), (hx + 8, hy + 2)], hair);
+    p.dots(&[(hx - 1, hy + 5), (hx, hy + 1), (hx + 3, hy + 1)], dark);
+    p.dots(&[(hx + 6, hy), (hx + 7, hy + 1), (hx + 7, hy + 2)], pink);
+    p.rect(hx - 3, hy - 2, 3, 3, hair);
+    p.dots(&[(hx - 3, hy), (hx - 2, hy + 1)], dark);
+    p.rect(hx + 1, hy - 3, 6, 2, white);
+    p.dots(&[(hx + 3, hy - 3), (hx + 4, hy - 2), (hx + 5, hy - 3)], rgb(216, 67, 63));
+    // One eyebrow up, gold hoops, and lipstick.
+    p.dots(&[(hx + 5, hy + 2), (hx + 6, hy + 2)], dark);
+    p.dots(&[(hx, hy + 5), (hx, hy + 6)], rgb(240, 194, 74));
+    p.row(hx + 4, hx + 6, hy + 6, rgb(206, 44, 72));
+    p.outline();
+    p
+}
+
 fn lou(step: Step) -> Pic {
     let mut p = Pic::new();
     let g = geo(Build::Adult);
@@ -1225,6 +1269,7 @@ pub(crate) fn sprite(idx: usize, step: Step) -> Pic {
         "Foreman Walt" => walt(step),
         "Locker Lou" => lou(step),
         "Critter Kit" => kit(step),
+        "Nurse Jojo" => jojo(step),
         _ => harry(step),
     }
 }

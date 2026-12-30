@@ -1,7 +1,8 @@
 //! The Nephilim Forest: four areas of old-growth redwoods packed trunk to trunk from edge to edge
 //! of the map, broken only by the trails and a few small glades. The Nephilim walk here too (the
 //! game draws them): they stand taller than the trees, so their heads and shoulders show over the
-//! crowns.
+//! crowns. All but the first of the four, Summit Pass, has them in it: that's where it's entered, and
+//! there's nothing to be seen of them there but tracks.
 //!
 //! There is one way in: the highway east from East Highway, which gives out in Summit Pass. The
 //! four are joined to each other by trails, and to nothing else ([`shut`] is what closes the rest).

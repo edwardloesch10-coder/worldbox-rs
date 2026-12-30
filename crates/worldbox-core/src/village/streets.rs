@@ -33,6 +33,7 @@ pub(super) fn place_of(name: &str) -> Option<(isize, isize)> {
         "Gun Shop" => (130, 40),
         "Construction Company" => (145, 40),
         "Car Dealership" => (160, 40),
+        "Mercy Hospital" => (177, 40),
         // On First Street, either side of Main Street, looking out over the square.
         "Victorian Inn" => (93, 56),
         "Antique Shop" => (107, 56),
@@ -118,6 +119,7 @@ fn pave(world: &mut World) {
     paint_rect(world, 154, HIGHWAY - 3, 166, HIGHWAY - 1, Road);
     paint_rect(world, 88, HIGHWAY - 3, 98, HIGHWAY - 1, Path);
     paint_rect(world, 125, HIGHWAY - 3, 135, HIGHWAY - 1, Path);
+    ambulance_bay(world);
     auction_house_yard(world, SQUARE.0, SQUARE.1);
     construction_yard(world, SQUARE.0, SQUARE.1);
     for (x0, x1) in [(99, 105), (118, 124), (136, 138), (151, 153)] {
@@ -275,6 +277,24 @@ pub(super) fn playground(world: &mut World) {
     stand(world, Swings, &[(85, 66)]);
     stand(world, PicnicTable, &[(80, 67)]);
     stand(world, Bench, &[(83, 68), (87, 68)]);
+}
+
+/// The ambulance bay in front of the hospital, off the highway, and its front walk.
+fn ambulance_bay(world: &mut World) {
+    let Some((x, _)) = place_of(hospital::SHOP) else { return };
+    paint_rect(world, x - 6, HIGHWAY - 2, x + 5, HIGHWAY - 1, Road);
+    paint_rect(world, x - 6, HIGHWAY - 3, x + 5, HIGHWAY - 3, Sidewalk);
+}
+
+/// The hospital's front, with something green to look at while they wait.
+pub(super) fn hospital_front(world: &mut World) {
+    let Some((x, y)) = place_of(hospital::SHOP) else { return };
+    ambulance_bay(world);
+    stand(world, LampPost, &[(x - 7, HIGHWAY - 2), (x + 6, HIGHWAY - 2)]);
+    stand(world, Bench, &[(x + 6, y - 1)]);
+    stand(world, StreetTree, &[(x - 7, y - 3), (x + 7, y - 4)]);
+    plant(world, FlowerBed, x - 6, y - 1, x - 6, y);
+    plant(world, Hedge, x + 5, y - 5, x + 5, y - 3);
 }
 
 /// Takes up the playground there used to be by the inn, where the pet shop goes: unless somebody's built
@@ -448,6 +468,7 @@ fn furnish_the_yards(world: &mut World) {
     plant(world, FlowerBed, 150, 55, 151, 57);
     stand(world, Bush, &[(142, 53), (97, 53)]);
     storage_front(world);
+    hospital_front(world);
 
     // The churchyard.
     plant(world, PicketFence, 88, 74, 88, 81);

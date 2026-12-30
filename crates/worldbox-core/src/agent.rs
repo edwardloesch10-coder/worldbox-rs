@@ -1284,13 +1284,13 @@ pub fn resolve_action_target(
 }
 
 /// What places are called besides their own names.
-const POIS: [&str; 80] = [
+const POIS: [&str; 87] = [
     "home", "house", "town_hall", "townhall", "city_hall", "gun_shop", "gun_store", "guns", "gunsmith", "sporting_goods", "bank", "pioneer_bank", "the_bank", "mansion", "lurve",
     "lurve_mansion", "village", "village_square", "square", "town_square", "center", "fountain", "well", "village_fountain", "cafe", "bakery", "coffee", "village_cafe", "auction", "auctions",
     "auction_house", "auctioneer", "shop", "store", "general_store", "market", "mart", "grocer", "grocery", "grocery_store", "groceries", "supermarket", "library", "studio", "art_studio",
     "books", "library_studio", "construction", "construction_company", "builder", "builders", "walt", "foreman",
     "storage", "public_storage", "storage_facility", "storage_unit", "stowaway", "locker", "lockers",
-    "pet_shop", "pet_store", "pets", "muddy_paw", "the_muddy_paw", "animal_shop", "critter_kit", "inn", "tavern", "lodge", "village_inn", "shrine", "dock", "pier", "harbor", "forge", "workshop", "forest", "woods", "beach",
+    "pet_shop", "pet_store", "pets", "muddy_paw", "the_muddy_paw", "animal_shop", "critter_kit", "hospital", "the_hospital", "emergency_room", "nurse", "nurse_jojo", "jojo", "doctor", "inn", "tavern", "lodge", "village_inn", "shrine", "dock", "pier", "harbor", "forge", "workshop", "forest", "woods", "beach",
 ];
 
 /// Whether there's anywhere in the world that goes by this name.
@@ -1357,6 +1357,9 @@ pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, us
         }
         "pet_shop" | "pet_store" | "pets" | "muddy_paw" | "the_muddy_paw" | "animal_shop" | "critter_kit" => {
             find_struct(&["muddy paw"]).unwrap_or_else(|| world.village_square_tile())
+        }
+        "hospital" | "the_hospital" | "emergency_room" | "nurse" | "nurse_jojo" | "jojo" | "doctor" => {
+            find_struct(&["hospital"]).unwrap_or_else(|| world.village_square_tile())
         }
         "auction" | "auctions" | "auction_house" | "auctioneer" => {
             find_struct(&["auction"]).unwrap_or_else(|| world.village_square_tile())

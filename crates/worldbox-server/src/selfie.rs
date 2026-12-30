@@ -312,7 +312,7 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
 }
 
 /// Builds a crisp 24x32 expressive character sprite (2x pixel density) with facial expression!
-fn build_unit_24x32(world: &World, u: &Unit) -> Vec<[u8; 4]> {
+pub(crate) fn build_unit_24x32(_world: &World, u: &Unit) -> Vec<[u8; 4]> {
     const W: usize = 24;
     const H: usize = 32;
     let mut px = vec![[0u8; 4]; W * H];
@@ -330,7 +330,7 @@ fn build_unit_24x32(world: &World, u: &Unit) -> Vec<[u8; 4]> {
     }
 
     // (Picked as the game picks them, `sprites.rs`, so somebody's picture is in their own colors.)
-    let v_idx = ((world.seed.wrapping_mul(31) ^ (u.id as u64).wrapping_mul(17)) as usize) % 6;
+    let v_idx = worldbox_core::village::looks::preset_of(&u.name);
     let skins: [[u8; 4]; 6] = [
         [244, 208, 174, 255],
         [224, 178, 138, 255],

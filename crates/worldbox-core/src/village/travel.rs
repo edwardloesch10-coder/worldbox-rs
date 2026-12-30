@@ -419,7 +419,7 @@ pub fn called(to: Spot, mark: Mark) -> String {
 
 /// A building's name as it's said in a sentence.
 pub fn the(place: &str) -> String {
-    if place.starts_with("The ") || place.contains("'s ") || place == super::storage::SHOP || place == super::cafe::SHOP || place == super::pets::SHOP {
+    if place.starts_with("The ") || place.contains("'s ") || place == super::storage::SHOP || place == super::cafe::SHOP || place == super::pets::SHOP || place == super::hospital::SHOP {
         place.to_string()
     } else {
         format!("the {place}")

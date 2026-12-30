@@ -20,6 +20,7 @@ mod rooms_coast;
 mod rooms_downtown;
 mod rooms_ghost;
 mod rooms_homes;
+mod rooms_hospital;
 mod rooms_land;
 mod rooms_storage;
 mod rooms_pets;
@@ -42,6 +43,7 @@ fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
         "construction company" => rooms_land::build_company(render_pixels),
         "stowaway storage" => rooms_storage::build_storage(render_pixels),
         "the muddy paw" => rooms_pets::build_pet_shop(render_pixels),
+        "mercy hospital" => rooms_hospital::build_hospital(render_pixels),
         "log cabin" => rooms_land::build_cabin(render_pixels),
         "garden cottage" => rooms_land::build_cottage(render_pixels),
         "farmhouse" => rooms_land::build_farmhouse(render_pixels),
@@ -135,6 +137,7 @@ fn canonical_key(name: &str) -> &'static str {
         "construction company" => "construction company",
         "stowaway storage" => "stowaway storage",
         "the muddy paw" => "the muddy paw",
+        "mercy hospital" | "hospital" => "mercy hospital",
         "log cabin" => "log cabin",
         "garden cottage" => "garden cottage",
         "farmhouse" => "farmhouse",
@@ -328,7 +331,8 @@ struct Fitted {
 fn fitted(name: &str) -> Option<&'static Fitted> {
     static ROOMS: OnceLock<HashMap<&'static str, Fitted>> = OnceLock::new();
     let map = ROOMS.get_or_init(|| {
-        const KEYS: [&str; 79] = [
+        const KEYS: [&str; 80] = [
+            "mercy hospital",
             "the muddy paw",
             "stowaway storage",
             "construction company",
@@ -448,6 +452,7 @@ pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)]
         "construction company" => &rooms_land::COMPANY_SPOTS,
         "stowaway storage" => &rooms_storage::STORAGE_SPOTS,
         "the muddy paw" => &rooms_pets::PET_SHOP_SPOTS,
+        "mercy hospital" => &rooms_hospital::HOSPITAL_SPOTS,
         "log cabin" => &rooms_land::CABIN_SPOTS,
         "garden cottage" => &rooms_land::COTTAGE_SPOTS,
         "farmhouse" => &rooms_land::FARMHOUSE_SPOTS,
@@ -624,6 +629,7 @@ mod tests {
             "Construction Company",
             "Stowaway Storage",
             "The Muddy Paw",
+            "Mercy Hospital",
             "Log Cabin",
             "Garden Cottage",
             "Farmhouse",

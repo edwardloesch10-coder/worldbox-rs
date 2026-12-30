@@ -30,12 +30,12 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use worldbox_core::village::crater::{
     crater_depth, CRATER_R, CRATER_X, CRATER_Y, EJECTA_OUTER, FLOOR_EDGE, PIT_EDGE, RIM_CREST, RIM_OUTER,
 };
-use worldbox_core::village::deep_woods::{glade_depth, glades, in_forest, Glade};
+use worldbox_core::village::deep_woods::{glade_depth, glades, in_forest, Glade, FIRST};
 use worldbox_core::village::ghost_town::is_ghost_town;
 use worldbox_core::village::logging_town::{by_a_building, is_logging_town};
 use worldbox_core::village::ski_mountain::Which;
 use worldbox_core::village::ski_resort::quarter_of;
-use worldbox_core::village::Spot;
+use worldbox_core::village::{travel, Spot};
 use worldbox_core::{TileKind, WORLD_H, WORLD_W};
 
 use crate::render::{depth, WORLD_SPRITE_H, WORLD_SPRITE_W};
@@ -87,6 +87,8 @@ const MOST: usize = 4;
 const WOODS_GROWTH: f32 = 1.25;
 /// How many live in the deep woods.
 const IN_WOODS: usize = 9;
+/// The part of the forest they're first seen in: the next one on from [`FIRST`].
+const MET_IN: &str = "quarry-hill";
 /// How many have moved into the logging town, and how many of those go about on all fours.
 const IN_CAMP: usize = 15;
 const PROWLERS: usize = 6;
@@ -697,6 +699,8 @@ pub struct Giant {
     step: f32,
     /// Goes about on all fours.
     prowls: bool,
+    /// Never goes far from here.
+    keeps: Option<Vec2>,
 }
 
 fn next(rng: &mut u64) -> u64 {
@@ -741,7 +745,7 @@ pub fn sync_crater(
         return;
     }
     scene.revision = sandbox.terrain_revision;
-    if same_world && ((woods.is_some() || camp || town || resort.is_some() || has_crater(world)) == !scene.entities.is_empty()) {
+    if same_world && ((woods.is_some_and(|w| w != FIRST) || camp || town || resort.is_some() || has_crater(world)) == !scene.entities.is_empty()) {
         return;
     }
     scene.seed = world.seed;
@@ -756,18 +760,11 @@ pub fn sync_crater(
         commands.entity(e).despawn_recursive();
     }
     if let Some(slug) = woods {
-        let glades = glades(slug);
         scene.rng = world.seed ^ 0x0DD5_F00D_4321_8765 | 1;
-        for k in 0..IN_WOODS {
-            let mut rng = next(&mut scene.rng) | 1;
-            // Two in the big glade, one in each of the others, the rest deep in the trees.
-            let p = match k {
-                0 => Vec2::new(glades[0].0 - 4.0, glades[0].1),
-                1 => Vec2::new(glades[0].0 + 5.0, glades[0].1 - 3.0),
-                2..=5 => Vec2::new(glades[k - 1].0, glades[k - 1].1),
-                _ => woods_goal(world, &glades, [Vec2::new(70.0, 70.0), Vec2::new(135.0, 100.0), Vec2::new(165.0, 65.0)][k - 6], 12.0, &mut rng),
-            };
+        for (k, (p, keeps)) in where_they_stand(world, slug, &mut scene.rng).into_iter().enumerate() {
+            let rng = next(&mut scene.rng) | 1;
             let e = spawn_giant(&mut commands, p, Doing::Resting(1.0 + k as f32 * 1.3), false, rng);
+            commands.entity(e).entry::<Giant>().and_modify(move |mut g| g.keeps = keeps);
             scene.entities.push(e);
         }
         return;
@@ -854,13 +851,64 @@ pub fn sync_crater(
     }
 }
 
+/// Where the giants are when a part of the forest shows, and where they keep to, those that do.
+/// There are none in Summit Pass, where it's entered: nothing's to be seen there but tracks. Quarry
+/// Hill, the next part in, is where they're met with first, so some of them are always about by the
+/// way in from there and by the ring of stones the tracks lead to.
+fn where_they_stand(world: &worldbox_core::World, slug: &'static str, rng: &mut u64) -> Vec<(Vec2, Option<Vec2>)> {
+    if slug == FIRST {
+        return Vec::new();
+    }
+    let glades = glades(slug);
+    let ring = Vec2::new(glades[0].0, glades[0].1 - 1.0);
+    let met = slug == MET_IN;
+    let mut all: Vec<(Vec2, Option<Vec2>)> = Vec::new();
+    for k in 0..IN_WOODS {
+        // Two in the big glade, one in each of the others, the rest deep in the trees.
+        all.push(match k {
+            0 | 1 if met => (beside(world, ring, k == 0, rng), Some(ring)),
+            0 => (Vec2::new(glades[0].0 - 4.0, glades[0].1), None),
+            1 => (Vec2::new(glades[0].0 + 5.0, glades[0].1 - 3.0), None),
+            2..=5 => (Vec2::new(glades[k - 1].0, glades[k - 1].1), None),
+            _ => (woods_goal(world, &glades, [Vec2::new(70.0, 70.0), Vec2::new(135.0, 100.0), Vec2::new(165.0, 65.0)][k - 6], 12.0, rng), None),
+        });
+    }
+    if met {
+        let from = Spot::from_slug(slug).zip(Spot::from_slug(FIRST)).and_then(|(here, first)| travel::way_in(first, here));
+        if let Some((_, (x, y))) = from {
+            // (A little way along the trail.)
+            let at = Vec2::new(x as f32, y as f32);
+            let at = at + (ring - at).clamp_length_max(18.0);
+            all.push((beside(world, at, true, rng), Some(at)));
+            all.push((beside(world, at, false, rng), Some(at)));
+        }
+    }
+    all
+}
+
+/// Somewhere to stand to one side of a spot, and never in front of it, where a giant would hide it.
+fn beside(world: &worldbox_core::World, spot: Vec2, left: bool, rng: &mut u64) -> Vec2 {
+    let solid = world.solid_within(20);
+    let side = if left { -1.0 } else { 1.0 };
+    let mut p = spot;
+    for _ in 0..60 {
+        p = spot + Vec2::new(side * (5.0 + unit(rng) * 7.0), -unit(rng) * 6.0);
+        p = p.clamp(Vec2::new(6.0, 10.0), Vec2::new(WORLD_W as f32 - 6.0, WORLD_H as f32 - 3.0));
+        let t = world.tile(p.x as usize, p.y as usize);
+        if t.is_land_walkable() && t != TileKind::Road && !solid.at(p.x, p.y) {
+            break;
+        }
+    }
+    p
+}
+
 fn spawn_giant(commands: &mut Commands, pos: Vec2, doing: Doing, prowls: bool, mut rng: u64) -> Entity {
     let stay = 50.0 + unit(&mut rng) * 70.0;
     commands
         .spawn((
             Sprite::default(),
             Transform::from_xyz(0.0, 0.0, 2.0),
-            Giant { pos, goal: pos, doing, stay, rng, facing_left: unit(&mut rng) < 0.5, step: 0.0, prowls },
+            Giant { pos, goal: pos, doing, stay, rng, facing_left: unit(&mut rng) < 0.5, step: 0.0, prowls, keeps: None },
         ))
         .id()
 }
@@ -1161,7 +1209,10 @@ pub fn animate_nephilim(
                         g.doing = Doing::Walking;
                     } else if woods {
                         let (from, mut rng) = (g.pos, g.rng);
-                        g.goal = woods_goal(world, &woods_glades, from, 26.0, &mut rng);
+                        g.goal = match g.keeps {
+                            Some(at) => beside(world, at, from.x < at.x, &mut rng),
+                            None => woods_goal(world, &woods_glades, from, 26.0, &mut rng),
+                        };
                         g.rng = rng;
                         g.doing = Doing::Walking;
                     } else if g.stay <= 0.0 {
@@ -1285,6 +1336,36 @@ mod tests {
             assert!(white.chunks(4).filter(|c| c[3] == 255 && c[2] > 220).count() > 40, "{k}: no rime on it");
             if let Ok(dir) = std::env::var("ART_OUT") {
                 std::fs::write(format!("{dir}/rimed-{k}-{w}x{h}.rgba"), white).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn there_are_none_where_the_forest_is_entered_and_some_by_the_tracks_in_the_next_part() {
+        for seed in [1u64, 7, 31337] {
+            let of = |slug: &'static str| {
+                let world = worldbox_core::World::generate_area(seed, Spot::from_slug(slug).unwrap());
+                let all = where_they_stand(&world, slug, &mut (seed | 1));
+                (world, all)
+            };
+            assert!(of(FIRST).1.is_empty());
+            for slug in ["silver-creek", "high-pass"] {
+                assert_eq!(of(slug).1.len(), IN_WOODS);
+            }
+            let (world, all) = of(MET_IN);
+            let story = worldbox_core::village::quest::trails(Spot::from_slug(MET_IN).unwrap(), 3);
+            let trail = &story[0];
+            for (spot, most) in [(trail.from, 32.0), (trail.to, 14.0)] {
+                let spot = Vec2::new(spot.0 as f32, spot.1 as f32);
+                let near = all.iter().filter(|(p, keeps)| keeps.is_some() && p.distance(spot) < most).count();
+                assert!(near >= 2, "{near} near {spot} in {seed}: {all:?}");
+            }
+            // And there they stay, never in front of what's lying in the stones.
+            let mut rng = seed | 1;
+            let bones = Vec2::new(trail.to.0 as f32, trail.to.1 as f32);
+            for i in 0..60 {
+                let p = beside(&world, bones, i % 2 == 0, &mut rng);
+                assert!(p.distance(bones) < 15.0 && (p.x - bones.x).abs() > 4.0 && p.y < bones.y + 1.0, "{p}");
             }
         }
     }

@@ -11,6 +11,10 @@ use crate::world::TileKind;
 
 /// How tall a character is out of doors, in units (ten to a tile).
 pub const PERSON: f32 = 13.6;
+
+/// How big a pixel of what the main quest has people find is, lying on the ground. (A dog's bones are
+/// as long as a dog; its collar's bigger than life, or nobody'd ever see it.)
+pub const KEEPSAKE: f32 = 0.38;
 /// And their picture, in pixels: indoors it's shown a pixel to a pixel of the room's, so that the
 /// furniture's drawn for somebody this tall.
 pub const PERSON_PX: f32 = 32.0;

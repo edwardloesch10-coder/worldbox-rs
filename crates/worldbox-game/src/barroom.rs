@@ -1,7 +1,7 @@
 //! The Loggers Bar and the town's shops: the menu or board on a counter can be opened by clicking or tapping it, as can the casinos' machines and tables. Also how
 //! a drink goes down: a sip at a time until the glass is empty, and then it's gone.
 
-use worldbox_core::village::{at_home, auction, bank, bar, cafe, car_lot, casino, grocer, gun_shop, land, pets, storage};
+use worldbox_core::village::{at_home, auction, bank, bar, cafe, car_lot, casino, grocer, gun_shop, hospital, land, pets, storage};
 use worldbox_core::{Unit, World};
 
 use crate::buildings::active_expanded_home;
@@ -209,6 +209,8 @@ pub fn counter_in_view(world: &World, u: &Unit) -> Option<(f32, f32)> {
         Some(storage::COUNTER)
     } else if pets::in_shop(world, u) {
         Some(pets::COUNTER)
+    } else if hospital::in_shop(world, u) {
+        Some(hospital::COUNTER)
     } else {
         casino::in_view(world, u)
     }

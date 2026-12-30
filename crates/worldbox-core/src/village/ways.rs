@@ -538,9 +538,12 @@ pub fn seed_area(world: &mut World, spot: Spot) {
         ));
     }
     if forest {
-        world.push_event(
-            "* The redwoods stand so thick here that little light reaches the ground. The ancient Nephilim walk among them, head and shoulders above the trees.".to_string(),
-        );
+        let who = if spot.slug() == Some(super::deep_woods::FIRST) {
+            "It is very quiet, and nothing moves between the trunks. What walks in this forest keeps farther in."
+        } else {
+            "The ancient Nephilim walk among them, head and shoulders above the trees."
+        };
+        world.push_event(format!("* The redwoods stand so thick here that little light reaches the ground. {who}"));
     }
     if logging {
         world.push_event(
@@ -695,7 +698,7 @@ mod tests {
             let (x, y) = crossing(edge, along);
             assert!(laid(&w, x, y), "the way to {} must reach the edge", to.name());
         }
-        assert_eq!(w.custom_structures.len(), 23, "no signs: the road itself is the way");
+        assert_eq!(w.custom_structures.len(), 24, "no signs: the road itself is the way");
     }
 
     #[test]

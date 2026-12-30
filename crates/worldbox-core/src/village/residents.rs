@@ -1,4 +1,4 @@
-//! The Classic Village's townsfolk: seventeen people who live in the town, each in a place of
+//! The Classic Village's townsfolk: twenty-one people who live in the town, each in a place of
 //! their own (the bar, the gun shop, the bank, the school, a house...), with a look of their own and a
 //! handful of things they like to say.
 //!
@@ -46,7 +46,7 @@ pub struct Resident {
     pub to: &'static [(&'static str, &'static str)],
 }
 
-pub const RESIDENTS: [Resident; 20] = [
+pub const RESIDENTS: [Resident; 21] = [
     Resident {
         name: "Rhonda",
         home: "Elementary School",
@@ -301,8 +301,8 @@ pub const RESIDENTS: [Resident; 20] = [
     Resident {
         name: "Robert",
         home: "Old Trailer",
-        bio: "Lives in the Old Trailer with his son Buck. Hurt his back in the lumber industry and lives on welfare now. A drunk.",
-        personality: "Gruff, tired and bitter about his back and the mill. Spends the day in his trailer with a beer. Says no to rehab every time Pastor Pete asks, but loves his boy.",
+        bio: "Lives in the Old Trailer with his son Buck. Hurt his back in the lumber industry and lives on welfare now. A drunk, and most of the town thinks he's a kook: he swears giants are climbing out of the ground at Dry Gulch.",
+        personality: "Gruff, tired and bitter about his back and the mill. Spends the day in his trailer with a beer. Says no to rehab every time Pastor Pete asks, but loves his boy. Dead certain about the Nephilim, and tired of being laughed at.",
         wakes: "11:00",
         sleeps: "02:30",
         lines: &[
@@ -312,6 +312,8 @@ pub const RESIDENTS: [Resident; 20] = [
             "Don Lurve's money was built on my back. Literally.",
             "Check comes Tuesday. Tuesday's a good day.",
             "I ain't drunk. I'm resting my eyes standing up.",
+            "Laugh all you want. I know what I saw come up out of Dry Gulch.",
+            "You feel that? The ground. That was one of them.",
         ],
         to: &[
             ("Pastor Pete", "Not today, Pastor. Maybe tomorrow."),
@@ -490,6 +492,27 @@ pub const RESIDENTS: [Resident; 20] = [
             (VISITOR, "Prices are on the board, in gems. Don't make eye contact with the cat unless you mean it."),
         ],
     },
+    Resident {
+        name: "Nurse Jojo",
+        home: "Mercy Hospital",
+        bio: "Runs Mercy Hospital on the highway: nurse, front desk, cook and mop. The doctor's been on the way since spring. Patches up anybody, and tells them exactly what they did wrong.",
+        personality: "Sassy, quick and impossible to shock. Calls everybody sugar and means about half of it. Rolls both eyes at whining, and fusses over people when they're not looking.",
+        wakes: "06:00",
+        sleeps: "22:30",
+        lines: &[
+            "I've got two hands, one mop and no doctor. Form a line.",
+            "If one more person tells me what the internet said, I'm admitting the internet.",
+            "That bell's for emergencies. Boredom is not an emergency.",
+            "I don't have a bedside manner. I have a bedside STARE.",
+            "Somebody's been racing the wheelchairs again. I won, by the way.",
+            "The jelly's lime. It's always lime. Take it up with the jelly.",
+        ],
+        to: &[
+            (VISITOR, "Well, look what limped in. Sign here, sugar, and don't bleed on my floor."),
+            (VISITOR, "What is it this time? And don't say 'nothing', I've got eyes."),
+            (VISITOR, "Check-ups are free. My opinion's free too, and you're getting both."),
+        ],
+    },
 ];
 
 /// Index of the resident with this name, if any.
@@ -579,6 +602,7 @@ fn minder(idx: usize) -> Option<fn(&mut crate::world::Unit)> {
         super::land::KEEPER => super::land::mind_the_office,
         super::storage::KEEPER => super::storage::mind_the_lockers,
         super::pets::KEEPER => super::pets::mind_the_animals,
+        super::hospital::KEEPER => super::hospital::mind_the_desk,
         _ => return None,
     })
 }
@@ -844,6 +868,7 @@ pub(super) mod tests {
             ("Foreman Walt", "Construction Company"),
             ("Locker Lou", "Stowaway Storage"),
             ("Critter Kit", "The Muddy Paw"),
+            ("Nurse Jojo", "Mercy Hospital"),
         ] {
             assert_eq!(in_place(place), [name]);
         }
@@ -863,7 +888,7 @@ pub(super) mod tests {
             world.tick();
             for (i, &uid) in ids.iter().enumerate() {
                 let u = world.units.iter().find(|u| u.id == uid).unwrap();
-                if ["Larry", "Hillbilly Harry", "Banker Bill", "Grocer Gwen", "Lovely Linda", "Auctioneer Abe", "Foreman Walt", "Locker Lou", "Critter Kit"].contains(&RESIDENTS[i].name) {
+                if ["Larry", "Hillbilly Harry", "Banker Bill", "Grocer Gwen", "Lovely Linda", "Auctioneer Abe", "Foreman Walt", "Locker Lou", "Critter Kit", "Nurse Jojo"].contains(&RESIDENTS[i].name) {
                     continue; // They have a counter to stand behind.
                 }
                 let (hx, hy) = home_building(&world, i).unwrap();

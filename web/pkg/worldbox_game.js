@@ -8,7 +8,7 @@ import { wb_pop_pinch_zoom, wb_pop_world_theme, wb_world_chat } from './snippets
 import { wb_report_coast } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js';
 import { wb_current_world_id, wb_pop_chat_cmd, wb_pop_touch_event, wb_take_way_out } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline4.js';
 import { wb_local_pop_cmd, wb_local_pop_world, wb_local_publish, wb_local_put } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js';
-import { wb_quest_target } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js';
+import { wb_pop_face, wb_put_face } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js';
 import { wb_report_casino } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js';
 import { wb_open_casino, wb_open_home, wb_played_name, wb_toast } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js';
 import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js"
@@ -1643,6 +1643,13 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
+        __wbg_wb_pop_face_cc8ee4dc780dc76d: function(arg0) {
+            const ret = wb_pop_face();
+            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
         __wbg_wb_pop_focus_unit_068b75ff651dffe1: function(arg0) {
             const ret = wb_pop_focus_unit();
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -1695,12 +1702,8 @@ function __wbg_get_imports() {
         __wbg_wb_push_snapshot_da047211e1bd910d: function(arg0, arg1, arg2, arg3, arg4, arg5) {
             wb_push_snapshot(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3), arg4, arg5 !== 0);
         },
-        __wbg_wb_quest_target_c1fb8a360145e967: function(arg0) {
-            const ret = wb_quest_target();
-            const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-            const len1 = WASM_VECTOR_LEN;
-            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
-            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        __wbg_wb_put_face_7ca0a0ac5e045b5f: function(arg0, arg1, arg2, arg3) {
+            wb_put_face(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3));
         },
         __wbg_wb_report_art_60f797aa3da2d943: function(arg0, arg1) {
             wb_report_art(getStringFromWasm0(arg0, arg1));

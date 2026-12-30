@@ -6,6 +6,7 @@
 
 use super::*;
 use worldbox_core::village::bar;
+use worldbox_core::village::quest::Place;
 
 use crate::errand_view::{Errand, Goal};
 
@@ -350,6 +351,8 @@ impl WorldManager {
             account: crate::bank_view::load(&rec.appearance["sheet"]["bank"]),
             table: crate::casino_view::load(&rec.appearance["sheet"]["casino"]),
             home: crate::home_view::load(&rec.appearance["sheet"]["home"]),
+            story: crate::quest_view::load(&rec.appearance["sheet"]["story"]),
+            look: crate::look_view::load(&rec.appearance["sheet"]["look"], &rec.name),
         };
         let who = auction::tag(&rec.id.to_string());
         Ok(match errand.act(&mut world, unit_id, &who, &mut till, seed(), Utc::now().timestamp()) {
@@ -400,6 +403,9 @@ impl WorldManager {
             if let Some(more) = &errand {
                 let mut journeys = self.journeys.lock().await;
                 if let Some(j) = journeys.get_mut(&character_id).filter(|j| j.to == to && j.goal == goal && !j.errands.is_empty()) {
+                    if matches!(more, Errand::Quest(..)) && j.errands.contains(more) {
+                        return Err(format!("{name} is on the way there already."));
+                    }
                     if j.errands.len() >= MOST {
                         return Err(format!("{name} has enough to see to at {what} already."));
                     }
@@ -409,7 +415,8 @@ impl WorldManager {
                         Some(Errand::Drive(..)) => j.errands.insert(j.errands.len() - 1, more.clone()),
                         _ => j.errands.push(more.clone()),
                     }
-                    let text = format!("{name} is on the way to {what} already, and will do that too.");
+                    let bound = goal.bound_for(to);
+                    let text = format!("{name} is on the way to {bound} already, and will do that too.");
                     drop(journeys);
                     drop(_road);
                     return self.say_at(character_id, text).await;
@@ -758,6 +765,75 @@ impl WorldManager {
 
     pub async fn pet_act(&self, character_id: Uuid, ask: &crate::pet_view::Ask) -> Result<Value, String> {
         self.run(character_id, Errand::Pet(ask.clone())).await
+    }
+
+    /// Something at the hospital, which they go to first.
+    pub async fn hospital_act(&self, character_id: Uuid, ask: &crate::hospital_view::Ask) -> Result<Value, String> {
+        self.run(character_id, Errand::Hospital(ask.clone())).await
+    }
+
+    /// A change to how a character looks, wherever they are, and a new picture of them for the page.
+    pub async fn look_act(&self, character_id: Uuid, ask: &crate::look_view::Ask) -> Result<Value, String> {
+        let was = self.store.get_character(character_id).await?;
+        let mut done = self.run(character_id, Errand::Look(ask.clone())).await?;
+        let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+        let look = |r: &CharacterRecord| r.appearance.pointer("/sheet/look").cloned().unwrap_or(Value::Null);
+        if was.as_ref().map(look) != Some(look(&rec)) {
+            // (It's changed whether or not there's a picture to be had of it.)
+            if let Ok(Some((_, at))) = self.take_portrait(rec).await {
+                done["portrait_at"] = json!(at);
+            }
+        }
+        Ok(done)
+    }
+
+    /// Takes a snapshot of a player character as they are right now and saves it with them (it stays
+    /// the same until it is retaken). `None` when they aren't in the world to be pictured.
+    pub async fn take_portrait(&self, rec: CharacterRecord) -> Result<Option<(Vec<u8>, String)>, String> {
+        let rt = self.get_or_start(&rec.world_id, None).await?;
+        let png = crate::selfie::render_portrait_png(&*rt.world.read().await, &rec.name)?;
+        let Some(png) = png else { return Ok(None) };
+        // (It takes a moment to draw, and they may have spent something or gone somewhere since.)
+        let _still = crate::sim::TILL.lock().await;
+        let mut rec = self.store.get_character(rec.id).await?.unwrap_or(rec);
+        let at = Utc::now().to_rfc3339();
+        if !rec.appearance.is_object() {
+            rec.appearance = json!({});
+        }
+        rec.appearance["portrait_png"] = json!(worldbox_core::b64_encode(&png));
+        rec.appearance["portrait_at"] = json!(at);
+        self.store.upsert_character(rec).await?;
+        Ok(Some((png, at)))
+    }
+
+    /// The next of the main quest, or a word with somebody about it. They go to where it is first,
+    /// if they aren't there.
+    pub async fn quest_act(&self, character_id: Uuid, ask: &crate::quest_view::Ask) -> Result<Value, String> {
+        let (rec, rt, unit) = self.who(character_id).await?;
+        let here = Spot::from_world_id(&rec.world_id);
+        let story = crate::quest_view::load(&rec.appearance["sheet"]["story"]);
+        if !self.has_the_quest(&rec).await {
+            return Err("There's no such quest in this world.".to_string());
+        }
+        let way = ask.way(&*rt.world.read().await, &unit, here, &story)?;
+        match way {
+            None => self.run(character_id, Errand::Quest(ask.clone(), here)).await,
+            Some((place, then)) => {
+                let goal = match place {
+                    Place::With(_, shop) => Goal::In(shop.to_string()),
+                    Place::Stones(_) => place.tile().map_or(Goal::All, |(x, y)| Goal::At(x, y)),
+                };
+                self.set_off(character_id, place.spot(), goal, Some(Errand::Quest(then, place.spot()))).await
+            }
+        }
+    }
+
+    /// Whether the main quest's to be had where a character's from.
+    pub async fn has_the_quest(&self, rec: &CharacterRecord) -> bool {
+        match self.get_or_start(&crate::sheet::town_of(rec), None).await {
+            Ok(town) => worldbox_core::village::quest::offered(&*town.world.read().await, Spot::TOWN),
+            Err(_) => false,
+        }
     }
 
     /// What a character's pets are called.

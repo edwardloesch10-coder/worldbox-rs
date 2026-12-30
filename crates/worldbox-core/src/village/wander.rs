@@ -374,6 +374,16 @@ pub(crate) fn step(world: &mut World, ui: usize, room: &PlaneGrid, at: (usize, u
     think_of_something(world, ui, room, at, here, &folk);
 }
 
+/// Up off whatever they're sat or lying on, for somebody who's come to talk to them.
+pub(crate) fn get_up(world: &mut World, ui: usize) {
+    let Some(floor) = seats::seat_of(world, &world.units[ui]).map(|s| s.floor) else { return };
+    let u = &mut world.units[ui];
+    if u.stroll.way.is_empty() {
+        (u.stroll.way, u.stroll.pace, u.stroll.rising) = (vec![(floor.0 * ROOM.0, floor.1 * ROOM.1)], pace_of(u), true);
+        u.home_activity = CHATTING;
+    }
+}
+
 /// Goes over to somebody in the same room to say something to them, if they're up and about.
 pub(crate) fn go_over_to(world: &mut World, ui: usize, to: usize) {
     let (me, them) = (&world.units[ui], &world.units[to]);
@@ -627,7 +637,7 @@ mod tests {
             ("Loggers Bar", (5.6, 5.6, 28.4, 8.92)), ("Auction House", (31.7, 8.0, 48.3, 11.92)), ("Pioneer Bank", (24.2, 5.6, 53.9, 8.92)),
             ("Redwood Coffee", (24.7, 6.6, 55.3, 8.92)), ("Car Dealership", (33.6, 9.0, 46.4, 13.92)), ("General Store", (25.7, 6.6, 41.3, 9.92)),
             ("Gun Shop", (22.7, 5.6, 54.3, 8.92)), ("Construction Company", (30.7, 7.0, 49.3, 10.92)), ("Stowaway Storage", (30.7, 7.0, 49.3, 10.92)),
-            ("The Muddy Paw", (31.7, 7.2, 48.3, 10.92)),
+            ("The Muddy Paw", (31.7, 7.2, 48.3, 10.92)), ("Mercy Hospital", (31.7, 7.2, 48.3, 10.92)),
         ] {
             let (_, _, _, fronts) = crate::village_interiors::village_room_and_fronts(shop).unwrap();
             println!("{shop}: from {x0}, a mark every half tile of standing at the counter");

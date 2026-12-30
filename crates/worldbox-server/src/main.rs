@@ -9,10 +9,13 @@ mod grocer_view;
 mod shop_view;
 mod storage_view;
 mod pet_view;
+mod quest_view;
 mod db;
 mod icons;
 mod home_view;
 mod land_view;
+mod look_view;
+mod hospital_view;
 mod mcp;
 mod selfie;
 mod sheet;
@@ -606,7 +609,7 @@ async fn create_world_handler(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let (rt, evicted) = state
         .worlds
-        .restart_world(&body.world_id, body.name.as_deref())
+        .open_world(&body.world_id, body.name.as_deref())
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let open_worlds = state.worlds.open_world_ids().await;
@@ -926,38 +929,9 @@ async fn selfie_png_handler(
     Ok((StatusCode::OK, headers, png_bytes).into_response())
 }
 
-/// Takes a snapshot of a player character as they are right now and saves it with them (it stays
-/// the same until it is retaken). `None` when they aren't in the world to be pictured.
-async fn take_portrait(
-    state: &AppState,
-    mut rec: crate::db::CharacterRecord,
-) -> Result<Option<(Vec<u8>, String)>, (StatusCode, String)> {
-    let rt = state
-        .worlds
-        .get_or_start(&rec.world_id, None)
-        .await
-        .map_err(|e| (StatusCode::SERVICE_UNAVAILABLE, e))?;
-    let png = {
-        let world = rt.world.read().await;
-        selfie::render_portrait_png(&world, &rec.name).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
-    };
-    let Some(png) = png else { return Ok(None) };
-    // (It takes a moment to draw, and they may have spent something or gone somewhere since.)
-    if let Ok(Some(now)) = state.store.get_character(rec.id).await {
-        rec = now;
-    }
-    let at = chrono::Utc::now().to_rfc3339();
-    if !rec.appearance.is_object() {
-        rec.appearance = json!({});
-    }
-    rec.appearance["portrait_png"] = json!(worldbox_core::b64_encode(&png));
-    rec.appearance["portrait_at"] = json!(at);
-    state
-        .store
-        .upsert_character(rec)
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Some((png, at)))
+/// (`WorldManager::take_portrait`, for the page.)
+async fn take_portrait(state: &AppState, rec: crate::db::CharacterRecord) -> Result<Option<(Vec<u8>, String)>, (StatusCode, String)> {
+    state.worlds.take_portrait(rec).await.map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
 async fn player_record(
@@ -1013,6 +987,8 @@ async fn track_quest_handler(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let wid = normalize_world_id(&world_id);
+    // (Nothing they're doing meanwhile is to be forgotten.)
+    let _still = sim::TILL.lock().await;
     let mut rec = player_record(&state, &wid, &char_id).await?;
     let pick = match body.get("quest") {
         None | Some(Value::Null) => None,
@@ -2578,8 +2554,21 @@ async fn handle_ws_client(mut socket: WebSocket, state: AppState, world_id: Stri
     }
 
     let mut rx = rt.tx.subscribe();
+    let mut still_running = tokio::time::interval(std::time::Duration::from_secs(1));
     loop {
         tokio::select! {
+            _ = still_running.tick() => {
+                // (Started afresh, or put away: they're let go, and their page comes back to the one that's running.)
+                if rt.is_over() {
+                    while let Ok(last) = rx.try_recv() {
+                        if let Ok(txt) = serde_json::to_string(&last) {
+                            let _ = socket.send(Message::Text(txt)).await;
+                        }
+                    }
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
+            }
             msg = rx.recv() => {
                 match msg {
                     Ok(broadcast_msg) => {
@@ -3133,10 +3122,14 @@ async fn create_player_character_handler(
 
     let unit = rt.unit_of(&rec).await;
     let places = sheet::places_in(&*rt.world.read().await);
-    Ok(Json(json!({
-        "character": sheet::sheet_view(&rec, unit.as_ref(), false, &places),
-        "token": token,
-    })))
+    let mut view = sheet::sheet_view(&rec, unit.as_ref(), false, &places);
+    let quest = match unit.as_ref() {
+        Some(_) => quest_view::view(&*rt.world.read().await, Spot::from_world_id(&rec.world_id), &Default::default()),
+        None => Value::Null,
+    };
+    let has_the_quest = !quest.is_null();
+    sheet::tell_the_story(&mut view, quest, has_the_quest);
+    Ok(Json(json!({ "character": view, "token": token })))
 }
 
 async fn player_sheets(
@@ -3213,6 +3206,14 @@ async fn player_sheets(
                 }
             }
         }
+        let story = quest_view::load(&rec.appearance["sheet"]["story"]);
+        let here = Spot::from_world_id(&rec.world_id);
+        let has_the_quest = worldbox_core::village::quest::offered(&*town.world.read().await, Spot::from_world_id(wid));
+        let quest = match unit.as_ref().filter(|_| has_the_quest) {
+            Some(_) => quest_view::view(&*rt.world.read().await, here, &story),
+            None => Value::Null,
+        };
+        sheet::tell_the_story(&mut view, quest, has_the_quest);
         view["bar"] = match unit.as_ref() {
             Some(u) => bar_view::view(&*rt.world.read().await, u, chrono::Utc::now().timestamp()),
             None => Value::Null,
@@ -3818,6 +3819,34 @@ async fn post_talk_handler(
     let about_map = fast || travel_view::wants_map(&text);
     let here = Spot::from_world_id(&rec.world_id);
     let town = if ai_about { Vec::new() } else { state.worlds.town_places(&rec).await };
+    // (The main quest first: "talk to Larry" is about nothing else.)
+    let about_quest = match quest_view::hear(&text, &quest_view::load(&rec.appearance["sheet"]["story"])) {
+        Some(ask) if !about_map && !ai_about && state.worlds.has_the_quest(&rec).await => Some(ask),
+        _ => None,
+    };
+    if let Some(ask) = about_quest {
+        let done = state.worlds.quest_act(rec.id, &ask).await.unwrap_or_else(|why| json!({ "text": why }));
+        let bad = |e| (StatusCode::INTERNAL_SERVER_ERROR, e);
+        let msg = state.store.add_talk(rec.id, "you", &text, true).await.map_err(bad)?;
+        let reply = state.store.add_talk(rec.id, "agent", done["text"].as_str().unwrap_or_default(), false).await.map_err(bad)?;
+        return Ok(Json(json!({ "message": msg, "reply": reply, "story": done["story"], "at": done["at"], "trip": done["trip"], "sitting": done["sitting"], "bar": done["bar"], "gold": done["gold"], "gems": done["gems"] })));
+    }
+    // (How they look is changed wherever they are, there and then.)
+    if let Some(ask) = look_view::hear(&text).filter(|_| !about_map && !ai_about) {
+        let done = state.worlds.look_act(rec.id, &ask).await.unwrap_or_else(|why| json!({ "text": why }));
+        let bad = |e| (StatusCode::INTERNAL_SERVER_ERROR, e);
+        let msg = state.store.add_talk(rec.id, "you", &text, true).await.map_err(bad)?;
+        let reply = state.store.add_talk(rec.id, "agent", done["text"].as_str().unwrap_or_default(), false).await.map_err(bad)?;
+        return Ok(Json(json!({ "message": msg, "reply": reply, "portrait_at": done["portrait_at"], "bar": done["bar"], "gold": done["gold"], "gems": done["gems"] })));
+    }
+    // (And Jojo, who's there for anybody who asks.)
+    if let Some(ask) = hospital_view::hear(&text).filter(|_| !about_map && !ai_about && town.iter().any(|n| n == worldbox_core::village::hospital::SHOP)) {
+        let done = state.worlds.hospital_act(rec.id, &ask).await.unwrap_or_else(|why| json!({ "text": why }));
+        let bad = |e| (StatusCode::INTERNAL_SERVER_ERROR, e);
+        let msg = state.store.add_talk(rec.id, "you", &text, true).await.map_err(bad)?;
+        let reply = state.store.add_talk(rec.id, "agent", done["text"].as_str().unwrap_or_default(), false).await.map_err(bad)?;
+        return Ok(Json(json!({ "message": msg, "reply": reply, "at": done["at"], "trip": done["trip"], "bar": done["bar"], "gold": done["gold"], "gems": done["gems"] })));
+    }
     // (At home, or about home, comes before the rest: "go to my house and put 50 coins in the safe".)
     let (inside, owns) = match home_view::hear(&text, true, true) {
         Some(_) if !about_map => state.worlds.at_home(&rec).await,
@@ -4132,6 +4161,10 @@ mod tests {
         ));
 
         // 7. Explicit restart_world on room-a brings it cleanly back online (count = 3, no eviction).
+        // Somebody else opening it leaves it as it is, for whoever's watching already.
+        let (same, _) = worlds.open_world("room-d", None).await.unwrap();
+        assert!(Arc::ptr_eq(&same, &r4) && !r4.is_over());
+
         let (r1_restarted, evicted_none) = worlds.restart_world("room-a", None).await.unwrap();
         assert_eq!(r1_restarted.world_id, "room-a");
         assert!(evicted_none.is_none());
@@ -5269,6 +5302,172 @@ mod tests {
         assert_eq!((&got["gems"], got["pets"]["owned"].as_array().unwrap().len(), &got["pets"]["with"]), (&json!(9), 1, &json!("Professor")), "{got}");
         act("BUY_PET", json!({ "pet": "hen", "name": "Nugget" })).await;
         assert_eq!((&now().await["gems"], &now().await["pets"]["with"]), (&json!(8), &json!("Nugget")));
+    }
+
+    #[tokio::test]
+    async fn jojo_sees_to_whoever_asks() {
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let state = AppState {
+            root: PathBuf::from("."),
+            llama_addr: "127.0.0.1:0".to_string(),
+            supabase_url: DEFAULT_SUPABASE_URL.to_string(),
+            allow_anon_mcp: true,
+            store: store.clone(),
+            worlds: worlds.clone(),
+        };
+        let town = "norcal-town".to_string();
+        let new = Json(NewPlayerCharacterReq { name: "Rowan".into(), race: None, bio: None, personality: None });
+        let made = create_player_character_handler(State(state.clone()), AxumPath(town.clone()), new).await.unwrap().0;
+        let (id, token) = (made["character"]["id"].as_str().unwrap().to_string(), made["token"].as_str().unwrap().to_string());
+        let uid = Uuid::parse_str(&id).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+        let talk = |t: &'static str| post_talk_handler(State(state.clone()), headers.clone(), AxumPath((town.clone(), id.clone())), Json(TalkReq { text: t.into() }));
+        let unit = || {
+            let (store, worlds) = (store.clone(), worlds.clone());
+            async move {
+                let rec = store.get_character(uid).await.unwrap().unwrap();
+                worlds.get_or_start(&rec.world_id, None).await.unwrap().unit_of(&rec).await.unwrap()
+            }
+        };
+        let worse = |hp: f32, drinks: u8| {
+            let worlds = worlds.clone();
+            async move {
+                let u = unit().await;
+                let rt = worlds.get_or_start("norcal-town", None).await.unwrap();
+                let mut w = rt.world.write().await;
+                let u = w.units.iter_mut().find(|x| x.id == u.id).unwrap();
+                u.hp = u.max_hp * hp;
+                (u.drinks, u.drink_at) = (drinks, chrono::Utc::now().timestamp());
+            }
+        };
+
+        // Asked from across town, they walk there first, and pay nothing until it's done.
+        let mut rec = store.get_character(uid).await.unwrap().unwrap();
+        rec.appearance["sheet"]["gold"] = json!(100);
+        store.upsert_character(rec).await.unwrap();
+        worse(1.0, 4).await;
+        let off = talk("go to the hospital and sober up").await.unwrap().0;
+        assert_eq!((&off["gold"], &off["trip"]), (&json!(100), &json!(true)), "{off}");
+        worlds.hurry(uid).await;
+        let u = unit().await;
+        assert!(u.inside_home.is_some() && u.drinks == 0, "{} drinks", u.drinks);
+        assert_eq!(store.get_character(uid).await.unwrap().unwrap().appearance["sheet"]["gold"], json!(90));
+
+        // Once there it's all there and then, and Jojo's always something to say.
+        for said in ["talk to Jojo", "get a check-up"] {
+            let out = talk(said).await.unwrap().0;
+            assert!(out["reply"]["text"].as_str().unwrap().contains("Nurse Jojo: \"") && out["trip"] != json!(true) && out["gold"] == json!(90), "{said}: {out}");
+        }
+
+        // Their AI can ask for it too.
+        worse(0.4, 0).await;
+        let user = store.resolve_token(&token).await.unwrap();
+        let act = |action: &str, params: Value| {
+            let (user, store, worlds) = (user.clone(), store.clone(), worlds.clone());
+            let args = json!({ "action_type": action, "params": params, "then_wait": false });
+            async move {
+                let r = handle_mcp_request(JsonRpcRequest { jsonrpc: Some("2.0".into()), id: Some(json!(1)), method: "tools/call".into(), params: json!({ "name": "respond", "arguments": args }) }, user, &store, &worlds).await;
+                r.result.map(|r| r["structuredContent"]["done"].clone()).unwrap_or_else(|| panic!("{:?}", r.error))
+            }
+        };
+        let out = act("SEE_NURSE", json!({ "what": "treat" })).await;
+        assert!(out["action"]["text"].as_str().is_some_and(|t| t.contains("patched up for 10 coins")) && out["action"]["coins_left"] == json!(80), "{out}");
+        let u = unit().await;
+        assert!(u.hp >= u.max_hp - 0.5, "{} of {}", u.hp, u.max_hp);
+        assert!(act("TALK_TO", json!({ "target_poi": "Nurse Jojo" })).await["action"]["text"].as_str().unwrap().contains("Nurse Jojo"));
+        assert!(act("SEE_NURSE", json!({ "what": "rest" })).await["action"]["text"].as_str().unwrap().contains("lying down"));
+    }
+
+    #[tokio::test]
+    async fn a_look_only_changes_when_the_player_says_so() {
+        use worldbox_core::village::looks;
+        let store = Store::connect_or_memory(None).await;
+        let worlds = WorldManager::start_all(store.clone()).await;
+        let state = AppState {
+            root: PathBuf::from("."),
+            llama_addr: "127.0.0.1:0".to_string(),
+            supabase_url: DEFAULT_SUPABASE_URL.to_string(),
+            allow_anon_mcp: true,
+            store: store.clone(),
+            worlds: worlds.clone(),
+        };
+        let town = "norcal-town".to_string();
+        let new = Json(NewPlayerCharacterReq { name: "Rowan".into(), race: None, bio: None, personality: None });
+        let made = create_player_character_handler(State(state.clone()), AxumPath(town.clone()), new).await.unwrap().0;
+        let (id, token) = (made["character"]["id"].as_str().unwrap().to_string(), made["token"].as_str().unwrap().to_string());
+        let uid = Uuid::parse_str(&id).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, HeaderValue::from_str(&format!("Bearer {token}")).unwrap());
+        let talk = |t: &'static str| post_talk_handler(State(state.clone()), headers.clone(), AxumPath((town.clone(), id.clone())), Json(TalkReq { text: t.into() }));
+        // What's drawn on them where they are now, and how they're drawn without it (hair and clothes:
+        // their face goes with their mood).
+        let now = || {
+            let (store, worlds) = (store.clone(), worlds.clone());
+            async move {
+                let rec = store.get_character(uid).await.unwrap().unwrap();
+                let rt = worlds.get_or_start(&rec.world_id, None).await.unwrap();
+                let u = rt.unit_of(&rec).await.unwrap();
+                let mut body = selfie::build_unit_24x32(&*rt.world.read().await, &u);
+                body.drain(24 * 6..24 * 14);
+                (rec.world_id.clone(), u.avatar_art.clone(), body)
+            }
+        };
+
+        // Nobody's asked for anything: the same person wherever they go.
+        let (at, art, plain) = now().await;
+        assert_eq!((at.as_str(), art), ("norcal-town", None));
+        let _ = talk("go to Oak Savanna").await.unwrap();
+        worlds.hurry(uid).await;
+        let (at, art, there) = now().await;
+        assert!(at != "norcal-town" && art.is_none(), "{at}");
+        assert!(there == plain, "they looked like somebody else in the next place");
+
+        // Told to change, they do, there and then, and there's a new picture for the bar.
+        let done = talk("change your skin to a pirate with pink hair").await.unwrap().0;
+        assert!(done["reply"]["text"].as_str().unwrap().contains("a pirate") && done["portrait_at"].is_string(), "{done}");
+        let pirate = now().await.1;
+        assert!(pirate.is_some());
+
+        // It stays changed back in town.
+        let _ = talk("go to the bank").await.unwrap();
+        worlds.hurry(uid).await;
+        let (at, art, _) = now().await;
+        assert_eq!(at, "norcal-town");
+        assert!(art == pirate, "the change was lost on the way");
+        assert!(talk("what can you look like?").await.unwrap().0["portrait_at"].is_null());
+        assert!(now().await.1 == pirate);
+
+        // Their AI can do it in words, or draw it.
+        let user = store.resolve_token(&token).await.unwrap();
+        let act = |params: Value| {
+            let (user, store, worlds) = (user.clone(), store.clone(), worlds.clone());
+            async move {
+                let args = json!({ "action_type": "CHANGE_SKIN", "params": params, "then_wait": false });
+                let r = handle_mcp_request(JsonRpcRequest { jsonrpc: Some("2.0".into()), id: Some(json!(1)), method: "tools/call".into(), params: json!({ "name": "respond", "arguments": args }) }, user, &store, &worlds).await;
+                r.result.map(|r| r["structuredContent"].to_string()).unwrap_or_else(|| format!("{:?}", r.error))
+            }
+        };
+        let told = act(json!({ "look": "a wizard" })).await;
+        assert!(told.contains("a wizard"), "{told}");
+        let wizard = now().await.1;
+        assert!(wizard.is_some() && wizard != pirate);
+        assert!(act(json!({ "look": "a talking pumpkin" })).await.contains("doesn't know"));
+        assert!(now().await.1 == wizard);
+        let theirs = looks::picture(worldbox_core::Race::Human, &looks::Look { outfit: Some("robot".into()), ..looks::Look::of("Rowan") });
+        let told = act(json!({ "art": theirs.art, "frames": theirs.frames, "fps": 2 })).await;
+        assert!(told.contains("new skin"), "{told}");
+        assert_eq!(now().await.1.as_deref(), Some(theirs.art.as_str()));
+
+        // And back to how they were to begin with.
+        // (With their AI about, what's typed is for the AI to do.)
+        assert!(talk("change back to normal").await.unwrap().0["portrait_at"].is_null());
+        let told = act(json!({ "look": "normal" })).await;
+        assert!(told.contains("changed back"), "{told}");
+        let (_, art, body) = now().await;
+        assert!(art.is_none() && body == plain);
+        assert!(store.get_character(uid).await.unwrap().unwrap().appearance["sheet"]["look"].is_null());
     }
 
     #[tokio::test]
