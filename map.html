@@ -247,8 +247,8 @@
           noteTimer = setTimeout(() => { note.style.display = "none"; }, 6000);
         };
 
-        // Who's playing, if the map's open in their notebook: a place clicked is somewhere to send them,
-        // or just to look at.
+        // Who's playing, if the map's open in their notebook: they go along wherever their player goes,
+        // so a place clicked is somewhere to fast travel to with them.
         const traveller = (() => { try { return host && typeof host.__wbTraveller === "function" ? host.__wbTraveller() : null; } catch { return null; } })();
         const mine = traveller && traveller.town === town ? traveller : null;
         const ask = document.createElement("div");
@@ -301,7 +301,7 @@
           } else if (mine && mine.world === id) {
             el("tspan", { class: "note", dx: 6 }, label).textContent = `${mine.name} is here`;
           }
-          el("title", {}, g).textContent = walkIn
+          el("title", {}, g).textContent = mine ? `Fast travel to ${isTown ? "the town" : spot.camp || spot.name}` : walkIn
             ? `${spot.name}${spot.forest ? `, in the ${spot.forest}` : ""}. Only one way in: ${spot.way_in}.`
             : `Go to ${isTown ? "the town" : spot.camp || spot.name}${spot.sea ? ", on the coast" : ""}`;
           const oneWay = `There is only one way into ${spot.forest ? `the ${spot.forest}` : spot.name}: ${spot.way_in}.`;
@@ -309,17 +309,14 @@
             if (dragged) return;
             if (mine && mine.world !== id && typeof host.__wbTravelTo === "function") {
               const name = isTown ? "Town" : spot.camp || spot.name;
-              const send = [`Send ${mine.name} there`, () => host.__wbTravelTo(spot.slug || "town", isTown ? "town" : spot.camp || spot.name)];
-              const drive = mine.car ? [[`Drive the ${mine.car} there`, () => host.__wbTravelTo(spot.slug || "town", isTown ? "town" : spot.camp || spot.name, mine.car)]] : [];
-              const teleport = [`Teleport ${mine.name} there`, () => host.__wbTravelTo(spot.slug || "town", isTown ? "town" : spot.camp || spot.name, null, true)];
-              const ways = [send, ...drive, teleport];
-              offer(e, name, walkIn ? `${oneWay} That's how ${mine.name} will go.` : "", walkIn || id === here ? ways : [...ways, ["Just look", look]]);
+              offer(e, name, `${mine.name} goes with you. To go by road instead, tell ${mine.name} to walk or drive there.`,
+                [["Fast travel", () => host.__wbTravelTo(spot.slug || "town")]]);
               return;
             }
             look();
           });
           const look = () => {
-            if (walkIn) {
+            if (walkIn && !(mine && mine.world === id)) {
               say(oneWay);
               return;
             }
