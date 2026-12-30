@@ -158,6 +158,17 @@ impl Account {
         a
     }
 
+    /// Pays a bill of this many coins out of the savings (brought up to date), if they'll cover it.
+    pub fn pay_bill(&mut self, coins: i64, what: &str, now: i64) -> bool {
+        self.settle(now);
+        if coins <= 0 || !self.open || self.savings < coins * COIN {
+            return coins <= 0;
+        }
+        self.savings -= coins * COIN;
+        self.note(now, what, -coins * COIN);
+        true
+    }
+
     /// The most they can borrow at once.
     pub fn limit(&self) -> i64 {
         (FIRST_LOAN * (1 + self.trusted)).min(MOST_LENT)

@@ -95,11 +95,13 @@ pub(super) fn build_library_studio(render: bool) -> HiResRoom {
     // The round desk under the dome's light
     if render {
         round_rug(&mut r, 640, 232, 190.0, 124.0, &[gilt, [46, 74, 116, 255], [46, 74, 116, 255], [46, 74, 116, 255], [58, 88, 128, 255], [58, 88, 128, 255]]);
-        r.ellipse_px(640.0, 232.0, 178.0, 114.0, [46, 74, 116, 255]);
-        for k in 0..24 {
-            let a = k as f32 / 24.0 * std::f32::consts::TAU;
-            r.ellipse_px(640.0 + a.cos() * 156.0, 232.0 + a.sin() * 98.0, 4.0, 3.0, gilt);
-        }
+        r.lying(|r| {
+            r.ellipse_px(640.0, 232.0, 178.0, 114.0, [46, 74, 116, 255]);
+            for k in 0..24 {
+                let a = k as f32 / 24.0 * std::f32::consts::TAU;
+                r.ellipse_px(640.0 + a.cos() * 156.0, 232.0 + a.sin() * 98.0, 4.0, 3.0, gilt);
+            }
+        });
         glow(&mut r, 640, 210, 180, 116, [255, 246, 214, 255], 0.4);
     }
     round_desk(&mut r, 640, 224);
@@ -1332,17 +1334,19 @@ pub(super) fn build_town_park(render: bool) -> HiResRoom {
 
     // Gravel paths: up from the gate, round, and across
     if render {
-        let mut path = |x0: isize, y0: isize, w: isize, h: isize| {
-            r.round_rect_px(x0 - 3, y0 - 3, w + 6, h + 6, 10, [150, 126, 90, 255]);
-            r.round_rect_px(x0, y0, w, h, 9, [222, 202, 160, 255]);
-            for k in 0..(w * h / 90) as usize {
-                let n = tile_hash(k + x0 as usize, y0 as usize + k / 7);
-                r.rect_px(x0 + 3 + (n % (w as usize - 6)) as isize, y0 + 3 + ((n >> 9) % (h as usize - 6)) as isize, 2, 1, if n % 2 == 0 { [196, 172, 128, 255] } else { [240, 226, 190, 255] });
-            }
-        };
-        path(600, 330, 80, 470);
-        path(60, 392, 1160, 56);
-        path(560, 96, 160, 260);
+        r.lying(|r| {
+            let mut path = |x0: isize, y0: isize, w: isize, h: isize| {
+                r.round_rect_px(x0 - 3, y0 - 3, w + 6, h + 6, 10, [150, 126, 90, 255]);
+                r.round_rect_px(x0, y0, w, h, 9, [222, 202, 160, 255]);
+                for k in 0..(w * h / 90) as usize {
+                    let n = tile_hash(k + x0 as usize, y0 as usize + k / 7);
+                    r.rect_px(x0 + 3 + (n % (w as usize - 6)) as isize, y0 + 3 + ((n >> 9) % (h as usize - 6)) as isize, 2, 1, if n % 2 == 0 { [196, 172, 128, 255] } else { [240, 226, 190, 255] });
+                }
+            };
+            path(600, 330, 80, 470);
+            path(60, 392, 1160, 56);
+            path(560, 96, 160, 260);
+        });
     }
     // The bandstand
     r.mark_tiles(33, 5, 1, 7, CellState::Occupied);
@@ -1432,11 +1436,14 @@ pub(super) fn build_town_park(render: bool) -> HiResRoom {
     if render {
         for (x, y) in [(6isize, 31isize), (18, 35)] {
             let (px, py) = (x * 16, y * 16);
-            r.rect_px(px + 3, py + 4, 112, 80, [80, 130, 62, 255]);
-            for k in 0..70isize {
-                let (gx, gy) = (k % 10, k / 10);
-                r.rect_px(px + gx * 11, py + gy * 11, 11, 11, if (gx + gy) % 2 == 0 { [214, 62, 58, 255] } else { WHITE });
-            }
+            r.at_size(0.62, px as f32 + 55.0, py as f32 + 32.0, |r| {
+            r.lying(|r| {
+                r.rect_px(px + 3, py + 4, 112, 80, [80, 130, 62, 255]);
+                for k in 0..70isize {
+                    let (gx, gy) = (k % 10, k / 10);
+                    r.rect_px(px + gx * 11, py + gy * 11, 11, 11, if (gx + gy) % 2 == 0 { [214, 62, 58, 255] } else { WHITE });
+                }
+            });
             r.rect_px(px + 38, py + 20, 34, 24, OUT);
             r.rect_px(px + 39, py + 21, 32, 22, [206, 150, 84, 255]);
             for k in 0..7 {
@@ -1449,6 +1456,7 @@ pub(super) fn build_town_park(render: bool) -> HiResRoom {
                 r.ellipse_px((px + dx) as f32, (py + dy) as f32, 8.0, 5.4, WHITE);
                 r.ellipse_px((px + dx) as f32, (py + dy) as f32, 4.6, 3.0, c);
             }
+            });
         }
     }
     r.mark_tiles(8, 32, 2, 2, CellState::Occupied);
@@ -1473,18 +1481,20 @@ pub(super) fn build_town_park(render: bool) -> HiResRoom {
 
     // The fountain court
     if render {
-        r.ellipse_px(63.0 * 16.0, 37.6 * 16.0, 178.0, 112.0, [150, 126, 90, 255]);
-        r.ellipse_px(63.0 * 16.0, 37.6 * 16.0, 174.0, 108.0, [222, 206, 176, 255]);
-        for k in 0..40 {
-            let a = k as f32 / 40.0 * std::f32::consts::TAU;
-            stroke(&mut r, &[(1008.0 + a.cos() * 66.0, 601.0 + a.sin() * 42.0), (1008.0 + a.cos() * 172.0, 601.0 + a.sin() * 106.0)], 0.7, 0.7, [190, 170, 136, 255]);
-        }
-        for f in [0.62f32, 0.82] {
-            for k in 0..400 {
-                let a = k as f32 / 400.0 * std::f32::consts::TAU;
-                r.set_px((1008.0 + a.cos() * 174.0 * f) as isize, (601.0 + a.sin() * 108.0 * f) as isize, [190, 170, 136, 255]);
+        r.lying(|r| {
+            r.ellipse_px(63.0 * 16.0, 37.6 * 16.0, 178.0, 112.0, [150, 126, 90, 255]);
+            r.ellipse_px(63.0 * 16.0, 37.6 * 16.0, 174.0, 108.0, [222, 206, 176, 255]);
+            for k in 0..40 {
+                let a = k as f32 / 40.0 * std::f32::consts::TAU;
+                stroke(r, &[(1008.0 + a.cos() * 66.0, 601.0 + a.sin() * 42.0), (1008.0 + a.cos() * 172.0, 601.0 + a.sin() * 106.0)], 0.7, 0.7, [190, 170, 136, 255]);
             }
-        }
+            for f in [0.62f32, 0.82] {
+                for k in 0..400 {
+                    let a = k as f32 / 400.0 * std::f32::consts::TAU;
+                    r.set_px((1008.0 + a.cos() * 174.0 * f) as isize, (601.0 + a.sin() * 108.0 * f) as isize, [190, 170, 136, 255]);
+                }
+            }
+        });
     }
     fountain(&mut r, 59, 34, [206, 202, 194, 255]);
     for (x, y) in [(54, 33), (68, 33), (54, 42), (68, 42)] {

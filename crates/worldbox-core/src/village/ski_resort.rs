@@ -56,6 +56,13 @@ const PLACES: [Place; 10] = [
     Place { name: "Summit Hut", x: 292, y: 57, footprint: 4, outside: art::summit, inside: || art::wrecked_room(10) },
 ];
 
+/// What one of the buildings looks like: its picture, and any others it goes through.
+pub(super) fn picture(name: &str) -> Option<(String, Vec<String>)> {
+    let pic = (PLACES.iter().find(|p| p.name == name)?.outside)();
+    // Eyes in the dark: a second shut, then three open.
+    Some((pic.shut, vec![pic.open; 3]))
+}
+
 /// Where the ways into each world meet, in its own tiles.
 pub(super) fn hub(which: Which) -> (isize, isize) {
     match which {
@@ -369,8 +376,7 @@ pub(super) fn build_resort(world: &mut World, which: Which) {
         }
     }
     for p in PLACES.iter().filter(|p| (p.x / WORLD_W, p.y / WORLD_H) == which) {
-        let pic = (p.outside)();
-        // Eyes in the dark: a second shut, then three open.
+        let (base, frames) = picture(p.name).expect("one of them");
         world
             .place_custom_structure(
                 COMPANY.to_string(),
@@ -378,8 +384,8 @@ pub(super) fn build_resort(world: &mut World, which: Which) {
                 p.x % WORLD_W,
                 p.y % WORLD_H,
                 p.footprint,
-                pic.shut,
-                vec![pic.open; 3],
+                base,
+                frames,
                 1,
                 "none".to_string(),
                 Some((p.inside)()),

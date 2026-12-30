@@ -21,7 +21,7 @@ fn recolor(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, from: u8,
 }
 
 /// Lap siding: fills the box with `base` and draws a `line` every `every` rows.
-fn lap_siding(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, base: u8, line: u8, every: isize) {
+pub(super) fn lap_siding(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, base: u8, line: u8, every: isize) {
     c.rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, base);
     let mut y = y0 + every - 1;
     while y <= y1 {
@@ -33,7 +33,7 @@ fn lap_siding(c: &mut Canvas, x0: isize, y0: isize, x1: isize, y1: isize, base: 
 /// Lit sash window: outline, trim frame, bright upper glass over warm lower glass, with a
 /// centre muntin (when wide enough) and a mid rail.
 #[allow(clippy::too_many_arguments)]
-fn glow_window(c: &mut Canvas, x: isize, y: isize, w: isize, h: isize, outline: u8, trim: u8, bright: u8, glow: u8) {
+pub(super) fn glow_window(c: &mut Canvas, x: isize, y: isize, w: isize, h: isize, outline: u8, trim: u8, bright: u8, glow: u8) {
     c.rect(x, y, w, h, outline);
     c.rect(x + 1, y + 1, w - 2, h - 2, trim);
     c.rect(x + 2, y + 2, w - 4, h - 4, glow);
@@ -48,7 +48,7 @@ fn glow_window(c: &mut Canvas, x: isize, y: isize, w: isize, h: isize, outline: 
 /// row `y_bot` with half-width `half_bot`; outline on the rakes, a 2px `edge` band (the roof's
 /// edge seen end-on) and `fill` (the gable wall) inside.
 #[allow(clippy::too_many_arguments)]
-fn front_gable(c: &mut Canvas, cl: isize, y_top: isize, y_bot: isize, half_bot: isize, outline: u8, edge: u8, fill: u8) {
+pub(super) fn front_gable(c: &mut Canvas, cl: isize, y_top: isize, y_bot: isize, half_bot: isize, outline: u8, edge: u8, fill: u8) {
     let rows = (y_bot - y_top).max(1);
     for y in y_top..=y_bot {
         let half = (half_bot * (y - y_top)) / rows;
@@ -507,13 +507,13 @@ pub(super) fn town_park_exterior() -> String {
         c.rect(x, 41, 2, 4, 1);
         c.vline(x, 41, 44, 7);
     }
-    // Bench on the right
-    c.rect(32, 36, 12, 2, 1);
-    c.hline(33, 42, 36, 15);
-    c.rect(31, 39, 14, 2, 1);
-    c.hline(32, 43, 39, 15);
-    for x in [33isize, 41] {
-        c.vline(x, 41, 43, 1);
+    // Bench on the right (as big as the ones along the streets)
+    c.rect(34, 38, 8, 3, 1);
+    c.hline(35, 40, 39, 15);
+    c.rect(33, 41, 10, 2, 1);
+    c.hline(34, 41, 41, 15);
+    for x in [34isize, 41] {
+        c.set(x, 43, 1);
     }
     // Lamp post beside the path
     c.vline(45, 28, 44, 1);

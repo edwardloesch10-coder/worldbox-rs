@@ -9,7 +9,9 @@ use worldbox_core::village::ways::about;
 use worldbox_core::village::{bar, ways_from, Spot};
 
 /// Said when the map's put up on the screen.
-pub const MAP_LINE: &str = "Here's the map. Pick anywhere on it and I'll go.";
+pub const MAP_LINE: &str = "Here's the map. Click anywhere on it to fast travel there, or tell me to go and I'll walk.";
+/// Said, with the map, when they're asked to be somewhere all at once: that's done on the map.
+pub const FAST_LINE: &str = "Fast travel is on the map: click the place you want. Or tell me to go there, and I'll walk.";
 
 /// Where a place's name, a side of the map, "home", "outside" or "explore" means, from `here`.
 /// `town` is the names of the buildings in town.

@@ -802,22 +802,6 @@
     }
   };
 
-  window.__wbSendAuthToggleHome = (unitId, enter, hx, hy) => {
-    if (authWs && authWs.readyState === WebSocket.OPEN) {
-      try {
-        authWs.send(
-          JSON.stringify({
-            type: "toggle_home",
-            unit_id: Number(unitId) || 0,
-            enter: Boolean(enter),
-            hx: Number(hx) || 0,
-            hy: Number(hy) || 0,
-          })
-        );
-      } catch {}
-    }
-  };
-
   // Strictly read-only browser camera: the cloud server + database is the ONLY source of truth.
   // The browser never writes snapshots to Supabase or localStorage.
   window.__wbOnWorldSnapshot = () => {};
@@ -1162,46 +1146,140 @@
     .pc-list-row { display: flex; gap: 8px; align-items: stretch; }
     .pc-list-row .pc-list-item { flex: 1; }
     .pc-talk-mini { flex: 0 0 auto; }
+    /* The chat: one window that drops down in the top-left corner, with a tab for the World Chat
+       and one for the talk with one's own character. */
+    /* Redwood, like the bar and the clock, round a dark board that the talk's put up on. */
     #pc-talk {
-      position: fixed; right: 12px; bottom: 12px; width: 380px; height: min(520px, calc(100vh - 70px));
-      z-index: 55; display: none; flex-direction: column; background: rgba(27, 28, 31, 0.97);
-      border: 1px solid #4a4e58; border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fafafa;
-      overflow: hidden;
+      position: fixed; left: 12px; top: 12px; width: 400px; height: 420px; box-sizing: border-box; padding: 0 7px 7px;
+      z-index: 55; display: none; flex-direction: column; color: #f6e7c8;
+      border: 2px solid #2e140a; border-radius: 10px; background-color: #6e321d;
+      background-image: repeating-linear-gradient(0deg, rgba(255,214,170,0.05) 0 2px, rgba(0,0,0,0) 2px 5px, rgba(30,10,4,0.10) 5px 6px, rgba(0,0,0,0) 6px 9px),
+        linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
+      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 8px 24px rgba(0,0,0,0.55);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow: hidden;
     }
-    #pc-talk.open { display: flex; }
-    #pc-talk .t-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid #3a3d45; }
-    #pc-talk .t-name { font-weight: 700; font-size: 0.95rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #pc-talk .t-status { font-size: 0.72rem; color: #c2c6ce; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-    #pc-talk .dot { width: 8px; height: 8px; border-radius: 50%; background: #7a7f8a; }
-    #pc-talk .dot.on { background: #4ade80; box-shadow: 0 0 6px #4ade80; }
-    #pc-talk .dot.away { background: #f5b942; }
-    #pc-talk .t-note { margin: 10px 12px 0; padding: 9px 11px; border-radius: 8px; background: #2c2a1f; border: 1px solid #5c4f25;
-      font-size: 0.76rem; color: #f3dfa6; line-height: 1.45; max-height: 230px; overflow-y: auto; }
-    #pc-talk .t-note .pc-note { color: #f3dfa6; margin-top: 6px; }
-    #pc-talk .t-note .at-copy-box { font-size: 0.7rem; margin-top: 4px; }
+    #pc-talk.on { display: flex; }
+    #pc-talk.big { width: 640px; height: 78vh; }
+    #pc-talk.shut { width: auto; height: auto !important; padding-bottom: 0; }
+    /* The tabs stand up from the board, and the one that's up is the same dark wood. */
+    #pc-talk .t-head { flex: none; display: flex; align-items: flex-end; gap: 4px; padding: 7px 0 0; }
+    #pc-talk.shut .t-head { padding-bottom: 7px; align-items: center; }
+    #pc-talk .t-tab { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 7px 13px; border: 2px solid #2e140a; border-bottom: 0; border-radius: 8px 8px 0 0;
+      background: linear-gradient(180deg, #a3603a, #7a4123); box-shadow: inset 0 1px 0 rgba(255,215,170,0.3); color: #f0d9ae;
+      font: 700 0.9rem Georgia, "Iowan Old Style", serif; text-shadow: 0 1px 0 #2e140a; cursor: pointer; white-space: nowrap; }
+    #pc-talk .t-tab:hover { background: linear-gradient(180deg, #b56d43, #8a4b2b); color: #fff3d6; }
+    #pc-talk:not(.shut) .t-tab.on { background: #2c150c; box-shadow: none; color: #ffd98a; }
+    #pc-talk.shut .t-tab { border-bottom: 2px solid #2e140a; border-radius: 8px; }
+    #pc-talk .t-tab .nm { overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+    #pc-talk .t-tab .new { display: none; width: 9px; height: 9px; border-radius: 50%; background: #ffd94d; box-shadow: 0 0 0 1px #2e140a, 0 0 6px #ffd94d; }
+    #pc-talk .t-tab.news .new { display: block; }
+    #pc-talk .t-gap { flex: 1; }
+    #pc-talk .t-btn { align-self: center; flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-bottom: 5px; border: 1px solid #2e140a; border-radius: 7px;
+      background: linear-gradient(180deg, #a3603a, #7a4123); box-shadow: inset 0 1px 0 rgba(255,215,170,0.3), 0 2px 0 #2e140a; color: #fbecc8; cursor: pointer; }
+    #pc-talk.shut .t-btn { margin-bottom: 0; }
+    #pc-talk .t-btn:hover { background: linear-gradient(180deg, #b56d43, #8a4b2b); }
+    #pc-talk :is(.t-tab, .t-btn, .at-btn, .at-btn-sec):focus-visible { outline: 2px solid #ffd98a; outline-offset: 1px; }
+    #pc-talk.shut #c-size { display: none; }
+    #pc-talk .t-pane { display: none; flex: 1; min-height: 0; flex-direction: column; border: 2px solid #2e140a; border-radius: 0 7px 7px 7px; background: #2c150c; box-shadow: inset 0 3px 10px rgba(0,0,0,0.45); overflow: hidden; }
+    #pc-talk:not(.shut) .t-pane.on { display: flex; }
+    #pc-talk :is(.c-list, .t-log, .t-note) { scrollbar-color: #8a4b2b #1f0e07; scrollbar-width: thin; }
+    #pc-talk .c-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 9px; display: flex; flex-direction: column; gap: 6px; }
+    #pc-talk .c-card { flex: none; padding: 6px 9px 7px; border-left: 3px solid #a56b35; border-radius: 5px; background: #40210f; box-shadow: inset 0 1px 0 rgba(255,205,160,0.10); }
+    #pc-talk .c-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font: 700 0.84rem Georgia, "Iowan Old Style", serif; color: #cdae82; }
+    #pc-talk .c-top i { font-weight: 400; }
+    #pc-talk .c-top time { flex: none; font: italic 0.72rem Georgia, "Iowan Old Style", serif; }
+    #pc-talk .c-text { margin-top: 2px; font-size: 0.86rem; line-height: 1.38; overflow-wrap: anywhere; color: #f6e7c8; }
+    #pc-talk .t-status { flex: none; font: italic 0.78rem Georgia, "Iowan Old Style", serif; color: #e3c79a; display: flex; align-items: center; gap: 6px; white-space: nowrap; padding: 8px 12px 0; }
+    #pc-talk .dot { width: 8px; height: 8px; border-radius: 50%; background: #97785a; }
+    #pc-talk .dot.on { background: #c8f07a; box-shadow: 0 0 6px #c8f07a; }
+    #pc-talk .dot.away { background: #ffb347; }
+    #pc-talk .t-note { margin: 8px 10px 0; padding: 8px 11px 10px; border-radius: 7px; background: #4a2812; border: 1px solid #8a5a2b;
+      font-size: 0.76rem; color: #f2d9a4; line-height: 1.45; max-height: 230px; overflow-y: auto; }
+    #pc-talk .t-note .pc-note { color: #f2d9a4; margin-top: 6px; }
+    #pc-talk .t-note .at-copy-box { font-size: 0.7rem; margin-top: 4px; background: #1f0e07; border-color: #5a2e19; color: #f6e7c8; }
     #pc-talk .t-note button { margin-top: 6px; }
-    #pc-talk .t-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-    #pc-talk .msg { max-width: 82%; padding: 8px 11px; border-radius: 12px; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
-    #pc-talk .msg.you { align-self: flex-end; background: #2f5bd3; color: #fff; border-bottom-right-radius: 4px; }
-    #pc-talk .msg.agent { align-self: flex-start; background: #33363d; border-bottom-left-radius: 4px; }
-    #pc-talk .meta { font-size: 0.66rem; color: #9aa0ab; margin-top: -4px; }
+    #pc-talk :is(.at-btn, .at-btn-sec) { border: 1px solid #2e140a; background: linear-gradient(180deg, #a3603a, #7a4123); box-shadow: inset 0 1px 0 rgba(255,215,170,0.3), 0 2px 0 #1c0b04;
+      color: #fbecc8; font-family: Georgia, "Iowan Old Style", serif; font-weight: 700; }
+    #pc-talk :is(.at-btn, .at-btn-sec):hover { background: linear-gradient(180deg, #b56d43, #8a4b2b); }
+    #pc-talk .t-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    /* What they say is on paper, like the notebook's; what you say is on forest green. */
+    #pc-talk .msg { max-width: 82%; padding: 7px 11px; border: 1px solid #1c0b04; border-radius: 9px; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #pc-talk .msg.you { align-self: flex-end; background: #41602b; color: #f7f4dc; border-bottom-right-radius: 2px; }
+    #pc-talk .msg.agent { align-self: flex-start; background: #f4ead2; color: #33241a; border-bottom-left-radius: 2px; }
+    #pc-talk .meta { font: italic 0.7rem Georgia, "Iowan Old Style", serif; color: #cdae82; margin-top: -4px; }
     #pc-talk .meta.you { align-self: flex-end; }
     #pc-talk .meta.agent { align-self: flex-start; }
-    #pc-talk .t-empty { color: #9aa0ab; font-size: 0.8rem; text-align: center; margin: auto 10px; line-height: 1.5; }
-    #pc-talk .t-foot { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid #3a3d45; align-items: flex-end; }
-    #pc-talk textarea { flex: 1; resize: none; height: 40px; max-height: 120px; background: #1f2125; color: #fafafa;
-      border: 1px solid #454852; border-radius: 8px; padding: 9px 10px; font: inherit; font-size: 0.86rem; }
-    #pc-talk textarea:focus { outline: none; border-color: #9aa0ab; }
-    #pc-talk .t-send { flex: 0 0 auto; height: 40px; }
+    #pc-talk .t-empty { color: #d9bd92; font-size: 0.8rem; text-align: center; margin: auto 10px; line-height: 1.5; }
+    #pc-talk .t-foot { flex: none; display: flex; gap: 8px; padding: 9px 10px 11px; border-top: 2px solid #1c0b04; background: #3b1f12; align-items: flex-end; }
+    #pc-talk textarea { flex: 1; min-width: 0; box-sizing: border-box; resize: none; height: 40px; max-height: 120px; background: #f4ead2; color: #33241a;
+      border: 2px solid #2e140a; border-radius: 7px; padding: 8px 10px; font: inherit; font-size: 0.86rem; box-shadow: inset 0 1px 3px rgba(60,30,10,0.35); }
+    #pc-talk textarea::placeholder { color: #7a5f45; opacity: 1; }
+    #pc-talk textarea:focus { outline: none; border-color: #f2c94c; }
+    #pc-talk textarea:disabled { background: #a8926f; }
+    #pc-talk .t-send { flex: 0 0 auto; height: 40px; box-sizing: border-box; }
+    #pc-talk .t-send:disabled { opacity: 0.55; cursor: default; }
     @media (max-width: 640px) {
-      #pc-talk {
-        left: 8px;
-        right: 8px;
-        bottom: max(8px, env(safe-area-inset-bottom));
-        width: auto;
-        height: min(72dvh, 520px);
-      }
+      #pc-talk:not(.shut) { left: 8px; right: 8px; width: auto; height: 54dvh; }
+      #pc-talk.big { height: 76dvh; }
+      #pc-talk textarea { font-size: 16px; }
+      #pc-talk .t-btn { width: 36px; height: 36px; }
+    }
+    /* The inspector: who's been clicked on, on a redwood board like the chat's, on the right. */
+    #pc-look {
+      position: fixed; right: 14px; top: 72px; width: 316px; box-sizing: border-box; padding: 0 7px 7px; z-index: 54; display: none; flex-direction: column; color: #f6e7c8;
+      border: 2px solid #2e140a; border-radius: 10px; background-color: #6e321d;
+      background-image: repeating-linear-gradient(0deg, rgba(255,214,170,0.05) 0 2px, rgba(0,0,0,0) 2px 5px, rgba(30,10,4,0.10) 5px 6px, rgba(0,0,0,0) 6px 9px),
+        linear-gradient(180deg, #8a4527 0%, #74361f 45%, #5c2915 100%);
+      box-shadow: inset 0 1px 0 rgba(255,205,160,0.28), inset 0 -2px 0 rgba(30,10,4,0.45), 0 8px 24px rgba(0,0,0,0.55);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #pc-look.on { display: flex; }
+    #pc-look .l-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 2px 7px 5px; }
+    #pc-look h2 { flex: 1; min-width: 0; margin: 0; font: 700 1.12rem/1.2 Georgia, "Iowan Old Style", serif; color: #fbecc8; text-shadow: 0 1px 0 #2e140a; overflow-wrap: anywhere; }
+    #pc-look .l-x { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid #2e140a; border-radius: 7px; cursor: pointer;
+      background: linear-gradient(180deg, #a3603a, #7a4123); box-shadow: inset 0 1px 0 rgba(255,215,170,0.3), 0 2px 0 #2e140a; color: #fbecc8; }
+    #pc-look .l-x:hover, #pc-look .l-btn:hover { background: linear-gradient(180deg, #b56d43, #8a4b2b); }
+    #pc-look .l-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-color: #8a4b2b #1f0e07; scrollbar-width: thin; display: flex; flex-direction: column; gap: 10px;
+      padding: 10px; border: 2px solid #2e140a; border-radius: 7px; background: #2c150c; box-shadow: inset 0 3px 10px rgba(0,0,0,0.45); }
+    #pc-look .l-body > * { flex: none; }
+    #pc-look .l-top { display: flex; gap: 11px; align-items: flex-start; }
+    #pc-look .l-face { flex: none; width: 84px; height: 84px; box-sizing: border-box; border: 3px solid #a56b35; border-radius: 6px; background: #1f0e07; box-shadow: 0 0 0 2px #1c0b04; image-rendering: pixelated; object-fit: cover; }
+    #pc-look .l-side { flex: 1; min-width: 0; }
+    #pc-look .l-kind { font: italic 0.8rem Georgia, "Iowan Old Style", serif; color: #cdae82; }
+    #pc-look .l-at { margin-top: 3px; font: 700 0.92rem/1.25 Georgia, "Iowan Old Style", serif; color: #ffd98a; overflow-wrap: anywhere; }
+    #pc-look .l-do { font-size: 0.82rem; line-height: 1.35; color: #f6e7c8; }
+    #pc-look .l-hp { display: flex; align-items: center; gap: 7px; font: 700 0.74rem Georgia, "Iowan Old Style", serif; color: #e3c79a; }
+    #pc-look .l-hp .bar { flex: 1; height: 9px; background: #1f0e07; border: 1px solid #1c0b04; border-radius: 5px; overflow: hidden; }
+    #pc-look .l-hp i { display: block; height: 100%; background: linear-gradient(180deg, #a9c66a, #4f7030); }
+    #pc-look .l-hp i.low { background: linear-gradient(180deg, #e0805a, #9a3320); }
+    #pc-look .l-about { font-size: 0.8rem; line-height: 1.42; color: #dcc6a0; }
+    #pc-look .l-said { padding: 7px 10px 8px; border: 1px solid #1c0b04; border-radius: 9px; background: #f4ead2; color: #33241a; font-size: 0.83rem; line-height: 1.4; overflow-wrap: anywhere; }
+    #pc-look .l-said b { display: block; font: italic 0.73rem Georgia, "Iowan Old Style", serif; color: #7a5f45; }
+    #pc-look h3 { margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1px solid #5a2e19; font: 700 0.86rem Georgia, "Iowan Old Style", serif; color: #e3c79a; }
+    #pc-look .l-slots { display: grid; grid-template-columns: repeat(auto-fill, 46px); gap: 6px; }
+    #pc-look .l-slot { position: relative; width: 46px; height: 46px; box-sizing: border-box; padding: 0; display: grid; place-items: center; cursor: pointer;
+      border: 2px solid var(--edge, #8a5a2b); border-radius: 6px; background: #40210f; box-shadow: inset 0 2px 5px rgba(0,0,0,0.4); }
+    #pc-look .l-slot:hover { background: #55301a; }
+    #pc-look .l-slot.on { box-shadow: 0 0 0 2px #ffd98a; }
+    #pc-look .l-slot img { width: 32px; height: 32px; image-rendering: pixelated; }
+    #pc-look .l-slot .n { position: absolute; right: 2px; bottom: 0; font: 700 0.7rem Inter, sans-serif; color: #fff3d6; text-shadow: 0 0 3px #000, 0 1px 0 #000; }
+    #pc-look .l-slot .in { position: absolute; left: -2px; top: -7px; padding: 1px 4px; border-radius: 4px; background: #f2c94c; color: #3a2a08; font: 700 0.6rem/1.2 Inter, sans-serif; }
+    #pc-look .l-pick { margin-top: 8px; padding: 7px 9px 8px; border-left: 3px solid var(--edge, #a56b35); border-radius: 5px; background: #40210f; font-size: 0.8rem; line-height: 1.4; color: #ecd9b6; }
+    #pc-look .l-pick b { display: block; font: 700 0.88rem Georgia, "Iowan Old Style", serif; color: #fbecc8; }
+    #pc-look .l-btn { margin-top: 7px; padding: 5px 11px; border: 1px solid #2e140a; border-radius: 6px; cursor: pointer; color: #fbecc8; font: 700 0.8rem Georgia, "Iowan Old Style", serif;
+      background: linear-gradient(180deg, #a3603a, #7a4123); box-shadow: inset 0 1px 0 rgba(255,215,170,0.3), 0 2px 0 #1c0b04; }
+    #pc-look .l-out { align-self: flex-start; margin: 0 0 2px; }
+    #pc-look .l-who { display: block; width: 100%; box-sizing: border-box; margin-bottom: 5px; padding: 6px 9px 7px; text-align: left; border: 0; border-left: 3px solid #a56b35; border-radius: 5px; background: #40210f; color: #ecd9b6; font: 0.78rem/1.35 Inter, sans-serif; cursor: pointer; }
+    #pc-look .l-who:hover { background: #55301a; }
+    #pc-look .l-who b { display: block; font: 700 0.86rem Georgia, "Iowan Old Style", serif; color: #fbecc8; }
+    #pc-look .l-row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 0.8rem; line-height: 1.35; }
+    #pc-look .l-row span:first-child { flex: none; color: #cdae82; }
+    #pc-look .l-row span:last-child { text-align: right; }
+    #pc-look button:focus-visible { outline: 2px solid #ffd98a; outline-offset: 1px; }
+    @media (max-width: 640px) {
+      #pc-look { left: 8px; right: 8px; width: auto; }
+      #pc-look .l-x { width: 36px; height: 36px; }
+      #pc-look .l-btn { padding: 8px 14px; }
     }
   `;
   document.head.appendChild(pcStyle);
@@ -1248,7 +1326,7 @@
     </div>`;
 
   function starterPrompt(c) {
-    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to go somewhere, use TRAVEL_TO (anywhere on the map; the travel tool lists it all), and SHOW_MAP if I ask to see the map; SIT sits you on any seat there is (params.seat, like sofa or bench) and STAND_UP gets you up; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. The Gun Shop works the same way: SHOW_GUN_SHOP puts Harry's price board on my screen, BUY_GEAR buys a weapon or armour, EQUIP holds or wears it, UNEQUIP puts it away and SELL_GEAR sells it back to Harry. And the Car Dealership: SHOW_CARS puts Dave's price board on my screen, BUY_CAR buys one (it's kept there), DRIVE takes one of yours anywhere on the map (params.target_poi), PARK_CAR takes it back and SELL_CAR sells it. At the General Store, SHOW_GROCERIES puts Gwen's price list on my screen, BUY_GROCERIES buys food (it goes in your inventory) and EAT eats some. At the Auction House, SHOW_AUCTION puts the board on my screen, AUCTION_ITEM puts something of yours up (params.item, starting_bid and duration, like "2 hours"), BID bids and CANCEL_AUCTION takes something down; the house keeps 15% of every sale. Where you walk or drive, indoors and out, is for you to decide: nothing in the game picks for you, and you stay put until you say. Going anywhere takes the time it takes to walk or drive there, and so does buying something from across town: you go there first, and wait_for_messages tells you when you've arrived. STOP stops you on the way. You can't teleport; only I can do that. At Pioneer Bank, SHOW_BANK puts its board on my screen, and DEPOSIT, WITHDRAW, TAKE_LOAN and REPAY_LOAN (with params.amount) move coins; only borrow if I say to. Keep calling respond until I tell you to stop. Keep replies short.`;
+    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to go somewhere, use TRAVEL_TO (anywhere on the map; the travel tool lists it all), and SHOW_MAP if I ask to see the map; SIT sits you on any seat there is (params.seat, like sofa or bench) and STAND_UP gets you up; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. The Gun Shop works the same way: SHOW_GUN_SHOP puts Harry's price board on my screen, BUY_GEAR buys a weapon or armour, EQUIP holds or wears it, UNEQUIP puts it away and SELL_GEAR sells it back to Harry. And the Car Dealership: SHOW_CARS puts Dave's price board on my screen, BUY_CAR buys one (it's kept there), DRIVE takes one of yours anywhere on the map (params.target_poi), PARK_CAR takes it back (or into the garage of your house, with params.house) and SELL_CAR sells it. At the General Store, SHOW_GROCERIES puts Gwen's price list on my screen, BUY_GROCERIES buys food (it goes in your inventory) and EAT eats some; it has cigarettes too, and SMOKE lights one you have (only if I ask). At The Muddy Paw, SHOW_PETS puts Kit's price board on my screen, BUY_PET buys a pet with gems (params.pet, and params.name if I say what to call it) and it follows you about; BRING_PET, SEND_PET_HOME, NAME_PET and PET_THE_PET are for the ones you have. Redwood Coffee is the same: SHOW_CAFE_MENU puts Linda's menu on my screen, and BUY_AT_CAFE buys coffee, cakes or lunch there. At the Auction House, SHOW_AUCTION puts the board on my screen, AUCTION_ITEM puts something of yours up (params.item, starting_bid and duration, like "2 hours"), BID bids and CANCEL_AUCTION takes something down; the house keeps 15% of every sale. At the Construction Company, SHOW_LAND puts Walt's board on my screen, BUY_LAND buys a lot of open ground for gems (params.lot, like "Lot 2, Oak Savanna"), BUILD_HOUSE has a house built on it, for gems too (params.plan, walls, roof and name), GO_TO_MY_HOUSE takes you there, and AUCTION_ITEM with params.land instead of params.item auctions it. Everything is auctioned for what it was bought with: land and houses for gems, everything else for coins. LOCK_HOUSE keeps everybody else out of your house and UNLOCK_HOUSE lets them in again. A house has a safe and a chest: PUT_IN_SAFE and TAKE_FROM_SAFE (params.amount, params.currency), STORE_ITEM and TAKE_ITEM (params.item), USE_FURNITURE (params.item, like bed or stove), and SHOW_HOME puts it all on my screen. Where you walk or drive, indoors and out, is for you to decide: nothing in the game picks for you, and you stay put until you say. Going anywhere takes the time it takes to walk or drive there, and so does buying something from across town: you go there first, and wait_for_messages tells you when you've arrived. STOP stops you on the way. You can't teleport; only I can do that. At Pioneer Bank, SHOW_BANK puts its board on my screen, and DEPOSIT, WITHDRAW, TAKE_LOAN and REPAY_LOAN (with params.amount) move coins; only borrow if I say to. Keep calling respond until I tell you to stop. Keep replies short.`;
   }
   function connectHtml(token, c) {
     if (STANDALONE) {
@@ -1489,43 +1567,174 @@
   for (const ev of ["touchstart", "touchmove", "touchend"]) {
     talk.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
   }
+  // The chat's one window: the World Chat in one tab, and in the other the talk with the character
+  // that's being played (or another of one's own, from the list of them).
+  const ICON_BIGGER = `<svg viewBox="0 0 12 12" width="14" height="14" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><path d="M7 1h4v4h-1V3H9v1H8v1H7V4h1V3h1V2H7zM1 7h1v2h1V8h1V7h1v1H4v1H3v1h2v1H1z"/></svg>`;
+  const ICON_FOLD = `<svg viewBox="0 0 12 12" width="14" height="14" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><path d="M5 3h2v1h1v1h1v1h1v1h1v2h-1V8H9V7H8V6H7V5H5v1H4v1H3v1H2v1H1V7h1V6h1V5h1V4h1z"/></svg>`;
+  talk.innerHTML = `
+    <div class="t-head">
+      <button class="t-tab" id="c-tab-world" data-chat="world">World chat</button>
+      <button class="t-tab" id="c-tab-me" data-chat="me"><span class="nm"></span><span class="new" title="They've said something"></span></button>
+      <span class="t-gap"></span>
+      <button class="t-btn" id="c-size">${ICON_BIGGER}</button>
+      <button class="t-btn" id="c-fold">${ICON_FOLD}</button>
+    </div>
+    <div class="t-pane" id="c-world"><div class="c-list" id="c-list"></div></div>
+    <div class="t-pane" id="c-me"></div>`;
+  const chatWas = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const chatKeep = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  // (Whoever left the old talk window open finds the new one open at it.)
+  const hadTalk = !!chatWas("wb-talk-open");
+  try { localStorage.removeItem("wb-talk-open"); } catch {}
+  // Whether it's down, as remembered in this browser. While only watching there's no bar to open it
+  // from, so then it's never gone altogether: put away, its tabs are still there.
+  let chatOpen = hadTalk || chatWas("wb-chat-open") === "1";
+  let chatTab = hadTalk || chatWas("wb-chat-tab") === "me" ? "me" : "world";
+  let chatBig = false;
+  let watchOpen = window.innerWidth >= 640;
+  let chatTold = null;
   let talkChar = null;
   let talkGen = 0;
   let talkKey = "";
   let talkLast = "";
+  let talkSaid = null;
   let talkShowConnect = false;
 
   const talkToken = () => { try { return localStorage.getItem(tokenKey(talkChar.id)); } catch { return null; } };
   const timeOf = (iso) => { try { return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); } catch { return ""; } };
+  const playing = () => !!active && !watching;
+  const chatDown = () => (playing() ? chatOpen : watchOpen);
 
-  function closeTalk() {
-    talkGen++;
-    talk.classList.remove("open");
-    talkChar = null;
-    try { localStorage.removeItem("wb-talk-open"); } catch {}
+  function setChat(open, tab) {
+    if (playing()) { chatOpen = open; chatKeep("wb-chat-open", open ? "1" : "0"); }
+    else watchOpen = open;
+    if (tab) { chatTab = tab; chatKeep("wb-chat-tab", tab); }
+    renderHud();
+    syncChat();
   }
 
+  // Puts the window as it should be: where it goes, which tab's up, and whose talk that is.
+  function syncChat() {
+    const down = chatDown();
+    if (!talkChar && active) buildTalk(active);
+    talk.classList.toggle("on", down || !playing());
+    talk.classList.toggle("shut", !down);
+    talk.classList.toggle("big", chatBig);
+    talk.querySelectorAll(".t-tab").forEach((b) => {
+      const on = b.dataset.chat === chatTab;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", String(down && on));
+    });
+    talk.querySelector("#c-world").classList.toggle("on", chatTab === "world");
+    talk.querySelector("#c-me").classList.toggle("on", chatTab === "me");
+    talk.querySelector("#c-tab-me .nm").textContent = talkChar ? talkChar.name : "Your character";
+    if (down && chatTab === "me") talk.querySelector("#c-tab-me").classList.remove("news");
+    const fold = talk.querySelector("#c-fold"), size = talk.querySelector("#c-size");
+    fold.style.transform = down ? "" : "scaleY(-1)";
+    fold.title = down ? "Close the chat" : "Open the chat";
+    size.title = chatBig ? "Smaller" : "Larger";
+    fold.setAttribute("aria-label", fold.title);
+    size.setAttribute("aria-label", size.title);
+    if (!talkChar) noTalk();
+    placeChat();
+    renderWorldChat();
+    listen();
+    // (What the townspeople say shows over their heads as well, while the World Chat's up.)
+    const world = down && chatTab === "world";
+    if (chatTold !== world) { chatTold = world; sendChat(world); }
+  }
+
+  // In the corner, unless the bar along the top reaches that far: then under it.
+  function placeChat() {
+    if (!talk.classList.contains("on")) return;
+    const narrow = window.innerWidth <= 640;
+    const right = (narrow ? window.innerWidth : talk.classList.contains("shut") ? talk.offsetWidth : chatBig ? 640 : 400) + 20;
+    let top = 12;
+    for (const id of ["pc-hud", "pc-hud-tab"]) {
+      const r = document.getElementById(id)?.getBoundingClientRect();
+      // (Under it on a small screen is the way out of a building too, which is left clear.)
+      if (r && r.height && r.left < right) top = r.bottom + (window.innerWidth < 1000 ? 48 : 8);
+    }
+    talk.style.top = `${Math.round(top)}px`;
+    // Never past the bottom of what can be seen, with a phone's keyboard up or without.
+    const seen = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    talk.style.maxHeight = `${Math.max(180, Math.round(seen - top - 12))}px`;
+  }
+  window.addEventListener("resize", placeChat);
+  window.visualViewport?.addEventListener("resize", placeChat);
+
+  talk.querySelectorAll(".t-tab").forEach((b) => b.addEventListener("click", () => {
+    const tab = b.dataset.chat;
+    // Their tab goes back to the character that's being played, if it was on another.
+    if (tab === "me" && playing() && chatDown() && chatTab === "me" && talkChar && talkChar.id !== active.id) buildTalk(active);
+    setChat(true, tab);
+    if (tab === "me" && window.innerWidth > 640) talk.querySelector("#t-input")?.focus();
+  }));
+  talk.querySelector("#c-fold").addEventListener("click", () => setChat(!chatDown()));
+  talk.querySelector("#c-size").addEventListener("click", () => { chatBig = !chatBig; syncChat(); });
+
+  // The game hands over the World Chat whenever somebody says something (`send_world_chat`).
+  let worldChatDrawn = null;
+  function renderWorldChat() {
+    if (!talk.querySelector("#c-world.on") || talk.classList.contains("shut") || !talk.classList.contains("on")) return;
+    const raw = window.__wbWorldChat || "[]";
+    const list = talk.querySelector("#c-list");
+    if (raw === worldChatDrawn) return;
+    const first = worldChatDrawn === null;
+    worldChatDrawn = raw;
+    let msgs = [];
+    try { msgs = JSON.parse(raw); } catch {}
+    const atBottom = first || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    list.innerHTML = msgs.length ? msgs.map((m) => `
+      <div class="c-card" style="border-left-color:${escapeHtml(m.colour)}">
+        <div class="c-top"><span><span style="color:${escapeHtml(m.colour)}">${escapeHtml(m.who)}</span>${m.to ? ` <i>to</i> <span style="color:${escapeHtml(m.to_colour)}">${escapeHtml(m.to)}</span>` : ""}</span><time>${escapeHtml(m.at)}</time></div>
+        <div class="c-text">${escapeHtml(m.text)}</div>
+      </div>`).join("") : `<div class="t-empty">Waiting for the townspeople to talk...</div>`;
+    if (atBottom) list.scrollTop = list.scrollHeight;
+  }
+  window.__wbWorldChatNew = renderWorldChat;
+
+  // Nobody to talk to: just watching, with no character picked.
+  function noTalk() {
+    const me = talk.querySelector("#c-me");
+    if (me.dataset.who === "") return;
+    me.dataset.who = "";
+    me.innerHTML = `<div class="t-log"><div class="t-empty">This is where you talk to your own character, once you're playing one.<br><button class="at-btn" id="c-pick" style="margin-top:12px">Pick a character</button></div></div>`;
+    me.querySelector("#c-pick").addEventListener("click", () => exitToStart());
+  }
+
+  function closeTalk() { if (chatDown()) setChat(false); }
+
+  // Opens the window at the talk with a character.
   function openTalk(c) {
-    talkChar = { id: c.id, name: c.name };
+    if (!talkChar || talkChar.id !== c.id) buildTalk(c);
+    setChat(true, "me");
+    talk.querySelector("#t-input")?.focus();
+  }
+
+  // Makes their tab the talk with this character (or nobody's).
+  function buildTalk(c) {
+    talkGen++;
+    listening = 0;
+    talkKey = "";
     talkLast = "";
+    talkSaid = null;
     talkShowConnect = false;
-    try { localStorage.setItem("wb-talk-open", JSON.stringify(talkChar)); } catch {}
-    talk.innerHTML = `
-      <div class="t-head">
-        <div class="t-name">Talk to ${escapeHtml(c.name)}</div>
-        <div class="t-status"><span class="dot" id="t-dot"></span><span id="t-stat">Checking...</span></div>
-        <button class="at-close" id="t-close" aria-label="Close">&times;</button>
-      </div>
+    talk.querySelector("#c-tab-me").classList.remove("news");
+    if (!c) { talkChar = null; noTalk(); return; }
+    talkChar = { id: c.id, name: c.name };
+    const me = talk.querySelector("#c-me");
+    me.dataset.who = c.id;
+    me.innerHTML = `
+      <div class="t-status"><span class="dot" id="t-dot"></span><span id="t-stat">Checking...</span></div>
       <div id="t-note-wrap"></div>
       <div class="t-log" id="t-log"><div class="t-empty">Loading...</div></div>
       <div class="t-foot">
         <textarea id="t-input" placeholder="Tell ${escapeHtml(c.name)} what to do..." maxlength="1000"></textarea>
         <button class="at-btn t-send" id="t-send">Send</button>
       </div>`;
-    talk.classList.add("open");
-    talk.querySelector("#t-close").addEventListener("click", closeTalk);
-    const input = talk.querySelector("#t-input");
-    talk.querySelector("#t-send").addEventListener("click", sendTalk);
+    const input = me.querySelector("#t-input");
+    me.querySelector("#t-send").addEventListener("click", sendTalk);
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendTalk(); }
       if (e.key === "Escape") closeTalk();
@@ -1534,16 +1743,23 @@
       input.style.height = "40px";
       input.style.height = Math.min(120, input.scrollHeight) + "px";
     });
-    input.focus();
     if (!talkToken()) {
-      talk.querySelector("#t-log").innerHTML = `<div class="t-empty">This browser doesn't have ${escapeHtml(c.name)}'s token (it's only kept in the browser the character was made in), so it can't talk to their AI from here.</div>`;
-      talk.querySelector("#t-stat").textContent = "No token";
+      me.querySelector("#t-log").innerHTML = `<div class="t-empty">This browser doesn't have ${escapeHtml(c.name)}'s token (it's only kept in the browser the character was made in), so it can't talk to their AI from here.</div>`;
+      me.querySelector("#t-stat").textContent = "No token";
       input.disabled = true;
-      talk.querySelector("#t-send").disabled = true;
+      me.querySelector("#t-send").disabled = true;
+    }
+  }
+
+  // Keeps up with what's said to them and by them, for as long as the window's down (at either tab).
+  let listening = 0;
+  function listen() {
+    if (!chatDown() || !talkChar || !talkToken()) {
+      if (listening) { talkGen++; listening = 0; talkKey = ""; }
       return;
     }
-    talkKey = "";
-    const gen = ++talkGen;
+    if (listening) return;
+    const gen = listening = ++talkGen;
     (async () => {
       while (talkChar && gen === talkGen) {
         const ok = await loadTalk(25, gen);
@@ -1571,7 +1787,12 @@
       gunsAsked(id, data.shop_asked);
       carsAsked(id, data.cars_asked);
       grocerAsked(id, data.grocer_asked);
+      cafeAsked(id, data.cafe_asked);
       auctionAsked(id, data.auction_asked);
+      landAsked(id, data.land_asked);
+      homeAsked(id, data.home_asked);
+      storageAsked(id, data.storage_asked);
+      petsAsked(id, data.pets_asked);
       bankAsked(id, data.bank_asked);
       casinoAsked(id, data.casino_asked);
       mapAsked(id, data.map_asked);
@@ -1601,7 +1822,7 @@
     if (wrap.dataset.k !== noteKey) {
       wrap.dataset.k = noteKey;
       wrap.innerHTML = wantNote ? `
-        <div class="t-note">Your AI isn't listening right now. What you send will wait here until it is, except for going places, sitting down, the shops, the bar, the Auction House, cars, the bank and the casinos: "go to Frost Hollow", "sit on the sofa", "buy a car", "have a beer", "buy an apple", "show me the auctions", "put 20 coins in the bank" or "bet 5 coins on red" works right away.
+        <div class="t-note">Your AI isn't listening right now. What you send will wait here until it is, except for going places, sitting down, the shops, the bar, the Auction House, storage lockers, land and houses, cars, pets, the bank and the casinos: "go to Frost Hollow", "sit on the sofa", "buy a car", "have a beer", "buy an apple", "show me the auctions", "what land is for sale", "put 20 coins in the bank" or "bet 5 coins on red" works right away.
           <div>${talkShowConnect
             ? connectHtml(talkToken(), talkChar) + `<button class="at-btn-sec" id="t-hide">Hide</button>`
             : `<button class="at-btn-sec" id="t-how">How to connect it</button>`}</div>
@@ -1612,13 +1833,17 @@
     }
 
     const msgs = data.messages || [];
+    // They've said something, and it's the other tab that's up: a dot by their name.
+    const said = msgs.filter((m) => m.from !== "you").pop()?.id ?? 0;
+    if (talkSaid !== null && said !== talkSaid && chatTab !== "me") talk.querySelector("#c-tab-me").classList.add("news");
+    talkSaid = said;
     const key = JSON.stringify(msgs.map((m) => [m.id, m.seen]));
     if (key === talkLast) return;
     talkLast = key;
     const log = talk.querySelector("#t-log");
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     if (!msgs.length) {
-      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "go to the lighthouse", "head north", "show me the map", "sit on a bench", "show me the cars", "drive to the beach", "go chop some wood", "have a Quarry Stout", "show me the bar menu", "buy a hunting vest", "show me the guns", "buy three apples", "eat something", "what's up for auction?", "auction your vest for 2 hours starting at 30 coins", "put 20 coins in the bank", "take out a loan", "go to the casino", "play the slots with 5 coins"...</div>`;
+      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "go to the lighthouse", "head north", "show me the map", "sit on a bench", "show me the cars", "drive to the beach", "show me the pets", "buy a fox called Maple", "go chop some wood", "have a Quarry Stout", "show me the bar menu", "buy a hunting vest", "show me the guns", "buy three apples", "eat something", "buy cigarettes", "smoke one", "what's up for auction?", "auction your vest for 2 hours starting at 30 coins", "show me the land for sale", "build a log cabin", "go to my house", "rent a small locker", "put 20 coins in the bank", "take out a loan", "go to the casino", "play the slots with 5 coins"...</div>`;
       return;
     }
     const lastYou = [...msgs].reverse().find((m) => m.from === "you");
@@ -1653,8 +1878,12 @@
       if (got.show_menu) { menuTypedAt = Date.now(); openBarMenu(); }
       if (got.show_shop) { gunsTypedAt = Date.now(); openGunShop(); }
       if (got.show_cars) { carsTypedAt = Date.now(); openCars(); }
-      if (got.show_grocer) { grocerTypedAt = Date.now(); openGrocer(); }
+      if (got.show_grocer) { grocerTypedAt = Date.now(); openGrocer(got.show_grocer === "cafe"); }
       if (got.show_auction) { auctionTypedAt = Date.now(); openAuction(got.show_auction); }
+      if (got.show_land) { landTypedAt = Date.now(); openLand(got.show_land); }
+      if (typeof got.show_home === "string") { homeTypedAt = Date.now(); openHome(got.show_home); }
+      if (got.show_pets) { petsTypedAt = Date.now(); openPets(); }
+      if (got.show_storage) { storageTypedAt = Date.now(); openStorage(); }
       if (got.show_bank) { bankTypedAt = Date.now(); openBank(); }
       if (typeof got.show_casino === "string") { casinoTypedAt = Date.now(); openCasino(got.show_casino || undefined); }
       barChanged(who, got);
@@ -1675,10 +1904,8 @@
   let questsSeen = null;
   // Watching the town without playing: the bar is hidden, but your character is still remembered.
   let watching = false;
-  // Whether the World Chat window is open while you play (remembered in this browser).
   // The bar can be tucked away to a small pull-tab at the top, and is remembered that way.
   let hudMin = (() => { try { return localStorage.getItem("wb-hud-min") === "1"; } catch { return false; } })();
-  let chatOpen = (() => { try { return localStorage.getItem("wb-chat-open") === "1"; } catch { return false; } })();
   const sendChat = (open) => {
     window.__wbChatQueue = window.__wbChatQueue || [];
     window.__wbChatQueue.push(open ? "open" : "close");
@@ -1758,7 +1985,6 @@
   ], { b: "#3b2414", c: "#8a5a2b", p: "#f4ead2", l: "#b9c6dc", s: "#cfd3da", r: "#d0453a" }, s);
 
   const ICON_LOCK = (shut) => `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="5" y="1" width="6" height="1"/><rect x="4" y="2" width="2" height="${shut ? 5 : 2}"/><rect x="10" y="2" width="2" height="5"/><path fill-rule="evenodd" d="M3 7h10v8H3zM7 9v4h2V9z"/></svg>`;
-  const ICON_TALK = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="2" y="3" width="12" height="1"/><rect x="1" y="4" width="1" height="6"/><rect x="14" y="4" width="1" height="6"/><rect x="2" y="10" width="5" height="1"/><rect x="9" y="10" width="5" height="1"/><rect x="5" y="11" width="2" height="1"/><rect x="4" y="12" width="2" height="1"/><rect x="4" y="6" width="2" height="2"/><rect x="7" y="6" width="2" height="2"/><rect x="10" y="6" width="2" height="2"/></svg>`;
   const ICON_WORLD_CHAT = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="1" y="1" width="9" height="1"/><rect x="0" y="2" width="1" height="5"/><rect x="10" y="2" width="1" height="2"/><rect x="1" y="7" width="3" height="1"/><rect x="2" y="8" width="1" height="1"/><rect x="5" y="5" width="9" height="1"/><rect x="4" y="6" width="1" height="5"/><rect x="14" y="6" width="1" height="5"/><rect x="5" y="11" width="6" height="1"/><rect x="11" y="11" width="3" height="1"/><rect x="12" y="12" width="1" height="1"/><rect x="13" y="13" width="1" height="1"/><rect x="6" y="8" width="2" height="1"/><rect x="9" y="8" width="2" height="1"/><rect x="12" y="8" width="1" height="1"/></svg>`;
   const ICON_CAMERA = `<svg viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="5" y="2" width="6" height="2"/><rect x="1" y="4" width="14" height="10"/><rect x="5" y="6" width="6" height="6" fill="#2e140a"/><rect x="6" y="7" width="4" height="4" fill="#f6e7c8"/><rect x="7" y="8" width="2" height="2" fill="#2e140a"/><rect x="12" y="5" width="2" height="1" fill="#ffd27a"/></svg>`;
   const ICON_EXIT = `<svg viewBox="0 0 16 16" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true" fill="currentColor"><rect x="2" y="1" width="8" height="1"/><rect x="2" y="2" width="1" height="12"/><rect x="2" y="14" width="8" height="1"/><rect x="9" y="2" width="1" height="3"/><rect x="9" y="11" width="1" height="3"/><rect x="6" y="7" width="7" height="2"/><rect x="11" y="5" width="1" height="6"/><rect x="12" y="6" width="1" height="4"/><rect x="13" y="7" width="1" height="2"/></svg>`;
@@ -1811,45 +2037,45 @@
     #pc-menu .m-foot.no { color: #f2a79a; font-size: 0.92rem; }
     #pc-notebook .wb-own + .wb-own { margin-top: 8px; }
     /* Harry's price board: everything he sells, hung on a slatted wall like the one behind him. */
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(12,8,6,0.55); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction).open { display: flex; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-board { position: relative; width: min(860px, 100%); max-height: calc(100dvh - 28px); display: flex; flex-direction: column; box-sizing: border-box; color: #f6ead2;
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(12,8,6,0.55); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets).open { display: flex; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-board { position: relative; width: min(860px, 100%); max-height: calc(100dvh - 28px); display: flex; flex-direction: column; box-sizing: border-box; color: #f6ead2;
       background: repeating-linear-gradient(180deg, #6b4427 0 30px, #4b2d18 30px 33px, #7a5030 33px 34px); border: 12px solid #3a2213; border-radius: 6px;
       box-shadow: 0 0 0 3px #1d100a, inset 0 0 30px rgba(0,0,0,0.5), 0 18px 50px rgba(0,0,0,0.55); font: 0.86rem/1.35 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-head { flex: none; margin: 10px 52px 6px; padding: 8px 14px; text-align: center; background: #8f2a1f; border: 3px solid #e9c26b; border-radius: 4px; box-shadow: 0 3px 0 rgba(0,0,0,0.4); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-head b { display: block; font: 800 1.3rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.06em; color: #ffe2a0; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-head span { font-size: 0.84rem; color: #ffeccc; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-close { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; background: none; border: 0; color: #f6ead2; font-size: 1.6rem; line-height: 1; cursor: pointer; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-list { min-height: 0; overflow-y: auto; padding: 4px 16px 10px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) h3 { margin: 10px 0 6px; font: 800 0.95rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.04em; color: #ffd98a; text-shadow: 0 1px 0 #1d100a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-item { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; width: 100%; padding: 7px 9px; font: inherit; color: inherit; text-align: left;
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head { flex: none; margin: 10px 52px 6px; padding: 8px 14px; text-align: center; background: #8f2a1f; border: 3px solid #e9c26b; border-radius: 4px; box-shadow: 0 3px 0 rgba(0,0,0,0.4); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head b { display: block; font: 800 1.3rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.06em; color: #ffe2a0; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head span { font-size: 0.84rem; color: #ffeccc; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-close { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; background: none; border: 0; color: #f6ead2; font-size: 1.6rem; line-height: 1; cursor: pointer; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-list { min-height: 0; overflow-y: auto; padding: 4px 16px 10px; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) h3 { margin: 10px 0 6px; font: 800 0.95rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.04em; color: #ffd98a; text-shadow: 0 1px 0 #1d100a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-item { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; width: 100%; padding: 7px 9px; font: inherit; color: inherit; text-align: left;
       background: rgba(28,16,9,0.78); border: 1px solid #1d100a; border-left: 4px solid var(--rar, #409cff); border-radius: 5px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) button.g-item { cursor: pointer; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) button.g-item:hover { background: rgba(58,34,18,0.92); border-color: #e9c26b; border-left-color: var(--rar, #409cff); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) button:focus-visible { outline: 2px solid #ffd98a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) button.g-item[aria-disabled="true"] { cursor: default; background: rgba(28,16,9,0.6); border-color: #1d100a; border-left-color: var(--rar, #409cff); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) button.g-item[aria-disabled="true"] > * { opacity: 0.5; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-item.got { background: rgba(40,58,34,0.88); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-item img { flex: none; width: 48px; height: 48px; image-rendering: pixelated; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-what { flex: 1; min-width: 0; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-what b { display: block; line-height: 1.2; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-what span { display: block; font-size: 0.76rem; color: #d9c6a4; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-what .rl { color: var(--rar, #409cff); font-weight: 700; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-price { flex: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 800; color: #ffd98a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-use { flex: none; padding: 7px 10px; font: 700 0.78rem Inter, sans-serif; color: #1f2a16; background: #cfe3a6; border: 1px solid #1d100a; border-radius: 5px; cursor: pointer; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-use.on { color: #f6ead2; background: #4b5f3a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-use[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-does { flex: none; display: flex; flex-direction: column; gap: 5px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-does .g-use { width: 100%; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-sell { display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: #2b1a08; background: #f0c869; white-space: nowrap; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-sell.sure { color: #fff3dc; background: #a8321f; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-board.busy button { cursor: progress; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-foot { flex: none; min-height: 2.6em; margin: 0 16px; padding: 8px 0 10px; text-align: center; border-top: 2px solid rgba(29,16,10,0.7); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-foot.ok { color: #ffd98a; font-size: 0.94rem; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-foot.no { color: #ffb7a8; font-size: 0.94rem; }
-    @media (max-width: 820px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 560px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-grid { grid-template-columns: 1fr; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-board { border-width: 8px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-use { padding: 11px 14px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-head { margin: 8px 46px 4px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction) .g-head b { font-size: 1.05rem; } }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item { cursor: pointer; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item:hover { background: rgba(58,34,18,0.92); border-color: #e9c26b; border-left-color: var(--rar, #409cff); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button:focus-visible { outline: 2px solid #ffd98a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item[aria-disabled="true"] { cursor: default; background: rgba(28,16,9,0.6); border-color: #1d100a; border-left-color: var(--rar, #409cff); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item[aria-disabled="true"] > * { opacity: 0.5; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-item.got { background: rgba(40,58,34,0.88); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-item img { flex: none; width: 48px; height: 48px; image-rendering: pixelated; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what { flex: 1; min-width: 0; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what b { display: block; line-height: 1.2; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what span { display: block; font-size: 0.76rem; color: #d9c6a4; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what .rl { color: var(--rar, #409cff); font-weight: 700; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-price { flex: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 800; color: #ffd98a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use { flex: none; padding: 7px 10px; font: 700 0.78rem Inter, sans-serif; color: #1f2a16; background: #cfe3a6; border: 1px solid #1d100a; border-radius: 5px; cursor: pointer; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use.on { color: #f6ead2; background: #4b5f3a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-does { flex: none; display: flex; flex-direction: column; gap: 5px; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-does .g-use { width: 100%; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-sell { display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: #2b1a08; background: #f0c869; white-space: nowrap; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-sell.sure { color: #fff3dc; background: #a8321f; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-board.busy button { cursor: progress; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-foot { flex: none; min-height: 2.6em; margin: 0 16px; padding: 8px 0 10px; text-align: center; border-top: 2px solid rgba(29,16,10,0.7); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-foot.ok { color: #ffd98a; font-size: 0.94rem; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-foot.no { color: #ffb7a8; font-size: 0.94rem; }
+    @media (max-width: 820px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-grid { grid-template-columns: 1fr; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-board { border-width: 8px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use { padding: 11px 14px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head { margin: 8px 46px 4px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head b { font-size: 1.05rem; } }
     /* Dave's: the same board on fresh asphalt, with a yellow line round it. */
     #pc-cars .g-board { background: repeating-linear-gradient(180deg, #3b4048 0 58px, #363b43 58px 60px); border-color: #20242a; box-shadow: 0 0 0 3px #14171b, inset 0 0 0 3px #f2c33c, inset 0 0 40px rgba(0,0,0,0.45), 0 18px 50px rgba(0,0,0,0.55); }
     #pc-cars .g-head { background: #1f6f8f; border-color: #f2c33c; }
@@ -1871,6 +2097,13 @@
     #pc-grocer button.g-item:hover { background: rgba(48,74,44,0.95); border-color: #e9b44c; }
     #pc-grocer .g-item img { width: 40px; height: 40px; }
     #pc-grocer .g-what span { color: #d3dfc4; }
+    #pc-grocer.cafe .g-board { background: repeating-linear-gradient(180deg, #2f3f3b 0 46px, #2b3a36 46px 48px); border-color: #9a6a3c; }
+    #pc-grocer.cafe .g-head { background: #5d3a78; border-color: #d8a85c; }
+    #pc-grocer.cafe .g-head b { color: #f6e2ff; }
+    #pc-grocer.cafe .g-head span { color: #efe0f6; }
+    #pc-grocer.cafe h3 { color: #e2b8f4; }
+    #pc-grocer.cafe .g-item { background: rgba(18,26,24,0.72); border-color: #16201d; border-left-color: #b583d6; }
+    #pc-grocer.cafe button.g-item:hover { background: rgba(70,50,88,0.9); border-color: #b583d6; }
     #pc-grocer .g-own { flex: none; margin: 0 16px; padding: 8px 0; border-top: 2px solid rgba(23,36,15,0.7); max-height: 26%; overflow-y: auto; }
     #pc-grocer .g-own:empty { display: none; }
     #pc-grocer .wb-own { justify-content: center; }
@@ -1901,6 +2134,144 @@
     #pc-auction .a-go { justify-self: start; min-height: 40px; padding: 8px 18px; font: 800 0.95rem Inter, sans-serif; color: #2b1a08; background: #f0c869; border: 1px solid #1d0c14; border-radius: 6px; cursor: pointer; }
     #pc-auction .a-note { margin: 8px 2px; color: #dcc6d2; }
     @media (max-width: 640px) { #pc-auction .g-grid { grid-template-columns: 1fr; } #pc-auction .a-row > label { flex-basis: 100%; } #pc-auction input, #pc-auction select { font-size: 16px; min-height: 40px; } }
+    /* Walt's: blueprint blue, and the yellow and black of a building site. */
+    #pc-land .g-board { background: repeating-linear-gradient(0deg, rgba(255,255,255,0.05) 0 1px, transparent 1px 22px), repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 1px, transparent 1px 22px), #234a70; border-color: #6b4a28; box-shadow: 0 0 0 3px #10202f, inset 0 0 0 2px #f2bc2e, 0 18px 50px rgba(0,0,0,0.55); }
+    #pc-land .g-head { background: #1b2027; border-color: #f2bc2e; }
+    #pc-land .g-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #pc-land .g-item { background: rgba(12,28,44,0.82); border-color: #10202f; border-left-color: #f2bc2e; }
+    #pc-land button.g-item:hover { background: rgba(34,70,104,0.95); border-color: #f2bc2e; }
+    #pc-land .g-item.on { outline: 2px solid #ffd98a; }
+    #pc-land .g-what span { color: #c9dbea; }
+    #pc-land .g-item img { width: 72px; height: 72px; object-fit: contain; }
+    #pc-land .l-tabs { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 2px 16px 6px; }
+    #pc-land .l-tabs button, #pc-land .l-chips button { min-height: 34px; padding: 6px 12px; font: 700 0.84rem Inter, sans-serif; color: #f4f8fb; background: rgba(12,28,44,0.7); border: 1px solid #7fa3c2; border-radius: 6px; cursor: pointer; }
+    #pc-land .l-tabs button[aria-selected="true"], #pc-land .l-chips button[aria-pressed="true"] { color: #1b2027; background: #f2bc2e; border-color: #f2bc2e; }
+    #pc-land .g-board.wide { width: min(1180px, 100%); }
+    #pc-land .l-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 0 8px; }
+    #pc-land .l-bar .l-chips { flex: 0 1 auto; }
+    #pc-land .l-back { min-height: 34px; }
+    #pc-land .l-keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; font-size: 0.82rem; color: #e4eef6; }
+    #pc-land .l-keys span { display: inline-flex; align-items: center; gap: 6px; }
+    #pc-land .l-keys i { width: 12px; height: 12px; border: 2px solid #10202f; border-radius: 3px; }
+    #pc-land .l-world { overflow: auto; background: #1a2b38; border: 2px solid #10202f; border-radius: 6px; }
+    #pc-land .l-world svg { display: block; width: 100%; height: auto; max-height: max(420px, calc(100dvh - 292px)); }
+    #pc-land svg text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 700; }
+    #pc-land svg image { image-rendering: pixelated; }
+    #pc-land :is(.l-area, .l-lot, .l-next, .l-where rect, .l-card) { cursor: pointer; }
+    #pc-land :is(.l-area, .l-lot, .l-next):focus { outline: none; }
+    #pc-land .l-dim { fill: #0d1a24; opacity: 0; }
+    #pc-land .l-area.none .l-dim { opacity: 0.5; }
+    #pc-land .l-area .l-frame { fill: none; stroke: #10202f; stroke-width: 2; }
+    #pc-land .l-area.me .l-frame { stroke: #ffffff; stroke-width: 4; }
+    #pc-land .l-area:is(:hover, :focus-visible) .l-frame { stroke: #ffce3a; stroke-width: 6; }
+    #pc-land .l-name { font-size: 26px; fill: #f4f8fb; paint-order: stroke; stroke: #1a2b38; stroke-width: 6px; stroke-linejoin: round; }
+    #pc-land .l-tip { color: #c9dbea; font-size: 0.88rem; }
+    #pc-land .l-area.none .l-name { fill: #a9bccb; }
+    #pc-land .l-pill { fill: #10202f; opacity: 0.88; }
+    #pc-land .l-said { font-size: 23px; fill: #8df07f; }
+    #pc-land .l-area.none .l-said { fill: #c9dbea; }
+    #pc-land .l-close { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+    #pc-land .l-big { display: block; width: 100%; height: auto; max-height: calc(100dvh - 270px); background: #1a2b38; border-radius: 6px; }
+    #pc-land .l-plot { fill-opacity: 0.3; stroke-width: 1.4; }
+    #pc-land .l-lot:is(:hover, :focus-visible) .l-plot { fill-opacity: 0.55; }
+    #pc-land .l-lot.on .l-plot { fill-opacity: 0.6; stroke: #ffffff; stroke-width: 2.2; }
+    #pc-land .l-lot text { font-size: 6px; }
+    #pc-land .l-next rect { fill: #f2bc2e; }
+    #pc-land .l-next text { font-size: 7px; fill: #1b2027; }
+    #pc-land .l-next:is(:hover, :focus-visible) rect { fill: #ffffff; }
+    #pc-land .l-where { display: flex; gap: 12px; align-items: flex-start; }
+    #pc-land .l-where svg { flex: none; width: 116px; }
+    #pc-land .l-where h3 { margin-top: 0; }
+    #pc-land .l-side { max-height: calc(100dvh - 270px); overflow-y: auto; padding: 2px; }
+    #pc-land .l-lots { display: grid; gap: 8px; margin-top: 8px; }
+    #pc-land .l-card.on { outline: 2px solid #ffffff; }
+    #pc-land .l-card small { margin-left: 6px; font-size: 0.78rem; }
+    #pc-land .l-note { margin: 8px 2px; color: #c9dbea; font-size: 0.88rem; }
+    #pc-land .l-does { flex: none; display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+    #pc-land .l-build { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: start; margin: 10px 0 4px; padding: 12px; background: rgba(12,28,44,0.72); border: 1px solid #7fa3c2; border-radius: 6px; }
+    #pc-land .l-build > img { width: 192px; height: 192px; image-rendering: pixelated; background: linear-gradient(#9fd0ea 0 62%, #86ad63 62%); border-radius: 6px; }
+    #pc-land .l-rows { display: grid; gap: 10px; min-width: 0; }
+    #pc-land .l-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    #pc-land .l-row > :is(label, .l-label) { flex: 0 0 70px; font-weight: 700; color: #ffd98a; }
+    #pc-land .l-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+    #pc-land .l-swatch { width: 34px; height: 34px; border: 2px solid #10202f; border-radius: 6px; cursor: pointer; }
+    #pc-land .l-swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px #f2bc2e; }
+    #pc-land input { box-sizing: border-box; flex: 1; min-width: 0; max-width: 260px; min-height: 36px; padding: 5px 8px; font: 600 0.94rem Inter, sans-serif; color: #17202a; background: #f7fafc; border: 1px solid #10202f; border-radius: 5px; }
+    #pc-land .l-go { justify-self: start; min-height: 40px; padding: 8px 18px; font: 800 0.95rem Inter, sans-serif; color: #1b2027; background: #f2bc2e; border: 1px solid #10202f; border-radius: 6px; cursor: pointer; }
+    #pc-land .l-go.sure { color: #fff3dc; background: #a8321f; }
+    #pc-land .l-go[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+    @media (max-width: 720px) { #pc-land .l-close, #pc-land .l-build { grid-template-columns: 1fr; } #pc-land .l-build > img { justify-self: center; width: 144px; height: 144px; } #pc-land .g-grid { grid-template-columns: 1fr; } #pc-land .l-world { max-height: calc(100dvh - 330px); } #pc-land .l-world svg { width: 1040px; max-height: none; } #pc-land .l-side { max-height: none; overflow: visible; } #pc-land .l-keys { margin-left: 0; } #pc-land .l-lot text { font-size: 7.4px; } #pc-land input { font-size: 16px; min-height: 40px; max-width: none; } #pc-land .l-row > :is(label, .l-label) { flex-basis: 100%; } }
+    /* At home: warm boards, and a steel door on the safe. */
+    #pc-home .g-board { background: repeating-linear-gradient(90deg, #7b4f30 0 70px, #734a2c 70px 72px); border-color: #4a2c18; }
+    #pc-home .g-head { background: #2f4a3c; border-color: #e0b567; }
+    #pc-home .l-tabs { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 2px 16px 6px; }
+    #pc-home :is(.l-tabs, .l-chips) button { min-height: 34px; padding: 6px 12px; font: 700 0.84rem Inter, sans-serif; color: #f6ead2; background: rgba(28,16,9,0.7); border: 1px solid #c79a5c; border-radius: 6px; cursor: pointer; }
+    #pc-home :is(.l-tabs button[aria-selected="true"], .l-chips button[aria-pressed="true"]) { color: #2b1a08; background: #ffd98a; border-color: #ffd98a; }
+    #pc-home .l-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+    #pc-home .h-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    #pc-home .h-two .g-grid { grid-template-columns: 1fr; }
+    #pc-home .g-item img { width: 40px; height: 40px; }
+    #pc-home .l-note { margin: 8px 2px; color: #f0dfc2; }
+    #pc-home .h-safe { padding: 4px 14px 14px; background: linear-gradient(135deg, #5b656f, #434c55); border: 3px solid #22282e; border-radius: 8px; box-shadow: inset 0 0 0 2px #7c8893; }
+    #pc-home .h-sum { display: flex; align-items: center; gap: 8px; font-size: 1rem; }
+    #pc-home .h-sum b { font-size: 1.6rem; color: #ffe2a0; }
+    #pc-home input { box-sizing: border-box; width: 100%; min-height: 40px; padding: 5px 10px; font: 600 1rem Inter, sans-serif; color: #17202a; background: #f7fafc; border: 1px solid #22282e; border-radius: 5px; }
+    #pc-home .h-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+    #pc-home .h-btns .g-use { min-height: 38px; }
+    #pc-home .h-door { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 12px; background: rgba(0, 0, 0, .22); border-left: 5px solid #7fb069; border-radius: 6px; }
+    #pc-home .h-door.shut { border-left-color: #e0b567; }
+    #pc-home .h-door b { margin-right: 6px; }
+    #pc-home .h-do { min-height: 48px; border-left-color: #e0b567; }
+    /* Lou's: roll-up doors, teal and orange. */
+    #pc-storage .g-board { background: repeating-linear-gradient(0deg, #245450 0 22px, #1e4845 22px 24px); border-color: #6b4a28; box-shadow: 0 0 0 3px #14211f, inset 0 0 0 2px #f0a04b, 0 18px 50px rgba(0,0,0,0.55); }
+    #pc-storage .g-head { background: #b85618; border-color: #ffd98a; }
+    #pc-storage .g-head span { color: #fff1d8; }
+    #pc-storage .g-item { background: rgba(14,32,30,0.84); border-color: #14211f; }
+    #pc-storage .g-item img { width: 40px; height: 40px; }
+    #pc-storage .g-what span { color: #cfe3dd; }
+    #pc-storage .g-what .rl { color: var(--rar, #409cff); }
+    #pc-storage .s-sizes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
+    #pc-storage .s-size { display: flex; flex-direction: column; gap: 5px; padding: 12px; background: repeating-linear-gradient(0deg, #d4691f 0 10px, #c25c18 10px 12px); border: 3px solid #14211f; border-radius: 6px; box-shadow: inset 0 0 0 2px #f6a45c; color: #fff6e4; }
+    #pc-storage .s-size > * { position: relative; }
+    #pc-storage .s-size .s-in { padding: 10px 12px; background: rgba(20,33,31,0.86); border-radius: 5px; flex: 1; }
+    #pc-storage .s-size b { display: block; font: 800 1.1rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; color: #ffe2a0; }
+    #pc-storage .s-size .s-price { display: flex; align-items: center; gap: 5px; margin: 4px 0; font-weight: 800; color: #ffd98a; }
+    #pc-storage .s-size small { display: block; color: #dbe9e4; font-size: 0.8rem; }
+    #pc-storage .s-size .g-use { min-height: 38px; }
+    #pc-storage .s-mine { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; align-items: center; margin: 4px 0 6px; padding: 10px 14px; background: rgba(14,32,30,0.72); border-left: 5px solid #7fb069; border-radius: 6px; }
+    #pc-storage .s-mine.soon { border-left-color: #ffb347; }
+    #pc-storage .s-no { padding: 6px 12px; text-align: center; font: 800 1.5rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; color: #fff6e4; background: #c25c18; border: 2px solid #14211f; border-radius: 5px; box-shadow: inset 0 0 0 2px #f6a45c; }
+    #pc-storage .s-btns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+    #pc-storage .s-btns .g-use { min-height: 36px; max-width: 100%; white-space: normal; text-align: left; }
+    #pc-storage .s-btns .g-use.sure { color: #fff3dc; background: #a8321f; }
+    #pc-storage .l-note { margin: 8px 2px; color: #dbe9e4; font-size: 0.88rem; }
+    #pc-storage .h-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    #pc-storage .h-two .g-grid { grid-template-columns: 1fr; }
+    #pc-pets .g-board { background: repeating-linear-gradient(90deg, #3f6b4d 0 26px, #3a6347 26px 28px); border-color: #6b4a28; box-shadow: 0 0 0 3px #1d2a1e, inset 0 0 0 2px #f2c86a, 0 18px 50px rgba(0,0,0,0.55); }
+    #pc-pets .g-head { background: #f4e3bd; border-color: #6b4a28; }
+    #pc-pets .g-head b { color: #7a3a1c; text-shadow: none; }
+    #pc-pets .g-head span { color: #4b3a26; font-weight: 600; }
+    #pc-pets h3 { color: #ffe2a0; }
+    #pc-pets .g-item { background: rgba(24,38,28,0.84); border-color: #1a261b; border-left-color: #f2c86a; }
+    #pc-pets button.g-item:hover { background: rgba(48,74,52,0.95); border-color: #f2c86a; }
+    #pc-pets .g-item.got { background: rgba(74,50,28,0.9); }
+    #pc-pets .g-item img { width: 56px; height: 56px; object-fit: contain; image-rendering: pixelated; }
+    #pc-pets .g-what span { color: #d5e3d0; }
+    #pc-pets .p-call { grid-column: 1 / -1; flex-wrap: wrap; background: rgba(74,50,28,0.95); border-color: #f2c86a; }
+    #pc-pets .p-call .g-what { flex: 1 1 150px; }
+    #pc-pets .p-call form { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 260px; }
+    #pc-pets .p-call input { flex: 1 1 140px; min-width: 0; min-height: 38px; box-sizing: border-box; padding: 6px 10px; font: 600 16px Inter, sans-serif; color: #2b1a08; background: #fdf3da; border: 2px solid #6b4a28; border-radius: 5px; }
+    #pc-pets .p-call .g-use { min-height: 38px; }
+    #pc-pets .p-mine { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #pc-pets .p-mine .g-item { flex-wrap: wrap; }
+    #pc-pets .p-mine .g-what { flex: 1 1 120px; }
+    #pc-pets .p-does { display: flex; flex-wrap: wrap; gap: 5px; flex: 1 1 100%; }
+    #pc-pets .p-does .g-use { min-height: 34px; }
+    #pc-pets .l-note { margin: 8px 2px; color: #dbe9d8; font-size: 0.88rem; }
+    @media (max-width: 640px) { #pc-pets .p-mine { grid-template-columns: 1fr; } }
+    @media (max-width: 640px) { #pc-storage :is(.h-two, .s-sizes) { grid-template-columns: 1fr; } }
+    #pc-home .l-go { min-height: 40px; padding: 8px 18px; font: 800 0.95rem Inter, sans-serif; color: #2b1a08; background: #f0c869; border: 1px solid #1d100a; border-radius: 6px; cursor: pointer; }
+    @media (max-width: 640px) { #pc-home .h-two { grid-template-columns: 1fr; } #pc-land .l-own { flex-wrap: wrap; } #pc-land .l-own .g-what { flex: 1 1 55%; } #pc-land .l-own .l-does { flex: 1 1 100%; display: grid; grid-template-columns: 1fr 1fr; } }
     /* The bank's board: brass on green, like the front of its counter. */
     #pc-bank { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(10,14,12,0.55); }
     #pc-bank.open { display: flex; }
@@ -2159,7 +2530,7 @@
       display: grid; place-items: center; color: #e6e8ec; padding: 0; }
     #pc-hud .ibtn:hover { background: #383b41; border-color: #8a8f9a; transform: translateY(-1px); }
     #pc-hud .ibtn svg { display: block; }
-    #pc-hud-pop { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 46; width: min(480px, calc(100vw - 24px));
+    #pc-hud-pop { position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 56; width: min(480px, calc(100vw - 24px));
       display: none; background: #2a2c30; border: 1px solid #a5484a; border-radius: 12px; padding: 14px 16px 12px; color: #fafafa;
       box-shadow: 0 18px 50px rgba(0,0,0,0.6); font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     #pc-hud-pop.open { display: block; }
@@ -2261,7 +2632,7 @@
     #pc-hud-pop .at-btn-sec { background: linear-gradient(180deg, #a3603a, #7a4123); color: #fbecc8; border: 1px solid #2e140a;
       box-shadow: inset 0 1px 0 rgba(255, 215, 170, 0.3), 0 2px 0 #2e140a; font-family: Georgia, "Iowan Old Style", serif; font-weight: 700; }
     #pc-hud-pop .at-btn-sec:hover { background: linear-gradient(180deg, #b56d43, #8a4b2b); }
-    /* Centred, and narrow enough to clear the World Chat window in the top-left corner. */
+    /* Centred, and narrow enough to clear the chat in the top-left corner. */
     #pc-hud { left: 50%; gap: 6px; }
     #pc-hud .xp { min-width: 100px; }
     #pc-hud .ibtn { width: 36px; height: 36px; }
@@ -2384,6 +2755,8 @@
   hudTab.id = "pc-hud-tab";
   hudTab.setAttribute("aria-label", "Show the bar");
   document.body.appendChild(hudTab);
+  // (The chat goes under the bar where there isn't room beside it, whatever size that comes to.)
+  if (window.ResizeObserver) for (const el of [hud, hudTab]) new ResizeObserver(() => placeChat()).observe(el);
   for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
     hudTab.addEventListener(ev, (e) => e.stopPropagation());
   }
@@ -2409,6 +2782,18 @@
   const auctionEl = document.createElement("div");
   auctionEl.id = "pc-auction";
   document.body.appendChild(auctionEl);
+  const landEl = document.createElement("div");
+  landEl.id = "pc-land";
+  document.body.appendChild(landEl);
+  const storageEl = document.createElement("div");
+  storageEl.id = "pc-storage";
+  document.body.appendChild(storageEl);
+  const petsEl = document.createElement("div");
+  petsEl.id = "pc-pets";
+  document.body.appendChild(petsEl);
+  const homeEl = document.createElement("div");
+  homeEl.id = "pc-home";
+  document.body.appendChild(homeEl);
   const bankEl = document.createElement("div");
   bankEl.id = "pc-bank";
   document.body.appendChild(bankEl);
@@ -2420,7 +2805,7 @@
   notebook.setAttribute("role", "dialog");
   notebook.setAttribute("aria-modal", "true");
   document.body.appendChild(notebook);
-  for (const el of [hud, menuEl, gunsEl, carsEl, grocerEl, auctionEl, bankEl, casinoEl, notebook]) {
+  for (const el of [hud, menuEl, gunsEl, carsEl, grocerEl, auctionEl, landEl, homeEl, storageEl, petsEl, bankEl, casinoEl, notebook]) {
     for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
       el.addEventListener(ev, (e) => e.stopPropagation());
     }
@@ -2441,10 +2826,151 @@
     activeSheet = c && c.level != null ? c : null;
     questsSeen = null;
     portraitBroken = "";
+    buildTalk(active);
     renderHud();
+    syncChat();
     sendLock();
     refreshActive();
   }
+
+  // ── The inspector: whoever's been clicked on (the game says who, and what's to go on it: `inspect.rs`) ──
+  const look = document.createElement("div");
+  look.id = "pc-look";
+  look.setAttribute("role", "region");
+  look.setAttribute("aria-label", "Who you're looking at");
+  document.body.appendChild(look);
+  for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
+    look.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  for (const ev of ["touchstart", "touchmove", "touchend"]) {
+    look.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
+  }
+  const lookDo = (cmd) => (window.__wbLookQueue = window.__wbLookQueue || []).push(cmd);
+  let looked = null; // what's on it now
+  let lookPick = null; // the thing of theirs that's been clicked on, by its name
+
+  const lookHealth = (it) => {
+    const part = Math.max(0, Math.min(1, it.max_hp > 0 ? it.hp / it.max_hp : 0));
+    return `<div class="l-hp"><span>Health</span><span class="bar"><i class="${part < 0.35 ? "low" : ""}" style="width:${Math.round(part * 100)}%"></i></span><span>${Math.round(it.hp)}</span></div>`;
+  };
+  const lookRows = (rows) => rows.map(([k, v]) => `<div class="l-row"><span>${escapeHtml(k)}</span><span>${escapeHtml(v)}</span></div>`).join("");
+
+  function lookThings(w) {
+    if (!w.things.length) return "";
+    const picked = w.things.find((t) => t.name === lookPick) || w.things.find((t) => t.id && t.id === w.holds);
+    const slot = (t) => {
+      const tag = t.id && t.id === w.holds ? "In hand" : t.worn ? "On" : "";
+      return `<button class="l-slot${t === picked ? " on" : ""}" data-thing="${escapeHtml(t.name)}" aria-label="${escapeHtml(t.name)}"${t.colour ? ` style="--edge:${escapeHtml(t.colour)}"` : ""}>
+        <img src="${escapeHtml(t.icon)}" alt="">${tag ? `<span class="in">${tag}</span>` : ""}${t.qty > 1 ? `<span class="n">${t.qty}</span>` : ""}</button>`;
+    };
+    let about = "";
+    if (picked) {
+      const held = picked.id && picked.id === w.holds;
+      const rarity = picked.rarity && !picked.name.toLowerCase().startsWith(picked.rarity.toLowerCase() + " ") ? ` (${picked.rarity})` : "";
+      about = `<div class="l-pick"${picked.colour ? ` style="--edge:${escapeHtml(picked.colour)}"` : ""}><b>${escapeHtml(picked.name + rarity)}</b>${escapeHtml(picked.note)}
+        ${picked.id ? `<div><button class="l-btn" data-look="${held ? "stow" : `hold:${picked.id}`}">${held ? "Put it away" : "Hold it"}</button></div>` : ""}</div>`;
+    }
+    return `<div><h3>Carrying</h3><div class="l-slots">${w.things.map(slot).join("")}</div>${about}</div>`;
+  }
+
+  function lookPerson(w) {
+    const face = window.__wbLookFace && window.__wbLookFace.id === w.id ? window.__wbLookFace.url : "";
+    const kind = [w.kind, w.traits].filter(Boolean).join(", ");
+    return `<div class="l-top">${face ? `<img class="l-face" src="${escapeHtml(face)}" alt="">` : ""}
+        <div class="l-side"><div class="l-kind">${escapeHtml(kind)}</div><div class="l-at">${escapeHtml(w.at)}</div><div class="l-do">${escapeHtml(w.doing)}</div>
+        ${w.pet ? `<div class="l-do">With ${escapeHtml(w.pet)}</div>` : ""}</div></div>
+      ${lookHealth(w)}
+      ${w.beaten ? lookRows([["Beaten in a fight", String(w.beaten)]]) : ""}
+      ${w.about ? `<div class="l-about">${escapeHtml(w.about)}</div>` : ""}
+      ${w.said ? `<div class="l-said"><b>Last said</b>${escapeHtml(w.said)}</div>` : ""}
+      ${lookThings(w)}`;
+  }
+
+  function lookPlace(p, who, titled) {
+    const others = p.people.filter((u) => !who || u.id !== who.id);
+    const people = others.map((u) => `<button class="l-who" data-look="unit:${u.id}"><b>${escapeHtml(u.name)}</b>${escapeHtml(u.doing)}</button>`).join("");
+    const nobody = p.staff ? `${p.staff} staff, and no visitors.` : "Nobody's in.";
+    // (Whoever's on the board already isn't said to be there again.)
+    const heading = titled ? "Who's in" : others.length < p.people.length ? "Also here" : `In ${escapeHtml(p.name)}`;
+    const list = others.length ? `<div><h3>${heading}</h3>${people}</div>` : p.people.length ? "" : `<div class="l-about">${nobody}</div>`;
+    const whose = p.owner ? `<div class="l-about">${escapeHtml(p.owner)}'s house${p.locked ? ", and it's locked" : ""}.</div>` : "";
+    return `${whose}${list}<button class="l-btn l-out" data-look="outside">Back outside</button>`;
+  }
+
+  function renderLook() {
+    let v = null;
+    try { v = window.__wbLook ? JSON.parse(window.__wbLook) : null; } catch {}
+    look.classList.toggle("on", !!v);
+    if (!v) { looked = null; lookPick = null; look.innerHTML = ""; return; }
+    const { who, dragon, place, realm, ground } = v;
+    const id = who ? `u${who.id}` : dragon ? `d${dragon.name}` : place ? `p${place.name}` : "g";
+    const same = looked === id;
+    if (!same) lookPick = null;
+    looked = id;
+    const title = who ? who.name : dragon ? dragon.name : place ? place.name : realm ? realm.name : ground.name;
+    const parts = [];
+    if (dragon) parts.push(`<div><div class="l-kind">${escapeHtml(dragon.kind)}</div><div class="l-at">${escapeHtml(dragon.doing)}</div></div>`, lookHealth(dragon), dragon.beaten ? lookRows([["Beaten in a fight", String(dragon.beaten)]]) : "");
+    if (who) parts.push(lookPerson(who));
+    if (place) parts.push(lookPlace(place, who, !who));
+    if (realm) parts.push(`<div><h3>${who || dragon || place ? `The kingdom of ${escapeHtml(realm.name)}` : "Kingdom"}</h3>${lookRows([["Race", realm.kind], ...realm.rows])}</div>`);
+    if (ground) {
+      const rows = [...(realm ? [["Ground", ground.name]] : []), ...(ground.building ? [["Building", ground.building]] : []), ...(ground.left ? [["Left to gather", String(ground.left)]] : [])];
+      parts.push(rows.length ? `<div>${lookRows(rows)}</div>` : `<div class="l-about">Nothing on it but the view.</div>`);
+    }
+    // Where it was scrolled to, and what had the keyboard, are kept when it's only been brought up to date.
+    const at = same ? look.querySelector(".l-body")?.scrollTop || 0 : 0;
+    const on = same && look.contains(document.activeElement) ? document.activeElement : null;
+    const key = on && (on.dataset.thing ? `[data-thing="${CSS.escape(on.dataset.thing)}"]` : on.classList.contains("l-x") ? ".l-x" : on.classList.contains("l-btn") ? ".l-pick .l-btn, .l-out" : "");
+    look.innerHTML = `<div class="l-head"><h2>${escapeHtml(title)}</h2><button class="l-x" data-look="close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
+      <div class="l-body">${parts.join("")}</div>`;
+    look.querySelector(".l-body").scrollTop = at;
+    if (key) look.querySelector(key)?.focus({ preventScroll: true });
+    placeLook();
+  }
+  // (Heard here rather than on the buttons, which are made again whenever something changes.)
+  let lookPressed = null;
+  const lookButton = (e) => e.target.closest?.("[data-look], [data-thing]");
+  look.addEventListener("pointerdown", (e) => { const b = lookButton(e); lookPressed = b ? b.dataset.look || `thing:${b.dataset.thing}` : null; }, true);
+  look.addEventListener("click", (e) => {
+    const b = lookButton(e);
+    const what = b ? b.dataset.look || `thing:${b.dataset.thing}` : e.target === look || e.target.closest?.(".l-body") ? lookPressed : null;
+    lookPressed = null;
+    if (!what) return;
+    if (what.startsWith("thing:")) { lookPick = what.slice(6); renderLook(); look.querySelector(".l-pick")?.scrollIntoView({ block: "nearest" }); }
+    else lookDo(what);
+  });
+
+  // Under the clock, on the right; or along the bottom on a phone, over the clock there and under the chat.
+  function placeLook() {
+    if (!look.classList.contains("on")) return;
+    const tall = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const box = (id) => document.getElementById(id)?.getBoundingClientRect();
+    const clockAt = box("pc-clock");
+    if (window.innerWidth <= 640) {
+      const foot = clockAt && clockAt.height ? tall - clockAt.top + 8 : 8;
+      const chat = box("pc-talk");
+      const over = chat && chat.height ? chat.bottom + 8 : 60;
+      look.style.top = "auto";
+      look.style.bottom = `${Math.round(foot)}px`;
+      look.style.maxHeight = `${Math.max(150, Math.round(Math.min(tall * 0.44, tall - foot - over)))}px`;
+      return;
+    }
+    const left = window.innerWidth - 14 - 316 - 8;
+    let top = 12;
+    for (const id of ["pc-hud", "pc-hud-tab", "pc-clock", "pc-quest"]) {
+      const r = box(id);
+      if (r && r.height && r.right > left && r.top < tall / 2) top = Math.max(top, r.bottom + 10);
+    }
+    const foot = clockAt && clockAt.height && clockAt.top > tall / 2 ? tall - clockAt.top + 8 : 12;
+    look.style.bottom = "auto";
+    look.style.top = `${Math.round(top)}px`;
+    look.style.maxHeight = `${Math.max(180, Math.round(tall - top - foot))}px`;
+  }
+  window.addEventListener("resize", placeLook);
+  window.visualViewport?.addEventListener("resize", placeLook);
+  if (window.ResizeObserver) for (const el of [hud, hudTab, talk]) new ResizeObserver(placeLook).observe(el);
+  window.__wbLookNew = renderLook;
+  renderLook();
 
   // ── The quest being followed: a card under the bar's right end, and the marker in the world ──
   const questCard = document.createElement("div");
@@ -2594,18 +3120,13 @@
         ? `<button class="chip on" id="hud-status" title="An AI is playing ${escapeHtml(c.name)}"><span class="dot"></span>AI connected</button>`
         : `<button class="chip off" id="hud-status" title="How to connect an AI"><span class="dot"></span>Not connected</button>`) : ""}
       <button class="nb-btn" id="hud-nb" title="Notebook: inventory, stats, quests and map" aria-label="Open notebook">${ICON_NOTEBOOK(30)}</button>
-      <button class="ibtn ${chatOpen ? "on" : ""}" id="hud-chat" title="${chatOpen ? "Close" : "Open"} the world chat" aria-label="World chat" aria-pressed="${chatOpen}">${ICON_WORLD_CHAT}</button>
-      <button class="ibtn" id="hud-talk" title="Talk to ${escapeHtml(c.name)}" aria-label="Talk">${ICON_TALK}</button>
+      <button class="ibtn ${chatOpen ? "on" : ""}" id="hud-chat" title="${chatOpen ? "Close the chat" : `Chat: the world, and ${escapeHtml(c.name)}`}" aria-label="Chat" aria-pressed="${chatOpen}">${ICON_WORLD_CHAT}</button>
       <button class="ibtn ${lockOn ? "on" : ""}" id="hud-lock" title="${lockOn ? `The camera goes with ${escapeHtml(c.name)} when they move (click to stop)` : `Keep the camera on ${escapeHtml(c.name)} when they move`}" aria-label="Lock the camera onto ${escapeHtml(c.name)}" aria-pressed="${lockOn}">${ICON_LOCK(lockOn)}</button>
       <button class="ibtn" id="hud-exit" title="Exit to the main screen" aria-label="Exit to the main screen">${ICON_EXIT}</button>
       <button class="ibtn min" id="hud-min" title="Hide the bar" aria-label="Hide the bar">${ICON_CHEVRON_UP}</button>`;
     hud.classList.add("on");
     hud.querySelector("#hud-min").addEventListener("click", () => setHudMin(true));
     hud.querySelector("#hud-nb").addEventListener("click", () => { closeConnectPop(); openNotebook(); });
-    hud.querySelector("#hud-talk").addEventListener("click", () => {
-      closeConnectPop();
-      if (activeSheet) openTalk(activeSheet);
-    });
     hud.querySelector("#hud-lock").addEventListener("click", () => setLock(!lockOn));
     hud.querySelector("#hud-exit").addEventListener("click", () => exitToStart());
     hud.querySelector("#hud-face").addEventListener("click", () => retakeSnapshot());
@@ -2617,10 +3138,8 @@
       renderHud();
     }, { once: true });
     hud.querySelector("#hud-chat").addEventListener("click", () => {
-      chatOpen = !chatOpen;
-      try { localStorage.setItem("wb-chat-open", chatOpen ? "1" : "0"); } catch {}
-      sendChat(chatOpen);
-      renderHud();
+      closeConnectPop();
+      setChat(!chatOpen);
     });
     hud.querySelector("#hud-status")?.addEventListener("click", () => {
       if (online) { if (activeSheet) openTalk(activeSheet); return; }
@@ -2666,11 +3185,11 @@
     toast(on ? `The camera stays with ${active ? active.name : "them"} when they move` : "The camera stays where you put it");
   }
   // After anything they've been asked to do: how they stand now. Nothing moves the camera but the
-  // lock, or having teleported them.
+  // lock, or having fast travelled.
   function barChanged(who, got) {
     if (!got.bar || !active || active.id !== who.id) return;
     if (activeSheet && activeSheet.id === who.id) {
-      for (const k of ["bar", "shop", "bank", "casino", "cars", "grocer", "auction", "at"]) if (got[k]) activeSheet[k] = got[k];
+      for (const k of ["bar", "shop", "bank", "casino", "cars", "grocer", "auction", "land", "home", "storage", "pets", "at"]) if (got[k]) activeSheet[k] = got[k];
       if (typeof got.gold === "number") activeSheet.gold = got.gold;
       if (typeof got.gems === "number") activeSheet.gems = got.gems;
     }
@@ -2707,7 +3226,11 @@
     closeGunShop();
     closeCars();
     closeGrocer();
+    closeStorage();
+    closePets();
     closeAuction();
+    closeLand();
+    closeHome();
     closeBank();
     closeCasino();
     const who = menuBuyer();
@@ -2842,7 +3365,11 @@
     if (gunsEl.classList.contains("open")) return;
     closeCars();
     closeGrocer();
+    closeStorage();
+    closePets();
     closeAuction();
+    closeLand();
+    closeHome();
     closeBarMenu();
     closeBank();
     closeCasino();
@@ -2977,7 +3504,8 @@
 
   // ── The Car Dealership: Dave's price board ──
   // The same again: clicked in the showroom, asked for in the talk window, or put up by the
-  // character's AI (SHOW_CARS). A car that's bought stays at the dealership until it's driven.
+  // character's AI (SHOW_CARS). A car that's bought stays at the dealership until it's driven, and
+  // it can be kept in the garage at home.
   let carStock = null, carsAt = 0, carsTypedAt = 0;
   const carsAskedSeen = {};
   function carsAsked(id, at) {
@@ -2992,7 +3520,11 @@
     closeBarMenu();
     closeGunShop();
     closeGrocer();
+    closeStorage();
+    closePets();
     closeAuction();
+    closeLand();
+    closeHome();
     closeBank();
     closeCasino();
     const who = menuBuyer();
@@ -3005,7 +3537,7 @@
     carsEl.querySelector(".g-close").addEventListener("click", closeCars);
     carsEl.querySelector(".g-close").focus();
     carsEl.querySelector(".g-foot").textContent = who
-      ? `Click a car to buy it for ${who.name}. It's kept here at the dealership, ready to drive.`
+      ? `Click a car to buy it for ${who.name}. It's kept here at the dealership, or in the garage of a house of theirs.`
       : active && !watching
         ? `Only the browser ${active.name} was made in can buy things for them.`
         : "To buy a car, play as a character first.";
@@ -3031,7 +3563,7 @@
     if (c) carsEl.querySelector("#k-purse").textContent = `${c.name} has ${fmt(gold)} coin${gold === 1 ? "" : "s"}${own.length ? ` · ${own.length} car${own.length === 1 ? "" : "s"}` : ""}`;
     const card = (g) => {
       const has = own.find((o) => o.name === g.name), name = escapeHtml(g.name);
-      const what = `${drinkIcon(g)}<span class="g-what"><b>${name}</b><span>${escapeHtml(g.does)}</span></span>`;
+      const what = `${drinkIcon(g)}<span class="g-what"><b>${name}</b><span>${escapeHtml(g.does)}</span>${has ? `<span>${has.out ? "out on the road" : `kept at ${escapeHtml(has.lot === null || has.lot === undefined ? "the dealership" : has.at)}`}</span>` : ""}</span>`;
       if (has) return `<div class="g-item got" title="${escapeHtml(g.note)}">${what}<span class="g-does">${driveBtn(has, out, `g-use${has.out ? " on" : ""}`, has.out ? "Park" : "Drive")}<button class="g-use g-sell" data-car="sell" data-item="${name}" data-for="${Number(has.sells_for)}" aria-disabled="${out}" aria-label="Sell the ${name} for ${fmt(has.sells_for)} coins">Sell ${ICON_COIN(13)}${fmt(has.sells_for)}</button></span></div>`;
       const price = `<span class="g-price">${ICON_COIN(16)}${fmt(g.price)}</span>`;
       if (!c) return `<div class="g-item" title="${escapeHtml(g.note)}">${what}${price}</div>`;
@@ -3056,7 +3588,7 @@
   function ownCars(c) {
     const has = (c && c.cars && c.cars.owned) || [];
     if (!has.length || !menuBuyer()) return "";
-    return `<div class="wb-own"><span>Cars, kept at the Car Dealership:</span>${has.map((o) => driveBtn(o, !!(c.bar && c.bar.passed_out), "", `${o.out ? "Park" : "Drive"} ${escapeHtml(o.name)}`)).join("")}</div>`;
+    return `<div class="wb-own"><span>Cars:</span>${has.map((o) => driveBtn(o, !!(c.bar && c.bar.passed_out), "", `${o.out ? "Park" : "Drive"} ${escapeHtml(o.name)}${o.out ? "" : ` (at ${escapeHtml(o.at)})`}`)).join("")}</div>`;
   }
   async function doCar(btn, says) {
     const who = menuBuyer();
@@ -3117,7 +3649,9 @@
   // ── The General Store: Gwen's price list ──
   // The same again: clicked in the store (the list on the counter, or the shelves), asked for in the
   // talk window, or put up by the character's AI (SHOW_GROCERIES). Food goes in the inventory.
-  let grocerStock = null, grocerAt = 0, grocerTypedAt = 0;
+  // Linda's menu at Redwood Coffee is the same board in her colors, with what's hers on it
+  // (clicked on her chalkboards or the pastry case, or SHOW_CAFE_MENU).
+  let grocerStock = null, grocerAt = 0, grocerTypedAt = 0, atCafe = false;
   const grocerAskedSeen = {};
   function grocerAsked(id, at) {
     if (!at || grocerAskedSeen[id] === at) return;
@@ -3125,17 +3659,30 @@
     if (Date.now() - grocerTypedAt < 45000) { grocerTypedAt = 0; return; }
     openGrocer();
   }
-  async function openGrocer() {
-    if (grocerEl.classList.contains("open")) return;
+  const cafeAskedSeen = {};
+  function cafeAsked(id, at) {
+    if (!at || cafeAskedSeen[id] === at) return;
+    cafeAskedSeen[id] = at;
+    if (Date.now() - grocerTypedAt < 45000) { grocerTypedAt = 0; return; }
+    openGrocer(true);
+  }
+  async function openGrocer(cafe) {
+    if (grocerEl.classList.contains("open") && atCafe === !!cafe) return;
+    atCafe = !!cafe;
+    grocerEl.classList.toggle("cafe", atCafe);
     closeBarMenu();
     closeGunShop();
     closeCars();
+    closeStorage();
+    closePets();
     closeAuction();
+    closeLand();
+    closeHome();
     closeBank();
     closeCasino();
     const who = menuBuyer();
-    grocerEl.innerHTML = `<div class="g-board" role="dialog" aria-modal="true" aria-label="The General Store's price list"><button class="g-close" aria-label="Close the price list">&times;</button>
-      <div class="g-head"><b>GWEN'S GROCERIES</b><span id="f-purse">Fresh food, in coins</span></div>
+    grocerEl.innerHTML = `<div class="g-board" role="dialog" aria-modal="true" aria-label="${atCafe ? "Redwood Coffee's menu" : "The General Store's price list"}"><button class="g-close" aria-label="Close the ${atCafe ? "menu" : "price list"}">&times;</button>
+      <div class="g-head"><b>${atCafe ? "REDWOOD COFFEE" : "GWEN'S GROCERIES"}</b><span id="f-purse">${atCafe ? "Linda's menu, in coins" : "Fresh food, in coins"}</span></div>
       <div class="g-list" tabindex="0">One moment...</div>
       <div class="g-own"></div>
       <div class="g-foot" role="status"></div></div>`;
@@ -3144,7 +3691,7 @@
     grocerEl.querySelector(".g-close").addEventListener("click", closeGrocer);
     grocerEl.querySelector(".g-close").focus();
     grocerEl.querySelector(".g-foot").textContent = who
-      ? `Click something to buy it. It goes in ${who.name}'s inventory, to eat whenever you like.`
+      ? `Click something to buy it. It goes in ${who.name}'s inventory, to have whenever you like.`
       : active && !watching
         ? `Only the browser ${active.name} was made in can buy things for them.`
         : "To buy something, play as a character first.";
@@ -3162,11 +3709,11 @@
     }
   }
   // The food in their inventory, each a button that has them eat one.
-  function ownFood(c) {
-    const has = (c && c.grocer && c.grocer.carrying) || [];
+  function ownFood(c, smokes) {
+    const has = ((c && c.grocer && c.grocer.carrying) || []).filter((d) => !!d.smoked === !!smokes);
     if (!has.length || !menuBuyer()) return "";
     const pic = (name) => drinkIcon([...(grocerStock || []), ...((c.inventory && c.inventory.pack) || [])].find((d) => d.name === name && d.icon));
-    return `<div class="wb-own"><span>In the inventory:</span>${has.map((d) => `<button data-food="eat" data-item="${escapeHtml(d.name)}" aria-disabled="${!!(c.bar && c.bar.passed_out)}">${pic(d.name)}${d.drunk ? "Drink" : "Eat"} ${escapeHtml(d.name)}${d.qty > 1 ? ` (${fmt(d.qty)})` : ""}</button>`).join("")}</div>`;
+    return `<div class="wb-own"><span>${smokes ? "Smokes:" : "In the inventory:"}</span>${has.map((d) => `<button data-food="${smokes ? "smoke" : "eat"}" data-item="${escapeHtml(d.name)}" aria-disabled="${!!(c.bar && c.bar.passed_out)}">${pic(d.name)}${d.smoked ? "Smoke one:" : d.drunk ? "Drink" : "Eat"} ${escapeHtml(d.name)}${d.qty > 1 ? ` (${fmt(d.qty)})` : ""}</button>`).join("")}</div>`;
   }
   function paintGrocer() {
     if (!grocerEl.classList.contains("open") || !grocerStock) return;
@@ -3174,7 +3721,7 @@
     const c = who && activeSheet && activeSheet.id === who.id ? activeSheet : null;
     const gold = Number((c && c.gold) || 0), out = !!(c && c.bar && c.bar.passed_out), f = (c && c.grocer) || {};
     if (c) grocerEl.querySelector("#f-purse").textContent = `${c.name} has ${fmt(gold)} coin${gold === 1 ? "" : "s"}${f.full_health ? ` · health ${fmt(f.health)} of ${fmt(f.full_health)}` : ""}`;
-    const own = grocerEl.querySelector(".g-own"), html = ownFood(c);
+    const own = grocerEl.querySelector(".g-own"), html = ownFood(c) + (atCafe ? "" : ownFood(c, true));
     if (own.__html !== html) {
       const at = own.contains(document.activeElement) ? document.activeElement.dataset.item : null;
       own.innerHTML = own.__html = html;
@@ -3183,15 +3730,16 @@
     const list = grocerEl.querySelector(".g-list"), key = JSON.stringify([!!c, gold, out]);
     if (list.__html === key) return;
     list.__html = key;
+    const theirs = grocerStock.filter((g) => !!g.cafe === atCafe);
     const card = (g) => {
-      const name = escapeHtml(g.name), does = `+${fmt(g.heals)} health`;
+      const name = escapeHtml(g.name), does = g.smoked ? `${fmt(g.comes)} in a pack, each costs a little health` : `+${fmt(g.heals)} health`;
       const inner = `${drinkIcon(g)}<span class="g-what"><b>${name}</b><span>${does}</span></span><span class="g-price">${ICON_COIN(16)}${fmt(g.price)}</span>`;
       if (!c) return `<div class="g-item" title="${escapeHtml(g.note)}">${inner}</div>`;
       return `<button class="g-item" data-food="buy" data-item="${name}" aria-disabled="${out || g.price > gold}" title="${escapeHtml(g.note)}" aria-label="Buy ${name}, ${does}, ${fmt(g.price)} coins">${inner}</button>`;
     };
     const at = list.contains(document.activeElement) ? document.activeElement.dataset.item : null, top = list.scrollTop;
-    list.innerHTML = [...new Set(grocerStock.map((g) => g.kind))]
-      .map((k) => `<h3>${escapeHtml(k)}</h3><div class="g-grid">${grocerStock.filter((g) => g.kind === k).map(card).join("")}</div>`).join("");
+    list.innerHTML = [...new Set(theirs.map((g) => g.kind))]
+      .map((k) => `<h3>${escapeHtml(k)}</h3><div class="g-grid">${theirs.filter((g) => g.kind === k).map(card).join("")}</div>`).join("");
     list.scrollTop = top;
     const same = at && [...list.querySelectorAll("button")].find((b) => b.dataset.item === at);
     if (at) (same || grocerEl.querySelector(".g-close")).focus({ preventScroll: true });
@@ -3253,8 +3801,8 @@
   // Three pages: what's up, with a box to bid in; putting something of theirs up (what, how many,
   // what the bidding starts at, and for how long); and what's theirs. It's clicked in the Auction
   // House, asked for in the talk window, or put up by the character's AI (SHOW_AUCTION).
-  let house = null, houseOff = 0, auctionAt = 0, auctionTypedAt = 0, auctionTab = "up", auctionPick = 0, auctionTimer = 0;
-  let auctionForm = { qty: 1, start: "", long: 1, unit: 3600 };
+  let house = null, houseOff = 0, auctionAt = 0, auctionTypedAt = 0, auctionTab = "up", auctionPick = "", auctionTimer = 0;
+  let auctionForm = { qty: 1, start: "", long: 1, unit: 3600, gems: false };
   const bidsTyped = {}, auctionAskedSeen = {}, auctionWordSeen = {}, journeyWordSeen = {};
   function auctionAsked(id, at) {
     if (!at || auctionAskedSeen[id] === at) return;
@@ -3267,14 +3815,18 @@
     const w = c.journey_word;
     if (!w || journeyWordSeen[c.id] === w.at) return;
     journeyWordSeen[c.id] = w.at;
-    if (Date.now() - w.at < 60000 && w.text) toast(w.text);
+    if (Date.now() - w.at >= 60000 || !w.text) return;
+    toast(w.text);
+    // (A shop's board left open has been saying they're on their way to do it.)
+    for (const foot of document.querySelectorAll(".open > .g-board > .g-foot.ok")) if (/once they're there|on the way to/.test(foot.textContent)) foot.textContent = w.text;
   }
-  // Something of theirs has sold, or they've won or been outbid (it's in the talk window as well).
+  // Something of theirs has sold, or they've won or been outbid, or it's about the rent on their
+  // locker (it's in the talk window as well).
   function auctionWord(c) {
     const w = c.auction_word;
     if (!w || auctionWordSeen[c.id] === w.at) return;
     auctionWordSeen[c.id] = w.at;
-    if (Date.now() - w.at < 60000) toast(`Auction House: ${w.text}`);
+    if (Date.now() - w.at < 60000) toast(w.text);
   }
   const UNITS = [[60, "minutes"], [3600, "hours"], [86400, "days"]];
   const CHIPS = [[5, 60, "5 min"], [30, 60, "30 min"], [1, 3600, "1 hour"], [6, 3600, "6 hours"], [1, 86400, "1 day"], [7, 86400, "7 days"]];
@@ -3285,22 +3837,32 @@
   }
   const houseNow = () => (Date.now() + houseOff) / 1000;
   const coins = (n) => `${fmt(n)} coin${Number(n) === 1 ? "" : "s"}`;
+  // A price at the Auction House, which is in gems for land and houses.
+  const sumOf = (n, inGems) => (inGems ? gemsOf(n) : coins(n));
   const houseFee = (n) => Math.ceil((Number(n) * ((house && house.fee_percent) || 15)) / 100);
   async function openAuction(ask) {
     const sell = ask && typeof ask.sell === "string" ? ask : null;
     if (sell) {
       auctionTab = "sell";
-      const has = ((activeSheet && activeSheet.auction && activeSheet.auction.to_sell) || []), want = sell.sell.toLowerCase().split(" ").filter(Boolean);
-      const it = want.length ? has.find((h) => want.every((w) => h.name.toLowerCase().includes(w.replace(/s$/, "")))) : null;
-      auctionPick = it ? it.id : 0;
+      const has = ((activeSheet && activeSheet.auction && activeSheet.auction.to_sell) || []), want = sell.sell.toLowerCase().split(" ").filter((w) => w && w !== "in");
+      // ("My house" and "my land" are whichever they have.)
+      const lands = has.filter((h) => h.land !== undefined), about = /\b(house|home|place)\b/i.test(sell.sell), ground = /\b(land|lot|plot|property)\b/i.test(sell.sell);
+      const it = (sell.id && has.find((h) => String(h.id) === sell.id))
+        || (want.length ? has.find((h) => want.every((w) => h.name.toLowerCase().includes(w.replace(/s$/, "")))) : null)
+        || (about ? lands.find((h) => h.house) : null) || (ground ? lands.find((h) => !h.house) || lands[0] : null);
+      auctionPick = it ? String(it.id) : "";
       const unit = sell.secs ? [...UNITS].reverse().find(([u]) => sell.secs % u === 0) : null;
-      auctionForm = { qty: it ? Math.min(sell.qty || it.qty, it.qty) : 1, start: sell.start || (it ? firstPrice(it) : ""), long: unit ? sell.secs / unit[0] : 1, unit: unit ? unit[0] : 3600 };
+      auctionForm = { qty: it ? Math.min(sell.qty || it.qty, it.qty) : 1, start: sell.start || (it ? firstPrice(it) : ""), gems: !!it && sellsForGems(it), long: unit ? sell.secs / unit[0] : 1, unit: unit ? unit[0] : 3600 };
     } else if (!auctionEl.classList.contains("open")) auctionTab = "up";
     if (auctionEl.classList.contains("open")) { paintAuction(true); return; }
     closeBarMenu();
     closeGunShop();
     closeCars();
     closeGrocer();
+    closeStorage();
+    closePets();
+    closeLand();
+    closeHome();
     closeBank();
     closeCasino();
     const who = menuBuyer();
@@ -3344,16 +3906,18 @@
     auctionEl.querySelectorAll("[data-ends]").forEach((el) => { el.textContent = lasting(Number(el.dataset.ends) - houseNow()); });
     if (++auctionTicks % 4 === 0 && !menuBusy) loadAuction();
   }
+  // Things are sold for whatever they're bought with: gems for land and houses, coins for the rest.
+  const sellsForGems = (it) => it.land !== undefined;
   const firstPrice = (it) => Math.max(2, Math.floor((it.worth || 20) / 2));
   function paintAuction(anew) {
     if (!auctionEl.classList.contains("open") || !house) return;
     const who = menuBuyer();
     const c = who && activeSheet && activeSheet.id === who.id ? activeSheet : null;
-    const gold = Number((c && c.gold) || 0), out = !!(c && c.bar && c.bar.passed_out);
+    const gold = Number((c && c.gold) || 0), gems = Number((c && c.gems) || 0), out = !!(c && c.bar && c.bar.passed_out);
     const lots = (house.lots || []).filter((l) => l.ends > houseNow()), has = (c && c.auction && c.auction.to_sell) || [];
     const mine = lots.filter((l) => l.yours), winning = lots.filter((l) => l.winning);
     if (!c && auctionTab !== "up") auctionTab = "up";
-    if (c) auctionEl.querySelector("#a-purse").textContent = `${c.name} has ${coins(gold)} · the house keeps ${house.fee_percent}% of every sale`;
+    if (c) auctionEl.querySelector("#a-purse").textContent = `${c.name} has ${coins(gold)} and ${gemsOf(gems)} · the house keeps ${house.fee_percent}% of every sale`;
     const tabs = [["up", `Up for auction (${lots.length})`], ...(c ? [["sell", "Sell something"], ["mine", `Yours (${mine.length + winning.length})`]] : [])];
     const tabsHtml = tabs.map(([k, w]) => `<button role="tab" data-atab="${k}" aria-selected="${auctionTab === k}">${w}</button>`).join("");
     const tabsEl = auctionEl.querySelector(".a-tabs");
@@ -3363,11 +3927,11 @@
       if (at) tabsEl.querySelector(`[data-atab="${at}"]`)?.focus();
     }
     const list = auctionEl.querySelector(".g-list");
-    const key = JSON.stringify([auctionTab, !!c, gold, out, lots.map((l) => [l.id, l.top, l.bids, l.bidder]), auctionTab === "sell" ? [has.map((h) => [h.id, h.qty]), auctionPick] : 0, (house.sold || []).length, ((house.sold || [])[0] || {}).what]);
+    const key = JSON.stringify([auctionTab, !!c, gold, gems, out, lots.map((l) => [l.id, l.top, l.bids, l.bidder]), auctionTab === "sell" ? [has.map((h) => [h.id, h.qty]), auctionPick, auctionForm.gems] : 0, (house.sold || []).length, ((house.sold || [])[0] || {}).what]);
     if (!anew && list.__html === key) return;
     list.__html = key;
     const focus = list.contains(document.activeElement) ? document.activeElement.id || (document.activeElement.dataset.pick && `pick${document.activeElement.dataset.pick}`) : "", top = list.scrollTop;
-    list.innerHTML = auctionTab === "sell" ? sellPage(has, out) : auctionTab === "mine" ? minePage(mine, winning, out) : upPage(lots, c, gold, out);
+    list.innerHTML = auctionTab === "sell" ? sellPage(has, out) : auctionTab === "mine" ? minePage(mine, winning, out) : upPage(lots, c, gold, gems, out);
     list.scrollTop = top;
     if (focus) (document.getElementById(focus) || auctionEl.querySelector(".g-close")).focus({ preventScroll: true });
     if (auctionTab === "sell") sellSum();
@@ -3375,32 +3939,32 @@
   const rarOf = (it) => `style="--rar:${RARITY_COLOR[it.rarity] || RARITY_COLOR.common}"`;
   function lotCard(l, tail) {
     const price = l.bids ? `${l.bids} bid${l.bids === 1 ? "" : "s"}, top ${escapeHtml(l.bidder)}` : "starting bid";
-    return `<div class="g-item" ${rarOf(l)} title="${escapeHtml(l.description || "")}">${drinkIcon(l)}<span class="g-what"><b>${escapeHtml(l.what)}</b><span>from ${escapeHtml(l.seller)} · <span class="rl" style="display:inline">${escapeHtml(l.rarity_label)}</span></span><span><b style="display:inline" data-ends="${Number(l.ends)}">${lasting(l.ends - houseNow())}</b> left</span></span>
-      <span class="g-what" style="flex:0 1 auto;text-align:right"><span class="g-price">${ICON_COIN(16)}${fmt(l.bids ? l.top : l.start)}</span><span>${price}</span></span>${tail}</div>`;
+    return `<div class="g-item" ${rarOf(l)} title="${escapeHtml(l.description || "")}">${drinkIcon(l.house ? { ...l, icon: l.house } : l)}<span class="g-what"><b>${escapeHtml(l.what)}</b><span>from ${escapeHtml(l.seller)} · ${typeof l.land === "number" ? (l.house ? "house and land" : "land to build on") : `<span class="rl" style="display:inline">${escapeHtml(l.rarity_label)}</span>`}</span><span><b style="display:inline" data-ends="${Number(l.ends)}">${lasting(l.ends - houseNow())}</b> left</span></span>
+      <span class="g-what" style="flex:0 1 auto;text-align:right"><span class="g-price">${(l.gems ? ICON_GEM : ICON_COIN)(16)}${fmt(l.bids ? l.top : l.start)}</span><span>${price}</span></span>${tail}</div>`;
   }
-  function upPage(lots, c, gold, out) {
+  function upPage(lots, c, gold, gems, out) {
     const tail = (l) => {
       if (!c) return "";
       if (l.yours) return `<span class="a-bid"><span class="a-how">${escapeHtml(c.name)}'s own</span></span>`;
       const typed = Number(bidsTyped[l.id]) >= l.next ? Number(bidsTyped[l.id]) : l.next;
-      return `<span class="a-bid"><span class="a-how">${l.winning ? "You have the top bid" : `Next bid: ${fmt(l.next)} or more`}</span><input id="bid${Number(l.id)}" data-lot="${Number(l.id)}" type="number" inputmode="numeric" min="${Number(l.next)}" step="1" value="${typed}" aria-label="How many coins to bid on the ${escapeHtml(l.what)}"><button class="g-use g-sell" data-bid="${Number(l.id)}" aria-disabled="${out || l.next - (l.winning ? l.top : 0) > gold}" aria-label="Bid on the ${escapeHtml(l.what)}">${l.winning ? "Raise" : "Bid"}</button></span>`;
+      return `<span class="a-bid"><span class="a-how">${l.winning ? "You have the top bid" : `Next bid: ${l.gems ? gemsOf(l.next) : fmt(l.next)} or more`}</span><input id="bid${Number(l.id)}" data-lot="${Number(l.id)}" type="number" inputmode="numeric" min="${Number(l.next)}" step="1" value="${typed}" aria-label="How many ${l.gems ? "gems" : "coins"} to bid on the ${escapeHtml(l.what)}"><button class="g-use g-sell" data-bid="${Number(l.id)}" aria-disabled="${out || l.next - (l.winning ? l.top : 0) > (l.gems ? gems : gold)}" aria-label="Bid on the ${escapeHtml(l.what)}">${l.winning ? "Raise" : "Bid"}</button></span>`;
     };
     const sold = (house.sold || []).slice(0, 6);
     return (lots.length ? `<div class="g-grid">${lots.map((l) => lotCard(l, tail(l))).join("")}</div>` : `<div class="a-note">Nothing's up just now. ${c ? "Put something up yourself, or look in again soon." : "Look in again soon."}</div>`)
-      + (sold.length ? `<h3>Lately sold</h3><div class="a-note">${sold.map((s) => `${escapeHtml(s.what)}, ${escapeHtml(s.seller)} to ${escapeHtml(s.buyer)}, ${coins(s.price)}`).join("<br>")}</div>` : "");
+      + (sold.length ? `<h3>Lately sold</h3><div class="a-note">${sold.map((s) => `${escapeHtml(s.what)}, ${escapeHtml(s.seller)} to ${escapeHtml(s.buyer)}, ${sumOf(s.price, s.gems)}`).join("<br>")}</div>` : "");
   }
   function minePage(mine, winning, out) {
-    const down = (l) => (l.bids ? `<span class="a-bid"><span class="a-how">You'd get ${coins(l.top - houseFee(l.top))} after the fee</span></span>` : `<span class="a-bid"><span class="a-how">No bids yet</span><button class="g-use" data-down="${Number(l.id)}" aria-disabled="${out}" aria-label="Take the ${escapeHtml(l.what)} down">Take it down</button></span>`);
+    const down = (l) => (l.bids ? `<span class="a-bid"><span class="a-how">You'd get ${sumOf(l.top - houseFee(l.top), l.gems)} after the fee</span></span>` : `<span class="a-bid"><span class="a-how">No bids yet</span><button class="g-use" data-down="${Number(l.id)}" aria-disabled="${out}" aria-label="Take the ${escapeHtml(l.what)} down">Take it down</button></span>`);
     return `<h3>You're selling</h3>${mine.length ? `<div class="g-grid">${mine.map((l) => lotCard(l, down(l))).join("")}</div>` : `<div class="a-note">Nothing up at the moment.</div>`}
       <h3>You have the top bid on</h3>${winning.length ? `<div class="g-grid">${winning.map((l) => lotCard(l, "")).join("")}</div>` : `<div class="a-note">Nothing just now.</div>`}`;
   }
   function sellPage(has, out) {
-    if (!has.length) return `<div class="a-note">There's nothing in the inventory to sell. Harry, Gwen and Larry all sell things that can be auctioned, and so can anything your AI makes.</div>`;
-    const it = has.find((h) => h.id === auctionPick), f = auctionForm;
-    const pick = has.map((h) => `<button class="g-item${h.id === auctionPick ? " on" : ""}" id="pick${Number(h.id)}" ${rarOf(h)} data-pick="${Number(h.id)}" aria-pressed="${h.id === auctionPick}">${drinkIcon(h)}<span class="g-what"><b>${escapeHtml(h.name)}${h.qty > 1 ? ` (${fmt(h.qty)})` : ""}</b><span>${h.worth ? `Worth about ${coins(h.worth)}${h.qty > 1 ? " each" : ""}` : "One of a kind"}</span></span></button>`).join("");
+    if (!has.length) return `<div class="a-note">There's nothing in the inventory to sell. Harry, Gwen and Larry all sell things that can be auctioned, and so can anything your AI makes, and land and houses from the Construction Company.</div>`;
+    const it = has.find((h) => String(h.id) === auctionPick), f = auctionForm;
+    const pick = has.map((h) => `<button class="g-item${String(h.id) === auctionPick ? " on" : ""}" id="pick${escapeHtml(h.id)}" ${rarOf(h)} data-pick="${escapeHtml(h.id)}" aria-pressed="${String(h.id) === auctionPick}">${drinkIcon(h.house ? { ...h, icon: h.house } : h)}<span class="g-what"><b>${escapeHtml(h.name)}${h.qty > 1 ? ` (${fmt(h.qty)})` : ""}</b><span>${h.worth ? `Worth about ${sumOf(h.worth, sellsForGems(h))}${h.qty > 1 ? " each" : ""}` : "One of a kind"}</span></span></button>`).join("");
     const form = !it ? "" : `<div class="a-form">
       ${it.qty > 1 ? `<div class="a-row"><label for="a-qty">How many</label><input id="a-qty" type="number" inputmode="numeric" min="1" max="${Number(it.qty)}" step="1" value="${Number(f.qty) || 1}"><span>of ${fmt(it.qty)}</span></div>` : ""}
-      <div class="a-row"><label for="a-start">Bidding starts at</label><input id="a-start" type="number" inputmode="numeric" min="2" step="1" value="${Number(f.start) || ""}"><span>coins</span></div>
+      <div class="a-row"><label for="a-start">Bidding starts at</label><input id="a-start" type="number" inputmode="numeric" min="2" step="1" value="${Number(f.start) || ""}"><span>${f.gems ? "gems" : "coins"}</span></div>
       <div class="a-row"><label for="a-long">Up for</label><input id="a-long" type="number" inputmode="numeric" min="1" step="1" value="${Number(f.long) || ""}"><select id="a-unit" aria-label="Minutes, hours or days">${UNITS.map(([u, w]) => `<option value="${u}"${u === Number(f.unit) ? " selected" : ""}>${w}</option>`).join("")}</select>
         <span class="a-chips">${CHIPS.map(([n, u, w]) => `<button data-long="${n}" data-unit="${u}" aria-pressed="false">${w}</button>`).join("")}</span></div>
       <div class="a-sum"></div>
@@ -3413,10 +3977,10 @@
     if (!sum) return;
     const secs = Number(f.long) * Number(f.unit), start = Number(f.start);
     auctionEl.querySelectorAll("[data-long]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.long) * Number(b.dataset.unit) === secs)));
-    const it = ((activeSheet && activeSheet.auction && activeSheet.auction.to_sell) || []).find((h) => h.id === auctionPick);
+    const it = ((activeSheet && activeSheet.auction && activeSheet.auction.to_sell) || []).find((h) => String(h.id) === auctionPick);
     const when = secs >= 60 && secs <= 7 * 86400 ? `It's up until ${new Date(Date.now() + secs * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.` : "It can be up for anything from 1 minute to 7 days.";
-    const fee = start >= 2 ? ` If it sells for ${coins(start)}, the house keeps ${fmt(houseFee(start))} (${(house && house.fee_percent) || 15}%) and you get ${fmt(start - houseFee(start))}. No sale, no fee.` : " Bidding has to start at 2 coins or more.";
-    sum.textContent = when + fee + (it && !it.worth ? " It's one of a kind, so only other players will bid on it." : "");
+    const fee = start >= 2 ? ` If it sells for ${sumOf(start, f.gems)}, the house keeps ${fmt(houseFee(start))} (${(house && house.fee_percent) || 15}%) and you get ${fmt(start - houseFee(start))}. No sale, no fee.` : ` Bidding has to start at 2 ${f.gems ? "gems" : "coins"} or more.`;
+    sum.textContent = when + fee + (it && !it.worth ? " It's one of a kind, so only other players will bid on it." : "") + (it && it.land !== undefined ? (it.house ? " Houses are bought with gems, so they're sold for gems. The land goes with it, furniture and all. Take your things out of the safe and the chest first." : " Land is bought with gems, so it's sold for gems. The buyer can build on it.") : "");
   }
   function auctionSays(text, how) {
     const foot = auctionEl.querySelector(".g-foot");
@@ -3427,7 +3991,7 @@
     if (!who || menuBusy) return false;
     if (off) {
       const bar = (activeSheet && activeSheet.id === who.id && activeSheet.bar) || {};
-      auctionSays(bar.passed_out ? `${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.` : `${who.name} doesn't have enough coins for that.`, "no");
+      auctionSays(bar.passed_out ? `${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.` : `${who.name} doesn't have enough ${off === "gems" ? "gems" : "coins"} for that.`, "no");
       return false;
     }
     const got = await atTheShop(who, "auction", body, auctionEl, auctionSays);
@@ -3449,9 +4013,9 @@
     const off = b.getAttribute("aria-disabled") === "true", d = b.dataset;
     if (d.atab) { auctionTab = d.atab; paintAuction(); }
     else if (d.pick) {
-      auctionPick = Number(d.pick);
-      const it = ((activeSheet.auction && activeSheet.auction.to_sell) || []).find((h) => h.id === auctionPick);
-      auctionForm = { ...auctionForm, qty: 1, start: it ? firstPrice(it) : "" };
+      auctionPick = d.pick;
+      const it = ((activeSheet.auction && activeSheet.auction.to_sell) || []).find((h) => String(h.id) === auctionPick);
+      auctionForm = { ...auctionForm, qty: 1, start: it ? firstPrice(it) : "", gems: !!it && sellsForGems(it) };
       paintAuction();
       auctionEl.querySelector(".a-form")?.scrollIntoView({ block: "nearest" });
     } else if (d.long) {
@@ -3460,15 +4024,16 @@
       auctionEl.querySelector("#a-unit").value = d.unit;
       sellSum();
     } else if (d.bid) {
+      const lot = ((house && house.lots) || []).find((l) => String(l.id) === d.bid);
       const amount = Number(auctionEl.querySelector(`#bid${d.bid}`).value);
-      if (!(amount > 0) || amount % 1) { auctionSays("Say how many coins to bid.", "no"); return; }
-      if (await doAuction({ do: "bid", item: d.bid, amount }, off)) delete bidsTyped[d.bid];
+      if (!(amount > 0) || amount % 1) { auctionSays(`Say how many ${lot && lot.gems ? "gems" : "coins"} to bid.`, "no"); return; }
+      if (await doAuction({ do: "bid", item: d.bid, amount }, off && (lot && lot.gems ? "gems" : "coins"))) delete bidsTyped[d.bid];
     } else if (d.down) doAuction({ do: "cancel", item: d.down }, off);
     else if (b.id === "a-go") {
       const f = auctionForm, secs = Math.round(Number(f.long) * Number(f.unit)), start = Number(f.start), qty = Number(f.qty) || 1;
-      if (!(start >= 2) || start % 1) { auctionSays("Bidding has to start at 2 coins or more.", "no"); return; }
+      if (!(start >= 2) || start % 1) { auctionSays(`Bidding has to start at 2 ${f.gems ? "gems" : "coins"} or more.`, "no"); return; }
       if (!(secs >= 60 && secs <= 7 * 86400)) { auctionSays("It can be up for anything from 1 minute to 7 days.", "no"); return; }
-      if (await doAuction({ do: "list", item: String(auctionPick), qty, start, secs }, off)) { auctionPick = 0; auctionTab = "mine"; paintAuction(); }
+      if (await doAuction({ do: "list", item: auctionPick, qty, start, secs, currency: f.gems ? "gems" : "coins" }, off)) { auctionPick = ""; auctionTab = "mine"; paintAuction(); }
     }
   });
   auctionEl.addEventListener("keydown", (e) => {
@@ -3478,6 +4043,781 @@
     if (e.key === "Escape" && auctionEl.classList.contains("open")) { e.stopPropagation(); closeAuction(); }
   }, true);
   window.__wbOpenAuction = () => openAuction({});
+
+  // ── The Construction Company: Foreman Walt's board ──
+  // Three pages: the land for sale, on a little map of the country round the town; the houses, to be
+  // put on a lot of theirs in whatever colours they like; and what's theirs already. It's opened on
+  // the counter, by the sign on a lot, asked for in the talk window, or by the character's AI
+  // (SHOW_LAND).
+  let ground = null, landAt = 0, landTypedAt = 0, landTab = "land", landSpot = "", landLot = -1, landSize = "", landTimer = 0, landSure = "";
+  let homeForm = { lot: "", plan: 0, wall: 0, roof: 0, name: "" };
+  const landAskedSeen = {}, homePictures = {};
+  function landAsked(id, at) {
+    if (!at || landAskedSeen[id] === at) return;
+    landAskedSeen[id] = at;
+    if (Date.now() - landTypedAt < 45000) { landTypedAt = 0; return; }
+    openLand({});
+  }
+  const gemsOf = (n) => `${fmt(n)} gem${Number(n) === 1 ? "" : "s"}`;
+  const spotKey = (o) => `${Number(o.col)},${Number(o.row)}`;
+  const myLand = () => { const who = menuBuyer(); return (who && activeSheet && activeSheet.id === who.id && activeSheet.land && activeSheet.land.owned) || []; };
+  function buildOn(code) {
+    const own = myLand().find((o) => String(o.code) === String(code));
+    const h = own && own.house;
+    homeForm = { lot: own ? String(own.code) : "", plan: h ? h.plan : homeForm.plan, wall: h ? h.wall : homeForm.wall, roof: h ? h.roof : homeForm.roof, name: h ? h.name : "" };
+    landTab = "build";
+    landSure = "";
+  }
+  async function openLand(ask) {
+    const code = ask && typeof ask.code === "number" && ask.code >= 0 ? ask.code : null;
+    const mine = code !== null && myLand().find((o) => o.code === code);
+    if (code !== null) { landTab = "land"; landSpot = ""; landSize = ""; landLot = code; }
+    if (mine) landTab = "mine";
+    else if (ask && ask.build) { const bare = myLand().find((o) => !o.house && !o.up); if (bare) buildOn(bare.code); landTab = "build"; }
+    else if (!landEl.classList.contains("open") && code === null) landTab = "land";
+    if (code === null && !landEl.classList.contains("open")) { landSpot = ""; landLot = -1; }
+    if (landEl.classList.contains("open")) { if (code !== null) landSpot = spotOf(code); paintLand(true); return; }
+    closeBarMenu();
+    closeGunShop();
+    closeCars();
+    closeGrocer();
+    closeStorage();
+    closePets();
+    closeAuction();
+    closeHome();
+    closeBank();
+    closeCasino();
+    const who = menuBuyer();
+    landEl.innerHTML = `<div class="g-board" role="dialog" aria-modal="true" aria-label="The Construction Company"><button class="g-close" aria-label="Close Walt's board">&times;</button>
+      <div class="g-head"><b>CONSTRUCTION COMPANY</b><span id="l-purse">Open land and houses, for gems</span></div>
+      <div class="l-tabs" role="tablist"></div>
+      <div class="g-list" tabindex="0">One moment...</div>
+      <div class="g-foot" role="status"></div></div>`;
+    landEl.classList.add("open");
+    landAt = Date.now();
+    landEl.querySelector(".g-close").addEventListener("click", closeLand);
+    landEl.querySelector(".g-close").focus();
+    landEl.querySelector(".g-foot").textContent = who
+      ? "Land and houses are paid for in gems, and sell for gems at the Auction House, which keeps 15%."
+      : active && !watching
+        ? `Only the browser ${active.name} was made in can buy for them.`
+        : "To buy land, play as a character first.";
+    landTimer = setInterval(() => { if (!menuBusy) loadLand(); }, 5000);
+    if (!landWays) fetch(`${apiBase}/api/ways`).then((r) => (r.ok ? r.json() : null)).then((w) => { if (w) { landWays = w; paintLand(true); } }).catch(() => {});
+    await loadLand(code);
+  }
+  const spotOf = (code) => { const l = ((ground && ground.lots) || []).find((x) => x.code === code); return l ? spotKey(l) : ""; };
+  let landLoads = 0;
+  async function loadLand(code) {
+    const n = ++landLoads;
+    try {
+      const who = menuBuyer();
+      const res = await fetch(`${apiBase}/api/worlds/${encodeURIComponent(who ? active.world : townOf(onScreen()))}/land${who ? `?for=${encodeURIComponent(who.id)}` : ""}`);
+      if (!res.ok) throw new Error("no board");
+      const got = await res.json();
+      if (n !== landLoads) return;
+      ground = got;
+      if (typeof code === "number") landSpot = spotOf(code);
+      paintLand();
+    } catch {
+      const list = landEl.querySelector(".g-list");
+      if (list && !list.__html) list.textContent = "Can't make out the board just now. Try again in a moment.";
+    }
+  }
+  function paintLand(anew) {
+    if (!landEl.classList.contains("open") || !ground) return;
+    const who = menuBuyer();
+    const c = who && activeSheet && activeSheet.id === who.id ? activeSheet : null;
+    const gold = Number((c && c.gold) || 0), gems = Number((c && c.gems) || 0), out = !!(c && c.bar && c.bar.passed_out);
+    const own = myLand();
+    if (!c && landTab === "mine") landTab = "land";
+    if (c) landEl.querySelector("#l-purse").textContent = `${c.name} has ${gemsOf(gems)} and ${coins(gold)}`;
+    const open = (ground.lots || []).filter((l) => l.state === "sale");
+    const tabs = [["land", `Land for sale (${open.length})`], ["build", "Houses"], ...(c ? [["mine", `Yours (${own.length})`]] : [])];
+    const tabsHtml = tabs.map(([k, w]) => `<button role="tab" data-ltab="${k}" aria-selected="${landTab === k}">${w}</button>`).join("");
+    const tabsEl = landEl.querySelector(".l-tabs");
+    if (tabsEl.__html !== tabsHtml) {
+      const at = tabsEl.contains(document.activeElement) ? document.activeElement.dataset.ltab : null;
+      tabsEl.innerHTML = tabsEl.__html = tabsHtml;
+      if (at) tabsEl.querySelector(`[data-ltab="${at}"]`)?.focus();
+    }
+    if (landTab === "build" && !own.some((o) => String(o.code) === homeForm.lot && !o.up)) {
+      const o = own.find((x) => !x.up && !x.house);
+      homeForm.lot = o ? String(o.code) : "";
+    }
+    const list = landEl.querySelector(".g-list");
+    const now = Date.now() / 1000;
+    const key = JSON.stringify([landTab, !!c, gold, gems, out, landSpot, landSize, c && c.at && c.at.world, landSure, homeForm.lot, homeForm.plan, homeForm.wall, homeForm.roof, ground.lots.map((l) => [l.code, l.state, l.house, l.owner]), own.map((o) => [o.code, o.up, o.locked, o.house && [o.house.name, o.house.building && o.house.ready > now]])]);
+    if (!anew && list.__html === key) return;
+    list.__html = key;
+    const focus = list.contains(document.activeElement) ? document.activeElement.id : "", top = list.scrollTop, was = list.querySelector(".l-world"), side = was ? [was.scrollLeft, was.scrollTop] : null;
+    landEl.querySelector(".g-board").classList.toggle("wide", landTab === "land");
+    list.innerHTML = landTab === "build" ? housesPage(c, own, gems, out) : landTab === "mine" ? ownPage(own, now, out) : landPage(c, gems, out);
+    list.scrollTop = top;
+    if (focus) (document.getElementById(focus) || landEl.querySelector(".g-close")).focus({ preventScroll: true });
+    if (landTab === "build") homePicture();
+    if (landTab !== "land") return;
+    const world = list.querySelector(".l-world");
+    if (world && side) [world.scrollLeft, world.scrollTop] = side;
+    markLot();
+    // (Those with land for sale first; one that's close to is looked at afresh.)
+    if (landSpot) wantPic(areaId(ground.areas.find((a) => spotKey(a) === landSpot) || {}), 8000);
+    else for (const a of [...ground.areas].sort((p, q) => Number(!ground.lots.some((l) => spotKey(l) === spotKey(p))) - Number(!ground.lots.some((l) => spotKey(l) === spotKey(q))))) wantPic(areaId(a), 600000);
+  }
+  // The map: first the whole country, every area in its place with its roads and the lots marked
+  // where they are; then, clicked, one area close to, with each lot as big as it is on the ground.
+  const LAND_W = 240, LAND_H = 150, LAND_GAP = 40;
+  const LAND_STATES = { sale: ["For sale", "#8df07f"], yours: ["Yours", "#ffce3a"], auction: ["Up for auction", "#f09bff"], sold: ["Sold", "#ff9a7d"] };
+  const landTown = () => { const who = menuBuyer(); return who ? active.world : townOf(onScreen()); };
+  const areaId = (a) => (a.slug ? `${landTown().slice(0, 48 - 2 - a.slug.length)}__${a.slug}` : landTown());
+  const fitsSize = (l) => !landSize || l.large === (landSize === "large");
+  // The pictures of the areas, kept while the board's open. Loaded a few at a time.
+  const areaPics = {}, picQueue = [];
+  let picsGoing = 0, landWays = null;
+  function wantPic(id, age) {
+    const has = areaPics[id];
+    if (has && (has.busy || Date.now() - has.at < age)) return;
+    areaPics[id] = { url: has ? has.url : "", at: Date.now(), busy: true };
+    picQueue.push(id);
+    while (picsGoing < (STANDALONE ? 1 : 6) && picQueue.length) nextPic();
+  }
+  async function nextPic() {
+    const id = picQueue.shift(), pic = areaPics[id];
+    if (!pic) return;
+    picsGoing += 1;
+    try {
+      if (STANDALONE) pic.url = (window.__wbLocalMap && (await window.__wbLocalMap(id))) || "";
+      else {
+        const res = await fetch(`${apiBase}/api/worlds/${encodeURIComponent(id)}/map.png`);
+        if (!res.ok) throw new Error("no picture");
+        const old = pic.url;
+        pic.url = URL.createObjectURL(await res.blob());
+        if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+      }
+    } catch { pic.at = 0; }
+    pic.busy = false;
+    picsGoing -= 1;
+    if (landEl.classList.contains("open")) for (const im of landEl.querySelectorAll("[data-pic]")) if (im.dataset.pic === id && pic.url) im.setAttribute("href", pic.url);
+    if (picQueue.length && landEl.classList.contains("open")) nextPic(); else picQueue.length = 0;
+  }
+  function forgetPics() {
+    for (const id of Object.keys(areaPics)) { if (/^blob:/.test(areaPics[id].url)) URL.revokeObjectURL(areaPics[id].url); delete areaPics[id]; }
+  }
+  const areaImage = (a, x, y) => { const id = areaId(a); return `<image data-pic="${escapeHtml(id)}" x="${x}" y="${y}" width="${LAND_W}" height="${LAND_H}" ${areaPics[id] && areaPics[id].url ? `href="${escapeHtml(areaPics[id].url)}"` : ""}/>`; };
+  const theyAreIn = (a, c) => !!(c && c.at && c.at.world === areaId(a));
+  function landPage(c, gems, out) {
+    const at = {};
+    for (const l of ground.lots) (at[spotKey(l)] = at[spotKey(l)] || []).push(l);
+    const here = landSpot && ground.areas.find((a) => spotKey(a) === landSpot);
+    const keys = `<span class="l-keys">${Object.values(LAND_STATES).map(([w, col]) => `<span><i style="background:${col}"></i>${w}</span>`).join("")}</span>`;
+    const sizes = `<span class="l-chips" role="group" aria-label="Which lots to show">${[["", "Any size"], ["large", "Large lots"], ["small", "Small lots"]].map(([k, w]) => `<button id="size${k}" data-size="${k}" aria-pressed="${landSize === k}">${w}</button>`).join("")}</span>`;
+    return here ? areaPage(here, at, c, gems, out, sizes, keys) : countryPage(at, c, sizes, keys);
+  }
+  function countryPage(at, c, sizes, keys) {
+    const ox = (col) => col * (LAND_W + LAND_GAP), oy = (row) => row * (LAND_H + LAND_GAP);
+    const n = Math.round(Math.sqrt(ground.areas.length)), wide = ox(n) - LAND_GAP, tall = oy(n) - LAND_GAP;
+    const spots = (landWays && landWays.spots) || [], round = (key, fill, line) => {
+      const of = spots.filter((s) => s[key]);
+      if (!of.length) return "";
+      const cols = of.map((s) => s.col), rows = of.map((s) => s.row), x = ox(Math.min(...cols)) - 10, y = oy(Math.min(...rows)) - 33;
+      return `<rect x="${x}" y="${y}" width="${ox(Math.max(...cols)) + LAND_W + 10 - x}" height="${oy(Math.max(...rows)) + LAND_H + 8 - y}" rx="6" fill="${fill}" stroke="${line}" stroke-width="2"/>`;
+    };
+    // (The sea along the foot of it, up to where it comes in on the coast.)
+    const coast = spots.filter((s) => s.sea).sort((p, q) => p.col - q.col);
+    const sea = coast.length ? `<path fill="#20527a" d="M -2000 ${oy(coast[0].row) + coast[0].sea[0]} ${coast.map((s) => `L ${ox(s.col)} ${oy(s.row) + s.sea[0]} L ${ox(s.col) + LAND_W} ${oy(s.row) + s.sea[1]}`).join(" ")} L ${wide + 2000} ${oy(coast[coast.length - 1].row) + coast[coast.length - 1].sea[1]} V ${tall + 400} H -2000 Z"/>` : "";
+    const roads = ((landWays && landWays.ways) || []).map((w) => {
+      const [ac, ar] = w.a, d = w.east_west ? `M ${ox(ac) + LAND_W - 1} ${oy(ar) + w.along + 1} h ${LAND_GAP + 2}` : `M ${ox(ac) + w.along + 1} ${oy(ar) + LAND_H - 1} v ${LAND_GAP + 2}`;
+      return `<path d="${d}" stroke="#15161a" stroke-width="5"/><path d="${d}" stroke="${w.road ? "#6a6a70" : "#c9b083"}" stroke-width="3.4"/>`;
+    }).join("");
+    const areas = ground.areas.map((a) => {
+      const x = ox(a.col), y = oy(a.row), lots = (at[spotKey(a)] || []).filter(fitsSize), sale = lots.filter((l) => l.state === "sale").length;
+      const said = !at[spotKey(a)] ? "Not for sale" : sale ? `${sale} for sale` : landSize ? `No ${landSize} lots` : "All sold";
+      const wide = said.length * 13.5 + 20, mine = theyAreIn(a, c);
+      return `<g class="l-area${sale ? "" : " none"}${mine ? " me" : ""}" id="ar${a.col}-${a.row}" data-spot="${spotKey(a)}" role="button" tabindex="0" aria-label="${escapeHtml(a.name)}: ${said}${a.far ? `, ${escapeHtml(a.far)} from town` : ""}${mine ? `. ${escapeHtml(c.name)} is here` : ""}">
+        <title>${escapeHtml(a.name)}: ${said}. ${escapeHtml(a.about[0].toUpperCase() + a.about.slice(1))}${a.far ? `, ${escapeHtml(a.far)} from town` : ""}.</title>
+        <rect x="${x}" y="${y}" width="${LAND_W}" height="${LAND_H}" fill="#3d5f3c"/>${areaImage(a, x, y)}<rect class="l-dim" x="${x}" y="${y}" width="${LAND_W}" height="${LAND_H}"/>
+        ${lots.map((l) => { const [x0, y0, x1, y1] = l.rect, w = x1 - x0 + 1, h = y1 - y0 + 1; return `<rect x="${x + x0 - 1.5}" y="${y + y0 - 1.5}" width="${w + 3}" height="${h + 3}" rx="2" fill="${LAND_STATES[l.state][1]}" stroke="#10202f" stroke-width="2.4"/>`; }).join("")}
+        <rect class="l-frame" x="${x}" y="${y}" width="${LAND_W}" height="${LAND_H}" rx="2"/>
+        <text class="l-name" x="${x + 2}" y="${y - 7}">${escapeHtml(a.name)}</text>
+        ${at[spotKey(a)] ? `<rect class="l-pill" x="${x + LAND_W - wide - 5}" y="${y + LAND_H - 36}" width="${wide}" height="31" rx="15"/><text class="l-said" x="${x + LAND_W - wide / 2 - 5}" y="${y + LAND_H - 12}" text-anchor="middle">${said}</text>` : ""}
+        ${mine ? `<circle cx="${x + 17}" cy="${y + LAND_H - 18}" r="8" fill="#ffffff" stroke="#c0322b" stroke-width="5"/><text class="l-said" x="${x + 32}" y="${y + LAND_H - 11}" style="fill:#fff;paint-order:stroke;stroke:#10202f;stroke-width:5px">${escapeHtml(c.name)}</text>` : ""}</g>`;
+    }).join("");
+    return `<div class="l-bar">${sizes}<span class="l-tip">Click an area to look closer. The dark ones have no land for sale.</span>${keys}</div>
+      <div class="l-world"><svg viewBox="-16 -40 ${wide + 32} ${tall + 56}" role="group" aria-label="The whole country, with the land for sale">${sea}${round("forest", "#16301f", "#6fae7c")}${round("resort", "#22344d", "#a9cdf2")}<g fill="none">${roads}</g>${areas}</svg></div>`;
+  }
+  function areaPage(a, at, c, gems, out, sizes, keys) {
+    const all = at[spotKey(a)] || [], lots = all.filter(fitsSize);
+    const plots = lots.map((l) => {
+      const [x0, y0, x1, y1] = l.rect, w = x1 - x0 + 1, h = y1 - y0 + 1, col = LAND_STATES[l.state][1];
+      return `<g class="l-lot" id="lot${Number(l.code)}" data-lot="${Number(l.code)}" role="button" tabindex="0" aria-label="Lot ${Number(l.n)}, ${l.large ? "large" : "small"}, ${l.state === "sale" ? gemsOf(l.gems) : LAND_STATES[l.state][0]}">
+        <rect class="l-plot" x="${x0}" y="${y0}" width="${w}" height="${h}" rx="1" stroke="${col}" fill="${col}"/>
+        <rect x="${x0 + w / 2 - 8.5}" y="${y0 - 8}" width="17" height="7.4" rx="2" fill="#10202f"/><text x="${x0 + w / 2}" y="${y0 - 2.4}" text-anchor="middle" fill="${col}">Lot ${Number(l.n)}</text></g>`;
+    }).join("");
+    const ways = (landWays && landWays.ways) || [];
+    const next = (a.next || []).map((n) => {
+      const link = ways.find((w) => [w.a, w.b].every(([p, q]) => (p === a.col && q === a.row) || (p === n.col && q === n.row)));
+      const along = link ? link.along + 1 : 0, up = n.way === "north" || n.way === "south", len = n.name.length * 4.1 + 16;
+      const m = Math.min((up ? LAND_W : LAND_H) - len / 2, Math.max(len / 2, along || (up ? LAND_W : LAND_H) / 2));
+      const x = up ? m : n.way === "west" ? -7 : LAND_W + 7, y = up ? (n.way === "north" ? -7 : LAND_H + 7) : m;
+      const said = { north: `\u2191 ${n.name}`, south: `\u2193 ${n.name}`, west: `\u2191 ${n.name}`, east: `\u2191 ${n.name}` }[n.way];
+      return `<g class="l-next" id="nx${n.way}" data-spot="${spotKey(n)}" role="button" tabindex="0" aria-label="${escapeHtml(n.name)}, to the ${n.way}" transform="translate(${x} ${y})${up ? "" : ` rotate(${n.way === "west" ? -90 : 90})`}"><title>${escapeHtml(n.name)}, to the ${n.way} by ${n.road ? "road" : "trail"}</title><rect x="${-len / 2}" y="-5.5" width="${len}" height="11" rx="3"/><text y="2.6" text-anchor="middle">${escapeHtml(said)}</text></g>`;
+    }).join("");
+    const cards = lots.map((l) => {
+      const does = l.state === "sale"
+        ? `<span class="l-does"><span class="g-price">${ICON_GEM(16)}${fmt(l.gems)}</span>${c ? `<button class="g-use g-sell" id="buy${Number(l.code)}" data-buy="${Number(l.code)}" aria-disabled="${out || l.gems > gems}" aria-label="Buy ${escapeHtml(l.address)} for ${gemsOf(l.gems)}">Buy</button>` : ""}</span>`
+        : `<span class="l-does">${l.state === "yours" ? `<button class="g-use" id="own${Number(l.code)}" data-ltab="mine">See yours</button>` : l.state === "auction" ? `<button class="g-use" id="see${Number(l.code)}" data-bids="1">See the bids</button>` : ""}</span>`;
+      const state = l.state === "sold" ? `Sold to ${escapeHtml(l.owner)}` : LAND_STATES[l.state][0];
+      return `<div class="g-item l-card" data-lot="${Number(l.code)}" style="border-left-color:${LAND_STATES[l.state][1]}"><span class="g-what"><b>Lot ${Number(l.n)} <small style="color:${LAND_STATES[l.state][1]}">${state}</small></b><span>${l.large ? "Large" : "Small"}, ${escapeHtml(l.size)} steps · ${l.large ? "any house fits" : "takes a cabin, cottage or farmhouse"}</span>${a.town ? "" : `<span>${escapeHtml(l.far[0].toUpperCase() + l.far.slice(1))} from town</span>`}${l.house ? `<span>${escapeHtml(l.house)} stands on it</span>` : ""}</span>${does}</div>`;
+    }).join("");
+    const n = Math.round(Math.sqrt(ground.areas.length));
+    const mini = ground.areas.map((o) => { const sale = (at[spotKey(o)] || []).some((l) => l.state === "sale"), on = spotKey(o) === landSpot; return `<rect data-spot="${spotKey(o)}" x="${o.col * 12}" y="${o.row * 8}" width="11" height="7" rx="1" fill="${on ? "#ffce3a" : o.town ? "#e7d3a0" : sale ? "#6fae63" : "#33505f"}"${on ? ' stroke="#fff"' : ""}><title>${escapeHtml(o.name)}</title></rect>`; }).join("");
+    const none = !all.length ? "Walt sells no land here: he only sells open ground with nothing on it, well away from the Nephilim." : !lots.length ? `There are no ${landSize} lots here.` : "";
+    return `<div class="l-bar"><button class="g-use l-back" id="l-back" data-spot="">\u2190 Whole map</button>${sizes}${keys}</div>
+      <div class="l-close"><div><svg class="l-big" viewBox="-14 -14 ${LAND_W + 28} ${LAND_H + 28}" role="group" aria-label="${escapeHtml(a.name)} from above"><rect width="${LAND_W}" height="${LAND_H}" fill="#3d5f3c"/>${areaImage(a, 0, 0)}<rect width="${LAND_W}" height="${LAND_H}" fill="none" stroke="#10202f"/>${plots}${next}</svg></div>
+      <div class="l-side"><div class="l-where"><svg viewBox="-1 -1 ${n * 12 + 1} ${n * 8 + 1}" role="img" aria-label="Where ${escapeHtml(a.name)} is on the whole map">${mini}</svg><div><h3>${escapeHtml(a.name)}</h3><div class="l-note">${escapeHtml(a.about[0].toUpperCase() + a.about.slice(1))}.${a.far ? ` ${escapeHtml(a.far[0].toUpperCase() + a.far.slice(1))} from town.` : ""}${theyAreIn(a, c) ? ` <b>${escapeHtml(c.name)} is here.</b>` : ""}</div></div></div>
+      ${none ? `<div class="l-note">${none}</div>` : ""}<div class="l-lots">${cards}</div></div></div>`;
+  }
+  // Shows which lot's picked, on the picture and in the list.
+  function markLot(bring) {
+    landEl.querySelectorAll("[data-lot]").forEach((el) => {
+      const on = Number(el.dataset.lot) === landLot;
+      el.classList.toggle("on", on);
+      if (on && bring && el.classList.contains("l-card")) el.scrollIntoView({ block: "nearest" });
+    });
+  }
+  function housesPage(c, own, gems, out) {
+    const free = own.filter((o) => !o.up), at = free.find((o) => String(o.code) === homeForm.lot), f = homeForm;
+    const plans = ground.plans.map((p) => `<button class="g-item${p.id === f.plan ? " on" : ""}" id="plan${Number(p.id)}" data-plan="${Number(p.id)}" aria-pressed="${p.id === f.plan}"><img src="${escapeHtml(p.picture)}" alt=""><span class="g-what"><b>${escapeHtml(p.name)}</b><span>${escapeHtml(p.note)}</span><span>${p.large ? "Needs a large lot" : "Fits any lot"} · a safe, a chest for ${fmt(p.keeps)} things and a garage for ${p.garage === 1 ? "a car" : `${Number(p.garage)} cars`}</span></span><span class="g-price">${ICON_GEM(16)}${fmt(p.price)}</span></button>`).join("");
+    const plan = ground.plans[f.plan] || ground.plans[0];
+    const swatches = (of, kind, on) => of.map((w, i) => `<button class="l-swatch" id="${kind}${i}" data-${kind}="${i}" style="background:${escapeHtml(w.colour)}" aria-pressed="${i === on}" aria-label="${escapeHtml(w.name)}" title="${escapeHtml(w.name)}"></button>`).join("");
+    const lots = free.map((o) => `<button id="on${Number(o.code)}" data-on="${Number(o.code)}" aria-pressed="${String(o.code) === f.lot}">${escapeHtml(o.what)}</button>`).join("");
+    const busy = at && at.house && at.house.building && at.house.ready > Date.now() / 1000;
+    const why = !c ? "To build, play as a character first." : !free.length ? "Buy a lot of land first: then the house goes on it." : !at ? "Pick which lot it goes on." : plan.large && !at.large ? `A ${plan.name} needs a large lot.` : busy ? "The crew is still busy there." : plan.price > gems ? `A ${plan.name} is ${gemsOf(plan.price)}, and ${c.name} has ${fmt(gems)}.` : "";
+    const over = at && at.house;
+    const go = over && !why ? (landSure === "build" ? `Yes, pull ${escapeHtml(over.name)} down` : `Replace ${escapeHtml(over.name)}`) : `Build it for ${gemsOf(plan.price)}`;
+    return `<h3>Which house?</h3><div class="g-grid">${plans}</div>
+      <div class="l-build"><img id="l-look" src="${escapeHtml(plan.picture)}" alt="What it will look like"><div class="l-rows">
+        ${free.length ? `<div class="l-row"><span class="l-label">On</span><span class="l-chips">${lots}</span></div>` : ""}
+        <div class="l-row"><span class="l-label">Walls</span><span class="l-chips">${swatches(ground.walls, "wall", f.wall)}</span></div>
+        <div class="l-row"><span class="l-label">Roof</span><span class="l-chips">${swatches(ground.roofs, "roof", f.roof)}</span></div>
+        <div class="l-row"><label for="l-name">Name</label><input id="l-name" maxlength="30" value="${escapeHtml(f.name)}" placeholder="${escapeHtml(c ? `${c.name}'s ${plan.name.split(" ").pop()}` : plan.name)}"></div>
+        <div class="l-note" style="margin:0">${why || (over ? `It takes the place of ${escapeHtml(over.name)}, and costs ${gemsOf(plan.price)}. There's nothing back for the old one, and cars in its garage go back to the dealership.` : "It takes about a minute to go up.")}</div>
+        <button class="l-go${landSure === "build" ? " sure" : ""}" id="l-go" aria-disabled="${!!why || out}">${go}</button></div></div>`;
+  }
+  function ownPage(own, now, out) {
+    if (!own.length) return `<div class="l-note">No land yet. Buy a lot, have Walt build on it, and it's all listed here.</div>`;
+    return `<div class="g-grid">${own.map((o) => {
+      const h = o.house, busy = h && h.building && h.ready > now;
+      const state = o.up ? "Up for auction" : busy ? "Going up now: it takes about a minute" : h ? `${h.plan_name}, ${o.locked ? "locked" : "unlocked"}` : "Nothing built on it yet";
+      return `<div class="g-item l-own"><img src="${escapeHtml(h ? h.picture : o.deed)}" alt=""><span class="g-what"><b>${escapeHtml(h ? h.name : o.address)}</b>${h ? `<span>${escapeHtml(o.address)}</span>` : ""}<span>${o.large ? "Large lot" : "Small lot"} · ${escapeHtml(state)}</span></span>
+        <span class="l-does"><button class="g-use" id="go${Number(o.code)}" data-go="${Number(o.code)}" aria-disabled="${out}">Go there</button>${h && !busy && !o.up ? `<button class="g-use" id="sf${Number(o.code)}" data-home="${Number(o.code)}">Safe, chest, garage</button>` : ""}${h && !busy ? `<button class="g-use" id="lk${Number(o.code)}" data-key="${o.locked ? "unlock" : "lock"}" data-of="${Number(o.code)}" aria-disabled="${out}" aria-label="${o.locked ? "Unlock" : "Lock"} ${escapeHtml(h.name)}">${o.locked ? "Unlock it" : "Lock it"}</button>` : ""}${o.up ? "" : `<button class="g-use" id="bo${Number(o.code)}" data-build="${Number(o.code)}">${h ? "Rebuild" : "Build on it"}</button><button class="g-use g-sell" id="au${Number(o.code)}" data-auction="${Number(o.code)}">Auction it</button>`}</span></div>`;
+    }).join("")}</div>`;
+  }
+  // The house as it'd look, in the colours picked.
+  async function homePicture() {
+    const { plan, wall, roof } = homeForm, key = `plan=${plan}&wall=${wall}&roof=${roof}`;
+    try {
+      homePictures[key] = homePictures[key] || (await (await fetch(`${apiBase}/api/land/house?${key}`)).json()).picture;
+    } catch { return; }
+    const img = landEl.querySelector("#l-look");
+    if (img && homePictures[key] && key === `plan=${homeForm.plan}&wall=${homeForm.wall}&roof=${homeForm.roof}`) img.src = homePictures[key];
+  }
+  function landSays(text, how) {
+    const foot = landEl.querySelector(".g-foot");
+    if (foot) { foot.className = `g-foot ${how || ""}`; foot.textContent = text; }
+  }
+  async function doLand(body, off, why, where) {
+    const who = menuBuyer();
+    if (!who || menuBusy) return false;
+    if (off) {
+      const bar = (activeSheet && activeSheet.id === who.id && activeSheet.bar) || {};
+      landSays(bar.passed_out ? `${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.` : why, "no");
+      return false;
+    }
+    const got = await atTheShop(who, where || "land", body, landEl, landSays);
+    await loadLand();
+    return !!got;
+  }
+  function closeLand() {
+    if (!landEl.classList.contains("open")) return;
+    landEl.classList.remove("open");
+    clearInterval(landTimer);
+    if (!STANDALONE) forgetPics();
+  }
+  landEl.addEventListener("input", (e) => { if (e.target.id === "l-name") homeForm.name = e.target.value; });
+  landEl.addEventListener("click", async (e) => {
+    if (Date.now() - landAt <= 400) return;
+    if (e.target === landEl) { closeLand(); return; }
+    const b = e.target.closest("button, [data-spot], [data-lot]");
+    if (!b) return;
+    const off = b.getAttribute("aria-disabled") === "true", d = b.dataset;
+    const sure = landSure;
+    landSure = "";
+    if (d.ltab) { landTab = d.ltab; paintLand(); }
+    else if (d.spot !== undefined) {
+      landSpot = d.spot;
+      landLot = -1;
+      paintLand();
+      landEl.querySelector(".g-list").scrollTop = 0;
+      if (b.id !== "l-back" && landSpot) landEl.querySelector("#l-back")?.focus({ preventScroll: true });
+    } else if (d.lot) { landLot = Number(d.lot); markLot(true); }
+    else if (d.size !== undefined) { landSize = d.size; paintLand(); }
+    else if (d.bids) openAuction({});
+    else if (d.buy) doLand({ do: "buy", lot: `#${d.buy}` }, off, `${active.name} doesn't have enough gems for that.`);
+    else if (d.plan) { homeForm.plan = Number(d.plan); paintLand(); }
+    else if (d.wall) { homeForm.wall = Number(d.wall); paintLand(); }
+    else if (d.roof) { homeForm.roof = Number(d.roof); paintLand(); }
+    else if (d.on) { buildOn(d.on); paintLand(); }
+    else if (d.build) { buildOn(d.build); paintLand(); landEl.querySelector(".g-list").scrollTop = 0; }
+    else if (d.go) { if (await doLand({ do: "visit", lot: `#${d.go}` }, off, "")) { const said = landEl.querySelector(".g-foot").textContent; closeLand(); toast(said); } }
+    else if (d.home) openHome("chest", `#${d.home}`);
+    else if (d.key) doLand({ do: d.key, house: `#${d.of}` }, off, "", "home");
+    else if (d.auction) openAuction({ sell: "", id: `land:#${d.auction}` });
+    else if (b.id === "l-go") {
+      const f = homeForm, own = myLand().find((o) => String(o.code) === f.lot), note = landEl.querySelector(".l-build .l-note");
+      if (!off && own && own.house && sure !== "build") { landSure = "build"; paintLand(); return; }
+      if (await doLand({ do: "build", lot: `#${f.lot}`, plan: f.plan, walls: f.wall, roof: f.roof, called: own && own.house && own.house.name === f.name.trim() ? "" : f.name.trim() }, off, note ? note.textContent : "")) homeForm.name = "";
+    }
+    if (sure && !landSure) paintLand();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && landEl.classList.contains("open")) { e.stopPropagation(); closeLand(); }
+  }, true);
+  // (The map's areas and lots are pressed from the keyboard as buttons are.)
+  landEl.addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target instanceof SVGElement && e.target.matches("[data-spot], [data-lot]")) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+  });
+  window.__wbOpenLand = (code) => openLand({ code: Number(code) });
+
+  // ── At home: the chest, the safe and the furniture ──
+  // In a house they've had built, along with its garage and the key to the front door. It's opened by
+  // clicking the safe, the chest or a bay of the garage in there (clicking
+  // the rest of the furniture just uses it), from "Yours" on Walt's board, by asking in the talk
+  // window, or by the character's AI (SHOW_HOME). What's in it is only ever shown to whoever's it is.
+  let homeAt = 0, homeTypedAt = 0, homeTab = "chest", homeCode = -1;
+  const homeAskedSeen = {}, homeTyped = {};
+  function homeAsked(id, at) {
+    if (!at || homeAskedSeen[id] === at) return;
+    homeAskedSeen[id] = at;
+    if (Date.now() - homeTypedAt < 45000) { homeTypedAt = 0; return; }
+    openHome("chest");
+  }
+  const atHome = () => { const who = menuBuyer(); return (who && activeSheet && activeSheet.id === who.id && activeSheet.home) || null; };
+  function openHome(tab, which) {
+    const h = atHome(), own = (h && h.houses) || [];
+    homeTab = ["chest", "safe", "garage", "do"].includes(tab) ? tab : "chest";
+    if (!carStock) fetch(`${apiBase}/api/cars`).then((r) => (r.ok ? r.json() : null)).then((g) => { if (g) { carStock = g.stock || []; paintHome(true); } }).catch(() => {});
+    const want = which && own.find((o) => `#${o.code}` === which || o.name === which);
+    const it = want || own.find((o) => o.inside) || own.find((o) => o.code === homeCode) || own[0];
+    homeCode = it ? it.code : -1;
+    if (homeEl.classList.contains("open")) { paintHome(true); return; }
+    closeBarMenu();
+    closeGunShop();
+    closeCars();
+    closeGrocer();
+    closeStorage();
+    closePets();
+    closeAuction();
+    closeLand();
+    closeBank();
+    closeCasino();
+    homeEl.innerHTML = `<div class="g-board" role="dialog" aria-modal="true" aria-label="At home"><button class="g-close" aria-label="Close">&times;</button>
+      <div class="g-head"><b id="h-name">AT HOME</b><span id="h-purse"></span></div>
+      <div class="l-tabs" role="tablist"></div>
+      <div class="g-list" tabindex="0"></div>
+      <div class="g-foot" role="status"></div></div>`;
+    homeEl.classList.add("open");
+    homeAt = Date.now();
+    homeEl.querySelector(".g-close").addEventListener("click", closeHome);
+    homeEl.querySelector(".g-close").focus();
+    const who = menuBuyer();
+    homeSays(!who ? "To use a house, play as a character first." : own.length ? `Only ${who.name} can open the safe and the chest. If they're out, they go home first.` : "");
+    paintHome(true);
+  }
+  function paintHome(anew) {
+    if (!homeEl.classList.contains("open")) return;
+    const h = atHome(), c = h && activeSheet, own = (h && h.houses) || [], here = h && h.here;
+    const it = own.find((o) => o.code === homeCode) || own[0];
+    if (!it) homeTab = "do";
+    const gold = Number((c && c.gold) || 0), gems = Number((c && c.gems) || 0), out = !!(c && c.bar && c.bar.passed_out);
+    homeEl.querySelector("#h-name").textContent = (homeTab === "do" && here && !(it && it.inside) ? here.name : it ? it.name : "At home").toUpperCase();
+    homeEl.querySelector("#h-purse").textContent = c ? `${c.name} has ${coins(gold)} and ${gemsOf(gems)}` : "";
+    const tabs = [...(it ? [["chest", `Storage (${it.used} of ${it.slots})`], ["safe", "Safe"], ["garage", `Garage (${it.cars.length} of ${it.garage})`]] : []), ["do", "Things to do"]];
+    const tabsHtml = tabs.map(([k, w]) => `<button role="tab" data-htab="${k}" aria-selected="${homeTab === k}">${w}</button>`).join("");
+    const tabsEl = homeEl.querySelector(".l-tabs");
+    if (tabsEl.__html !== tabsHtml) {
+      const at = tabsEl.contains(document.activeElement) ? document.activeElement.dataset.htab : null;
+      tabsEl.innerHTML = tabsEl.__html = tabsHtml;
+      if (at) tabsEl.querySelector(`[data-htab="${at}"]`)?.focus();
+    }
+    const list = homeEl.querySelector(".g-list");
+    const cars = (c && c.cars && c.cars.owned) || [];
+    const key = JSON.stringify([homeTab, homeCode, gold, gems, out, h, cars]);
+    if (!anew && list.__html === key) return;
+    list.__html = key;
+    const focus = list.contains(document.activeElement) ? document.activeElement.id : "", top = list.scrollTop;
+    const pick = own.length > 1 && homeTab !== "do" ? `<div class="l-chips h-pick" role="group" aria-label="Which house">${own.map((o) => `<button id="hh${Number(o.code)}" data-house="${Number(o.code)}" aria-pressed="${o.code === it.code}">${escapeHtml(o.name)}</button>`).join("")}</div>` : "";
+    list.innerHTML = pick + (it && (homeTab !== "do" || it.inside || !here) ? doorBar(it, out) : "") + (homeTab === "garage" ? garagePage(it, cars, out) : homeTab === "chest" ? chestPage(h, it, out) : homeTab === "safe" ? safePage(it, gold, gems, out) : doPage(c, h, it, out));
+    list.scrollTop = top;
+    if (focus) (document.getElementById(focus) || homeEl.querySelector(".g-close")).focus({ preventScroll: true });
+  }
+  function chestPage(h, it, out) {
+    const row = (t, what, word, off) => `<div class="g-item" ${rarOf(t)} title="${escapeHtml(t.description || "")}">${drinkIcon(t)}<span class="g-what"><b>${escapeHtml(t.name)}${t.qty > 1 ? ` (${fmt(t.qty)})` : ""}</b><span class="rl">${escapeHtml(t.rarity_label)}${t.in_use ? " · in use" : ""}</span></span>
+      <span class="g-does">${t.qty > 1 ? `<button class="g-use" id="${what}1-${Number(t.id)}" data-move="${what}" data-thing="${Number(t.id)}" data-qty="1" aria-disabled="${out || off}" aria-label="${word} one ${escapeHtml(t.name)}">${word} 1</button>` : ""}<button class="g-use g-sell" id="${what}-${Number(t.id)}" data-move="${what}" data-thing="${Number(t.id)}" aria-disabled="${out || off}" aria-label="${word} ${t.qty > 1 ? "all the" : "the"} ${escapeHtml(t.name)}">${word}${t.qty > 1 ? " all" : ""}</button></span></div>`;
+    const bag = h.carrying || [];
+    return `<div class="h-two"><section><h3>In the chest</h3><div class="g-grid">${it.things.map((t) => row(t, "fetch", "Take", false)).join("") || `<div class="l-note">Nothing yet. There's room for ${fmt(it.slots)} things.</div>`}</div></section>
+      <section><h3>Carrying</h3><div class="g-grid">${bag.map((t) => row(t, "store", "Store", false)).join("") || `<div class="l-note">Nothing in the inventory.</div>`}</div></section></div>`;
+  }
+  // The front door: locked, nobody else gets in or sees in.
+  function doorBar(it, out) {
+    return `<div class="h-door${it.locked ? " shut" : ""}"><span><b>${it.locked ? "Locked" : "Unlocked"}</b> ${it.locked ? "Only you can go in or look inside." : "Anybody can come in."}</span><button class="g-use g-sell" id="h-key" data-key="${it.locked ? "unlock" : "lock"}" aria-disabled="${out}">${it.locked ? "Unlock the door" : "Lock the door"}</button></div>`;
+  }
+  function garagePage(it, cars, out) {
+    const full = it.cars.length >= it.garage;
+    const row = (o, says, btn) => `<div class="g-item">${drinkIcon((carStock || []).find((g) => g.name === o.name))}<span class="g-what"><b>${escapeHtml(o.name)}</b><span>${says}</span></span><span class="g-does">${btn}</span></div>`;
+    const here = cars.filter((o) => it.cars.includes(o.name)), away = cars.filter((o) => !it.cars.includes(o.name));
+    const drive = (o) => `<button class="g-use g-sell" id="h-out-${escapeHtml(o.name)}" data-garage="drive" data-item="${escapeHtml(o.name)}" aria-disabled="${out}" aria-label="Drive the ${escapeHtml(o.name)}">Drive</button>`;
+    const keep = (o) => `<button class="g-use g-sell" id="h-in-${escapeHtml(o.name)}" data-garage="park" data-item="${escapeHtml(o.name)}" aria-disabled="${out || full}" aria-label="Keep the ${escapeHtml(o.name)} here">Keep it here</button>`;
+    return `<div class="h-two"><section><h3>In the garage</h3><div class="g-grid">${here.map((o) => row(o, "ready to drive", drive(o))).join("") || `<div class="l-note">Empty. There's room for ${it.garage === 1 ? "one car" : `${fmt(it.garage)} cars`}.</div>`}</div></section>
+      <section><h3>Kept somewhere else</h3><div class="g-grid">${away.map((o) => row(o, o.out ? "out on the road" : `at ${escapeHtml(o.at)}`, keep(o))).join("") || `<div class="l-note">${cars.length ? "They're all here." : "No cars yet. Dave sells them at the Car Dealership."}</div>`}</div>${full && away.length ? `<div class="l-note">The garage is full. Drive one out to make room.</div>` : ""}</section></div>`;
+  }
+  function safePage(it, gold, gems, out) {
+    const card = (kind, icon, inside, hand) => `<section class="h-safe"><h3>${kind === "gems" ? "Gems" : "Coins"}</h3><div class="h-sum">${icon(26)}<b>${fmt(inside)}</b> in the safe</div><div class="l-note">${fmt(hand)} in hand</div>
+      <input id="h-${kind}" type="number" inputmode="numeric" min="1" step="1" value="${escapeHtml(homeTyped[kind] || "")}" placeholder="How many?" aria-label="How many ${kind} to put in or take out">
+      <div class="h-btns">${[["put", "Put in", hand, ""], ["take", "Take out", inside, ""], ["put", "Put in all", hand, "all"], ["take", "Take out all", inside, "all"]].map(([what, word, has, all]) => `<button class="g-use${all ? "" : " g-sell"}" id="h-${what}${all}-${kind}" data-money="${kind}" data-safe="${what}" data-all="${all}" aria-disabled="${out || has < 1}">${word}</button>`).join("")}</div></section>`;
+    return `<div class="h-two">${card("coins", ICON_COIN, it.coins, gold)}${card("gems", ICON_GEM, it.gems, gems)}</div>
+      <div class="l-note">What's in the safe can't be spent or lost, and earns nothing: the bank pays interest on coins.${it.up ? " The house is up for auction, so nothing more can go in." : ""}</div>`;
+  }
+  function doPage(c, h, it, out) {
+    const here = h && h.here;
+    if (!c) return `<div class="l-note">To use a house, play as a character first.</div>`;
+    if (!here) return it ? `<div class="l-note">${escapeHtml(c.name)} isn't at home just now.</div><button class="l-go" id="h-go" aria-disabled="${out}">Go to ${escapeHtml(it.name)}</button>` : `<div class="l-note">${escapeHtml(c.name)} has no house yet. Foreman Walt sells land and builds on it, at the Construction Company.</div>`;
+    return `<div class="g-grid">${here.to_do.map((w, i) => `<button class="g-item h-do" id="do${i}" data-use="${escapeHtml(w.with)}" aria-disabled="${out}"><span class="g-what"><b>${escapeHtml(w.label)}</b></span></button>`).join("")}</div>`;
+  }
+  function homeSays(text, how) {
+    const foot = homeEl.querySelector(".g-foot");
+    if (foot) { foot.className = `g-foot ${how || ""}`; foot.textContent = text; }
+  }
+  async function doHome(body, off, why, where) {
+    const who = menuBuyer();
+    if (!who || menuBusy) return null;
+    if (off) {
+      const bar = (activeSheet && activeSheet.id === who.id && activeSheet.bar) || {};
+      homeSays(bar.passed_out ? `${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.` : why, "no");
+      return null;
+    }
+    const got = await atTheShop(who, where || (body.do === "visit" ? "land" : "home"), body, homeEl, homeSays);
+    paintHome();
+    return got;
+  }
+  function closeHome() { homeEl.classList.remove("open"); }
+  homeEl.addEventListener("input", (e) => { const k = { "h-coins": "coins", "h-gems": "gems" }[e.target.id]; if (k) homeTyped[k] = e.target.value; });
+  homeEl.addEventListener("keydown", (e) => { const k = { "h-coins": "coins", "h-gems": "gems" }[e.target.id]; if (k && e.key === "Enter") homeEl.querySelector(`#h-put-${k}`).click(); });
+  homeEl.addEventListener("click", async (e) => {
+    if (Date.now() - homeAt <= 400) return;
+    if (e.target === homeEl) { closeHome(); return; }
+    const b = e.target.closest("button");
+    if (!b) return;
+    const off = b.getAttribute("aria-disabled") === "true", d = b.dataset, at = `#${homeCode}`;
+    if (d.htab) { homeTab = d.htab; paintHome(); }
+    else if (d.house) { homeCode = Number(d.house); paintHome(); }
+    else if (d.key) doHome({ do: d.key, house: at }, off, "");
+    else if (d.garage) {
+      const got = await doHome({ do: d.garage, item: d.item, to: d.garage === "park" ? at : "" }, off, "The garage is full.", "car");
+      if (got) { closeHome(); toast(got.text); }
+    }
+    else if (d.move) doHome({ do: d.move, item: d.thing, qty: d.qty ? Number(d.qty) : "all", house: at }, off, "");
+    else if (d.safe) {
+      const n = Number(homeTyped[d.money]);
+      if (!off && !d.all && !(Number.isInteger(n) && n > 0)) { homeSays(`Type how many ${d.money} first, as a whole number.`, "no"); homeEl.querySelector(`#h-${d.money}`).focus(); return; }
+      if (await doHome({ do: d.safe, amount: d.all ? "all" : n, currency: d.money, house: at }, off, d.safe === "put" ? `${active.name} has no ${d.money} in hand.` : `There are no ${d.money} in the safe.`)) { homeTyped[d.money] = ""; paintHome(true); }
+    } else if (d.use) {
+      const got = await doHome({ do: "use", item: d.use }, off, "");
+      if (got) { closeHome(); toast(got.text); }
+    } else if (b.id === "h-go") {
+      const got = await doHome({ do: "visit", lot: at }, off, "");
+      if (got) { closeHome(); toast(got.text); }
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && homeEl.classList.contains("open")) { e.stopPropagation(); closeHome(); }
+  }, true);
+  // Clicked in the house that's open on the screen, by what it is and the house's name.
+  window.__wbOpenHome = async (what, house) => {
+    const who = menuBuyer(), h = atHome();
+    if (!who || !h) { toast("To use what's in a house, play as a character first."); return; }
+    const own = h.houses.find((o) => o.name === house);
+    if (what === "safe" || what === "chest" || what === "garage") {
+      if (own) openHome(what, house); else toast(`That ${what} isn't ${who.name}'s to ${what === "garage" ? "use" : "open"}.`);
+      return;
+    }
+    if (menuBusy) return;
+    if (!own && !(h.here && h.here.name === house)) { toast(`${who.name} would have to be in ${house} for that.`); return; }
+    const got = await atTheShop(who, "home", Object.assign({ do: "use", item: what }, own ? { house: `#${own.code}` } : {}), homeEl, (text) => toast(text));
+    if (got) paintHome();
+  };
+
+  // ── Stowaway Storage: Locker Lou's board ──
+  // What a locker costs a month, to rent one; or, for somebody with a locker, what's paid and what's
+  // in it, beside what they're carrying. It's opened by clicking the rents on the wall (or a locker)
+  // in there, by asking in the talk window, or by the character's AI (SHOW_LOCKER).
+  let storageAt = 0, storageTypedAt = 0, storageSure = 0;
+  const storageAskedSeen = {};
+  function storageAsked(id, at) {
+    if (!at || storageAskedSeen[id] === at) return;
+    storageAskedSeen[id] = at;
+    if (Date.now() - storageTypedAt < 45000) { storageTypedAt = 0; return; }
+    openStorage();
+  }
+  // What it is for everybody, for when there's no character to show it for.
+  const STORAGE_TERMS = { month_days: 30, sizes: [{ name: "Small", holds: 8, rent: 15 }, { name: "Medium", holds: 20, rent: 35 }, { name: "Large", holds: 50, rent: 80 }], locker: null };
+  function openStorage() {
+    if (storageEl.classList.contains("open")) { paintStorage(true); return; }
+    closeBarMenu();
+    closeGunShop();
+    closeCars();
+    closeGrocer();
+    closePets();
+    closeAuction();
+    closeLand();
+    closeHome();
+    closeBank();
+    closeCasino();
+    storageEl.innerHTML = `<div class="g-board" role="dialog" aria-modal="true" aria-label="Stowaway Storage"><button class="g-close" aria-label="Close the storage board">&times;</button>
+      <div class="g-head"><b>STOWAWAY STORAGE</b><span id="s-purse">Lockers by the month</span></div>
+      <div class="g-list" tabindex="0"></div>
+      <div class="g-foot" role="status"></div></div>`;
+    storageEl.classList.add("open");
+    storageAt = Date.now();
+    storageSure = 0;
+    storageEl.querySelector(".g-close").addEventListener("click", closeStorage);
+    storageEl.querySelector(".g-close").focus();
+    const who = menuBuyer();
+    storageSays(!who ? "To rent a locker, play as a character first." : `If ${who.name} isn't at the counter, they go there first.`);
+    paintStorage(true);
+  }
+  function paintStorage(anew) {
+    if (!storageEl.classList.contains("open")) return;
+    const who = menuBuyer(), c = who && activeSheet && activeSheet.id === who.id ? activeSheet : null;
+    const st = (c && c.storage) || STORAGE_TERMS, l = st.locker, gold = Number((c && c.gold) || 0), out = !c || !!(c.bar && c.bar.passed_out);
+    storageEl.querySelector("#s-purse").textContent = c ? `${c.name} has ${coins(gold)}` : "Lockers by the month";
+    const list = storageEl.querySelector(".g-list"), key = JSON.stringify([gold, out, st, storageSure]);
+    if (!anew && list.__html === key) return;
+    list.__html = key;
+    const focus = list.contains(document.activeElement) ? document.activeElement.id : "", top = list.scrollTop;
+    const terms = `<div class="l-note">A month is ${fmt(st.month_days)} town days (about ${fmt(Math.round((st.month_secs || 43200) / 3600))} hours), and only counts while the town is running. The rent comes out of your coins by itself, or your savings at the bank if you're short. If neither will cover it, what's in the locker goes up at the Auction House: Abe keeps 15%, Lou takes the rent you owe, and you get the rest.</div>`;
+    list.innerHTML = l ? lockerPage(st, l, gold, out) + terms : `<div class="s-sizes">${st.sizes.map((z) => `<section class="s-size"><div class="s-in"><b>${escapeHtml(z.name)}</b><div class="s-price">${ICON_COIN(16)} ${fmt(z.rent)} a month</div><small>Holds ${fmt(z.holds)} things</small>${z.note ? `<small>${escapeHtml(z.note)}</small>` : ""}</div><button class="g-use g-sell" id="s-rent-${escapeHtml(z.name)}" data-rent="${escapeHtml(z.name)}" data-short="${gold < z.rent}" aria-disabled="${out || gold < z.rent}">Rent ${escapeHtml(z.name.toLowerCase())}</button></section>`).join("")}</div>
+      <div class="l-note">The first month is paid when you rent it.</div>${terms}`;
+    list.scrollTop = top;
+    if (focus) (document.getElementById(focus) || storageEl.querySelector(".g-close")).focus({ preventScroll: true });
+  }
+  function lockerPage(st, l, gold, out) {
+    const row = (t, what, word, off) => `<div class="g-item" ${rarOf(t)} title="${escapeHtml(t.description || "")}">${drinkIcon(t)}<span class="g-what"><b>${escapeHtml(t.name)}${t.qty > 1 ? ` (${fmt(t.qty)})` : ""}</b><span class="rl">${escapeHtml(t.rarity_label)}${t.in_use ? " · in use" : ""}</span></span>
+      <span class="g-does">${t.qty > 1 ? `<button class="g-use" id="s-${what}1-${Number(t.id)}" data-move="${what}" data-thing="${Number(t.id)}" data-qty="1" aria-disabled="${out || off}" aria-label="${word} one ${escapeHtml(t.name)}">${word} 1</button>` : ""}<button class="g-use g-sell" id="s-${what}-${Number(t.id)}" data-move="${what}" data-thing="${Number(t.id)}" aria-disabled="${out || off}" aria-label="${word} ${t.qty > 1 ? "all the" : "the"} ${escapeHtml(t.name)}">${word}${t.qty > 1 ? " all" : ""}</button></span></div>`;
+    const bag = st.carrying || [], full = l.used >= l.holds, soon = Number(l.until) * 1000 - Date.now() < 3 * 1440 * 1000;
+    const move = (z, i) => (z.name === l.size ? "" : `<button class="g-use" id="s-rent-${escapeHtml(z.name)}" data-rent="${escapeHtml(z.name)}" data-short="${gold < st.moves[i]}" data-small="${l.used > z.holds}" aria-disabled="${out || gold < st.moves[i] || l.used > z.holds}">Move to ${escapeHtml(z.name.toLowerCase())} (holds ${fmt(z.holds)}, ${fmt(z.rent)} a month${st.moves[i] ? `; ${coins(st.moves[i])} now` : ""})</button>`);
+    return `<div class="s-mine${soon ? " soon" : ""}"><div class="s-no">${Number(l.no)}</div><div><b>${escapeHtml(l.size)} locker, ${coins(l.rent)} a month</b><div>Paid for ${escapeHtml(l.left)} more. Then the next month's rent is taken.</div></div>
+      <div class="s-btns"><button class="g-use g-sell" id="s-pay" data-pay="1" data-short="${gold < l.rent}" aria-disabled="${out || gold < l.rent || l.can_pay < 1}">Pay another month (${fmt(l.rent)})</button>${st.sizes.map(move).join("")}<button class="g-use${storageSure ? " sure" : ""}" id="s-quit" data-quit="1" aria-disabled="${out || l.used > 0}">${storageSure ? "Sure? Give it up" : "Give up the locker"}</button></div></div>
+      <div class="h-two"><section><h3>In the locker (${fmt(l.used)} of ${fmt(l.holds)})</h3><div class="g-grid">${l.things.map((t) => row(t, "fetch", "Take", false)).join("") || `<div class="l-note">Nothing yet.</div>`}</div></section>
+      <section><h3>Carrying</h3><div class="g-grid">${bag.map((t) => row(t, "store", "Store", full && !l.things.some((x) => x.name === t.name))).join("") || `<div class="l-note">Nothing in the inventory.</div>`}</div></section></div>`;
+  }
+  function storageSays(text, how) {
+    const foot = storageEl.querySelector(".g-foot");
+    if (foot) { foot.className = `g-foot ${how || ""}`; foot.textContent = text; }
+  }
+  function closeStorage() { storageEl.classList.remove("open"); }
+  storageEl.addEventListener("click", async (e) => {
+    if (Date.now() - storageAt <= 400) return;
+    if (e.target === storageEl) { closeStorage(); return; }
+    const b = e.target.closest("button[id^='s-']");
+    const sure = storageSure;
+    storageSure = 0;
+    if (!b) { if (sure) paintStorage(); return; }
+    const who = menuBuyer(), d = b.dataset;
+    if (!who) { storageSays("To rent a locker, play as a character first.", "no"); return; }
+    if (menuBusy) return;
+    if (b.getAttribute("aria-disabled") === "true") {
+      const bar = (activeSheet && activeSheet.id === who.id && activeSheet.bar) || {};
+      paintStorage();
+      storageSays(bar.passed_out ? `${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.`
+        : d.small === "true" ? "There's too much in the locker to fit in that one. Take some out first."
+        : d.quit ? "Take everything out of the locker first."
+        : d.short === "true" ? `${who.name} hasn't the coins in hand for that.`
+        : d.pay ? "It's paid as far ahead as Lou takes." : "The locker is full.", "no");
+      return;
+    }
+    if (d.quit && !sure) {
+      storageSure = 1;
+      paintStorage();
+      storageSays("Months already paid for aren't given back.");
+      return;
+    }
+    const body = d.rent ? { do: "rent", size: d.rent } : d.pay ? { do: "pay", months: 1 } : d.quit ? { do: "give_up" } : { do: d.move, item: d.thing, quantity: d.qty ? Number(d.qty) : "all" };
+    await atTheShop(who, "storage", body, storageEl, storageSays);
+    paintStorage();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && storageEl.classList.contains("open")) { e.stopPropagation(); closeStorage(); }
+  }, true);
+  window.__wbOpenStorage = openStorage;
+
+  // ── The Muddy Paw: Critter Kit's price board ──
+  // Every animal there is, what it costs in gems, and, for whoever has some, their own pets and
+  // what there is to do with them. Clicking one asks what to call it, and takes it home. It's
+  // opened by clicking the board on the counter (or a pen) in there, by asking in the talk window,
+  // or by the character's AI (SHOW_PETS).
+  let petStock = null, petsAt = 0, petsTypedAt = 0, petSure = "", petCall = null;
+  const petsAskedSeen = {};
+  function petsAsked(id, at) {
+    if (!at || petsAskedSeen[id] === at) return;
+    petsAskedSeen[id] = at;
+    if (Date.now() - petsTypedAt < 45000) { petsTypedAt = 0; return; }
+    openPets();
+  }
+  async function getPetStock() {
+    if (petStock) return;
+    const res = await fetch(`${apiBase}/api/pets`);
+    if (!res.ok) throw new Error("no stock");
+    petStock = (await res.json()).stock || [];
+  }
+  async function openPets() {
+    if (petsEl.classList.contains("open")) return;
+    closeBarMenu();
+    closeGunShop();
+    closeCars();
+    closeGrocer();
+    closeStorage();
+    closeAuction();
+    closeLand();
+    closeHome();
+    closeBank();
+    closeCasino();
+    petsEl.innerHTML = `<div class="g-board" role="dialog" aria-modal="true" aria-label="The pet shop's price board"><button class="g-close" aria-label="Close the price board">&times;</button>
+      <div class="g-head"><b>THE MUDDY PAW</b><span id="p-purse">Pets, in gems</span></div>
+      <div class="g-list" tabindex="0">One moment...</div>
+      <div class="g-foot" role="status"></div></div>`;
+    petsEl.classList.add("open");
+    petsAt = Date.now();
+    petSure = "";
+    petCall = null;
+    petsEl.querySelector(".g-close").addEventListener("click", closePets);
+    petsEl.querySelector(".g-close").focus();
+    const who = menuBuyer();
+    petsSay(who ? `Click an animal to take it home. It goes wherever ${who.name} goes.`
+      : active && !watching ? `Only the browser ${active.name} was made in can buy things for them.` : "To buy a pet, play as a character first.");
+    const list = petsEl.querySelector(".g-list");
+    try {
+      await getPetStock();
+      list.__html = "";
+      paintPets();
+    } catch {
+      list.textContent = "Can't make out the prices just now. Try again in a moment.";
+    }
+  }
+  function paintPets() {
+    if (!petsEl.classList.contains("open") || !petStock) return;
+    const who = menuBuyer(), c = who && activeSheet && activeSheet.id === who.id ? activeSheet : null;
+    const gems = Number((c && c.gems) || 0), out = !!(c && c.bar && c.bar.passed_out), pets = (c && c.pets) || {}, own = pets.owned || [];
+    if (c) petsEl.querySelector("#p-purse").textContent = `${c.name} has ${gemsOf(gems)}${own.length ? ` · ${own.length} pet${own.length === 1 ? "" : "s"}` : ""}`;
+    if (petCall && petCall.pet && !own.some((o) => o.name === petCall.pet)) petCall = null;
+    const list = petsEl.querySelector(".g-list"), key = JSON.stringify([!!c, gems, out, pets, petSure, petCall && [petCall.pet, petCall.breed]]);
+    if (list.__html === key) return;
+    list.__html = key;
+    const was = list.contains(document.activeElement) ? document.activeElement.id : "", top = list.scrollTop;
+    const pic = (breed) => drinkIcon(petStock.find((b) => b.name === breed) || {});
+    // The box for what to call one: just bought, or by another name.
+    const call = (breed, title, sub, word, cost) => `<div class="g-item p-call">${pic(breed)}<span class="g-what"><b>${title}</b><span>${sub}</span></span>
+      <form id="p-form"><input id="p-name" maxlength="16" autocomplete="off" placeholder="What's it called?" aria-label="What to call it" value="${escapeHtml(petCall.name || "")}">
+      <button class="g-use g-sell" id="p-ok" type="submit" aria-disabled="${out || cost > gems}">${word}</button><button class="g-use" id="p-no" type="button" data-pet="no">Never mind</button></form></div>`;
+    const mine = (o, i) => {
+      const name = escapeHtml(o.name), dis = `aria-disabled="${out}"`;
+      if (petCall && petCall.pet === o.name) return call(o.breed, name, escapeHtml(o.breed), "Rename", 0);
+      return `<div class="g-item got">${pic(o.breed)}<span class="g-what"><b>${name}</b><span>${escapeHtml(o.breed)}</span><span>${o.out ? `out ${escapeHtml(o.at)}` : `at ${escapeHtml(o.at)}`}</span></span>
+        <span class="p-does"><button class="g-use${o.out ? " on" : ""}" id="p-go-${i}" data-pet="${o.out ? "send_back" : "bring"}" data-item="${name}" ${dis}>${o.out ? "Send back" : "Bring along"}</button>${o.out ? `<button class="g-use" id="p-fuss-${i}" data-pet="fuss" data-item="${name}" ${dis}>Make a fuss</button>` : ""}<button class="g-use" id="p-call-${i}" data-pet="call" data-item="${name}" ${dis}>Rename</button><button class="g-use g-sell${petSure === o.name ? " sure" : ""}" id="p-back-${i}" data-pet="rehome" data-item="${name}" data-for="${Number(o.gives)}" ${dis}>${petSure === o.name ? "Sure?" : `Give back${o.gives ? ` ${ICON_GEM(13)}${fmt(o.gives)}` : ""}`}</button></span></div>`;
+    };
+    const card = (b, i) => {
+      const name = escapeHtml(b.name), price = `<span class="g-price">${ICON_GEM(16)}${fmt(b.price)}</span>`;
+      if (petCall && petCall.breed === b.name) return call(b.name, `${name}, ${gemsOf(b.price)}`, "Leave it empty and Kit has a name ready.", "Take it home", b.price);
+      const what = `${drinkIcon(b)}<span class="g-what"><b>${name}</b><span>${escapeHtml(b.note)}</span></span>${price}`;
+      if (!c) return `<div class="g-item">${what}</div>`;
+      return `<button class="g-item" id="p-buy-${i}" data-pet="pick" data-item="${name}" data-short="${b.price > gems}" aria-disabled="${out || b.price > gems}" aria-label="${name}, ${gemsOf(b.price)}. ${escapeHtml(b.note)}">${what}</button>`;
+    };
+    list.innerHTML = (own.length ? `<h3>${escapeHtml(c.name)}'s pets</h3><div class="g-grid p-mine">${own.map(mine).join("")}</div>` : "")
+      + [...new Set(petStock.map((b) => b.kind))].map((k) => `<h3>${escapeHtml(k)}</h3><div class="g-grid">${petStock.map((b, i) => (b.kind === k ? card(b, i) : "")).join("")}</div>`).join("")
+      + `<div class="l-note">One pet at a time goes about with its owner. The others wait at a house of theirs, or in the yard here if they haven't one. Kit gives back half of what one cost.</div>`;
+    list.scrollTop = top;
+    if (petCall && petCall.fresh) {
+      petCall.fresh = false;
+      const box = document.getElementById("p-name");
+      box.focus();
+      box.select();
+    } else if (was) {
+      const el = document.getElementById(was) || petsEl.querySelector(".g-close");
+      el.focus({ preventScroll: true });
+      if (el.id === "p-name") el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }
+  function petsSay(text, how) {
+    const foot = petsEl.querySelector(".g-foot");
+    if (foot) { foot.className = `g-foot ${how || ""}`; foot.textContent = text; }
+  }
+  // Their pets, in the notebook: each a button to bring it along, or make a fuss of it if it's there.
+  function ownPets(c) {
+    const has = (c && c.pets && c.pets.owned) || [];
+    if (!has.length || !menuBuyer()) return "";
+    const dis = !!(c.bar && c.bar.passed_out);
+    return `<div class="wb-own"><span>Pets:</span>${has.map((o) => `<button data-pet="${o.out ? "fuss" : "bring"}" data-item="${escapeHtml(o.name)}" aria-disabled="${dis}">${o.out ? "Make a fuss of" : "Bring"} ${escapeHtml(o.name)}${o.out ? "" : ` (at ${escapeHtml(o.at)})`}</button>`).join("")}</div>`;
+  }
+  async function doPet(b, says) {
+    const who = menuBuyer(), { pet: what, item } = b.dataset;
+    if (!who || menuBusy) return;
+    if (b.getAttribute("aria-disabled") === "true") {
+      const bar = (activeSheet && activeSheet.id === who.id && activeSheet.bar) || {};
+      says(bar.passed_out ? `${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.` : `${who.name} doesn't have enough gems for that.`, "no");
+      return;
+    }
+    if (what === "pick" || what === "call") {
+      petCall = what === "pick" ? { breed: item, name: "", fresh: true } : { pet: item, name: item, fresh: true };
+      paintPets();
+      petsSay(what === "pick" ? "What's it going to be called?" : `What should ${item} be called?`);
+      return;
+    }
+    if (what === "no") { petCall = null; paintPets(); petsSay(""); return; }
+    // (As at the other shops, that takes a second click.)
+    if (what === "rehome" && petSure !== item) {
+      petSure = item;
+      paintPets();
+      says(`Kit finds ${item} another home${Number(b.dataset.for) ? `, and gives ${gemsOf(b.dataset.for)} back` : ""}. Click again if you're sure.`);
+      return;
+    }
+    petSure = "";
+    await atTheShop(who, "pets", { do: what, item }, petsEl, says);
+    paintPets();
+  }
+  function closePets() { petsEl.classList.remove("open"); }
+  petsEl.addEventListener("click", (e) => {
+    if (Date.now() - petsAt <= 400) return;
+    if (e.target === petsEl) { closePets(); return; }
+    const b = e.target.closest("[data-pet]");
+    if (petSure && !(b && b.dataset.pet === "rehome" && b.dataset.item === petSure)) petSure = "";
+    if (b) doPet(b, petsSay); else paintPets();
+  });
+  petsEl.addEventListener("input", (e) => { if (e.target.id === "p-name" && petCall) petCall.name = e.target.value; });
+  petsEl.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const who = menuBuyer(), at = petCall;
+    if (!who || !at || menuBusy) return;
+    if (document.getElementById("p-ok").getAttribute("aria-disabled") === "true") { petsSay(`${who.name} doesn't have enough gems for that.`, "no"); return; }
+    const called = (at.name || "").trim();
+    if (at.pet && (!called || called === at.pet)) { petCall = null; paintPets(); return; }
+    const got = await atTheShop(who, "pets", at.pet ? { do: "rename", item: at.pet, called } : { do: "buy", item: at.breed, called }, petsEl, petsSay);
+    if (got) { petCall = null; petsEl.querySelector(".g-list").scrollTop = 0; }
+    paintPets();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && petsEl.classList.contains("open")) { e.stopPropagation(); closePets(); }
+  }, true);
+  window.__wbOpenPets = openPets;
 
   // ── The bank: Banker Bill's board ──
   // It opens the way the others do: clicked on the counter (or the vault), asked for in the talk
@@ -3504,7 +4844,11 @@
     closeGunShop();
     closeCars();
     closeGrocer();
+    closeStorage();
+    closePets();
     closeAuction();
+    closeLand();
+    closeHome();
     closeCasino();
     const who = menuBuyer();
     const box = (id, label) => (who ? `<input id="${id}" type="number" inputmode="numeric" min="1" step="1" placeholder="How many coins?" aria-label="${label}">` : "");
@@ -3673,7 +5017,11 @@
     closeGunShop();
     closeCars();
     closeGrocer();
+    closeStorage();
+    closePets();
     closeAuction();
+    closeLand();
+    closeHome();
     closeBank();
     const who = menuBuyer();
     casinoEl.innerHTML = `<div class="c-board" role="dialog" aria-modal="true" aria-label="The casinos at Lucky Bend"><button class="c-close" aria-label="Close the games">&times;</button>
@@ -4005,13 +5353,17 @@
       activeSheet = c;
       // They've gone on into the next place on the map: along with them, if they're the one being watched.
       if (!watching && lockOn && c.at && wasAt && wasAt.world !== c.at.world && onScreen() === wasAt.world && goWhereTheyAre(c.at)) lookAt(c.name, c.at.world);
-      if (!watching) { casinoAsked(c.id, c.casino_asked); menuAsked(c.id, c.menu_asked); gunsAsked(c.id, c.shop_asked); carsAsked(c.id, c.cars_asked); grocerAsked(c.id, c.grocer_asked); auctionAsked(c.id, c.auction_asked); auctionWord(c); journeyWord(c); bankAsked(c.id, c.bank_asked); mapAsked(c.id, c.map_asked); }
+      if (!watching) { casinoAsked(c.id, c.casino_asked); menuAsked(c.id, c.menu_asked); gunsAsked(c.id, c.shop_asked); carsAsked(c.id, c.cars_asked); grocerAsked(c.id, c.grocer_asked); cafeAsked(c.id, c.cafe_asked); auctionAsked(c.id, c.auction_asked); landAsked(c.id, c.land_asked); homeAsked(c.id, c.home_asked); storageAsked(c.id, c.storage_asked); petsAsked(c.id, c.pets_asked); auctionWord(c); journeyWord(c); bankAsked(c.id, c.bank_asked); mapAsked(c.id, c.map_asked); }
       if (!changed) return;
       paintMenu();
       paintGuns();
       paintCars();
       paintGrocer();
       paintAuction();
+      paintLand();
+      paintHome();
+      paintStorage();
+      paintPets();
       paintBank();
       paintCasino();
       renderHud();
@@ -4052,6 +5404,8 @@
     if (k) doCar(k, (text) => toast(text));
     const f = e.target.closest && e.target.closest("[data-food]");
     if (f) doFood(f, (text) => toast(text));
+    const p = e.target.closest && e.target.closest("[data-pet]");
+    if (p) doPet(p, (text) => toast(text));
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && notebook.classList.contains("open")) closeNotebook();
@@ -4098,7 +5452,7 @@
     const cells = [];
     for (let i = 0; i < n; i++) cells.push(invSlot(pack[i]));
     out += `<div class="sec">Pack <span class="muted">${fmt(pack.length)} / ${fmt(n)}</span></div><div class="slots pack">${cells.join("")}</div>`;
-    out += ownGear(c) + ownDrinks(c).replace("In the inventory:", "Drinks:") + ownFood(c).replace("In the inventory:", "Groceries:") + ownCars(c);
+    out += ownGear(c) + ownDrinks(c).replace("In the inventory:", "Drinks:") + ownFood(c).replace("In the inventory:", "Food:") + ownFood(c, true) + ownCars(c) + ownPets(c);
     if (!pack.length) out += `<div class="muted">Nothing carried yet. Wood, stone and things you're given land here.</div>`;
     return out;
   }
@@ -4177,25 +5531,32 @@
     if (Date.now() - mapTypedAt < 45000) { mapTypedAt = 0; return; }
     if (active && active.id === id) openNotebook("map");
   }
-  // For the map page: who's there to be sent somewhere, where they are, and sending them.
+  // For the map page: who's playing, where they are, and taking them somewhere.
   window.__wbTraveller = () => {
     const who = menuBuyer();
     if (!who) return null;
     const c = activeSheet && activeSheet.id === who.id ? activeSheet : null;
-    // (The best they have, unless they're out in one.)
-    const cars = (c && c.cars) || {}, best = (cars.owned || []).reduce((a, b) => (!a || b.sells_for > a.sells_for ? b : a), null);
-    return { name: who.name, world: c && c.at ? c.at.world : active.world, town: active.world, car: cars.driving || (best && best.name) || null };
+    return { name: who.name, world: c && c.at ? c.at.world : active.world, town: active.world };
   };
-  window.__wbTravelTo = async (to, place, car, teleport) => {
+  // A road or trail off the edge of the map, clicked: nobody goes down it without the character they
+  // play as, and that's for them to be told.
+  window.__wbToast = (text) => toast(text);
+  window.__wbStayTogether = (place) => {
+    if (!active || watching || townOf(onScreen()) !== active.world) return false;
+    toast(`That way is ${place}. Tell ${active.name} to go there, or fast travel from the map.`);
+    return true;
+  };
+  // Fast travel: a place clicked on the map, and there they are.
+  window.__wbTravelTo = async (to) => {
     const who = menuBuyer();
     if (!who || travelBusy) return;
     travelBusy = true;
     closeNotebook();
     try {
-      const res = await fetch(`${who.at}/${car ? "car" : "travel"}`, {
+      const res = await fetch(`${who.at}/travel`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${who.token}` },
-        body: JSON.stringify(car ? { do: "drive", item: car, to } : { to, teleport: !!teleport }),
+        body: JSON.stringify({ to, teleport: true }),
       });
       if (!res.ok) { toast((await res.text()).slice(0, 200) || "They couldn't go just now."); return; }
       const got = await res.json();
@@ -4294,22 +5655,20 @@
     closeNotebook();
     closeConnectPop();
     closePc();
-    try { closeTalk(); } catch {}
     showStartMenu();
     renderQuestCard();
   }
   async function enterGame(watch) {
     watching = !!watch;
     startEl.classList.remove("open");
-    // Watching: the chat is up. Playing: it's opened and closed from the bar.
-    sendChat(watching || !active ? true : chatOpen);
     renderHud();
+    syncChat();
     sendLock();
     canvas()?.focus?.();
     if (watching || !active) return;
     await refreshActive();
-    // (Left somewhere else on the map: that's where they are.)
-    if (activeSheet && activeSheet.at && activeSheet.at.away && onScreen() === active.world && goWhereTheyAre(activeSheet.at)) lookAt(activeSheet.name, activeSheet.at.world);
+    // (They're somewhere else on the map: that's where to be.)
+    if (activeSheet && activeSheet.at && goWhereTheyAre(activeSheet.at)) lookAt(activeSheet.name, activeSheet.at.world);
     if (activeSheet && !activeSheet.ai_online && !popShownFor.has(activeSheet.id)) {
       popShownFor.add(activeSheet.id);
       openConnectPop();
@@ -4488,11 +5847,7 @@
     }, 200);
   }
   renderHud();
+  syncChat();
   sendLock();
   refreshActive();
-
-  try {
-    const was = JSON.parse(localStorage.getItem("wb-talk-open") || "null");
-    if (was && was.id) setTimeout(() => openTalk(was), 1500);
-  } catch {}
 })();

@@ -33,7 +33,8 @@ pub fn view(world: &World, u: &Unit) -> Value {
         "in_shop": car_lot::in_shop(world, u),
         "owned": car_lot::owned(u).into_iter().map(|i| {
             let r = &car_lot::STOCK[i];
-            json!({ "name": r.name, "does": does(r), "sells_for": car_lot::gives(r), "out": out == Some(i) })
+            let home = world.land.garage_of(u, i);
+            json!({ "name": r.name, "does": does(r), "sells_for": car_lot::gives(r), "out": out == Some(i), "at": car_lot::kept_at(world, u, i).1, "lot": home.map(|h| h.plot) })
         }).collect::<Vec<_>>(),
         "driving": out.map(|i| car_lot::STOCK[i].name),
     })
@@ -42,11 +43,12 @@ pub fn view(world: &World, u: &Unit) -> Value {
 /// Something to do at the dealership, or with a car.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Ask {
-    /// "go", "leave", "buy", "sell", "park" (back at the dealership) or "drive".
+    /// "go", "leave", "buy", "sell", "park" (in the garage they're at, or back at the dealership; or
+    /// in the garage of the house `to` names) or "drive".
     pub what: String,
     /// Which car: its name, or nothing for whichever there is.
     pub item: String,
-    /// Where to drive to: theirs to say. (Nothing just gets the car out.)
+    /// Where to drive to: theirs to say. (Nothing just gets the car out.) Or where to park.
     pub to: String,
 }
 
@@ -57,6 +59,12 @@ impl Ask {
             "buy" | "sell" | "drive" | "park" => Ok(Ask { what: what.to_string(), item: item.to_string(), to: to.to_string() }),
             other => Err(format!("'{}' isn't something to do with a car.", other)),
         }
+    }
+
+    /// Whether it's to be put away in a garage of theirs, and not at the dealership.
+    pub fn at_home(&self) -> bool {
+        let to = format!(" {} ", bar::plain(&self.to));
+        self.what == "park" && !to.trim().is_empty() && !["dealership", "car shop", "car lot", "dave", "daves"].iter().any(|w| to.contains(&format!(" {w} ")))
     }
 
     /// Whether it's done at the dealership, and so in town.
@@ -74,13 +82,13 @@ pub fn act(world: &mut World, unit_id: u32, ask: &Ask, gold: i64, now: i64) -> R
         "buy" => car_lot::buy(world, unit_id, &ask.item, gold, now).map(|got| (got.cost, got.text)),
         "sell" => car_lot::sell(world, unit_id, &ask.item, now).map(|got| (got.cost, got.text)),
         "park" => {
-            let u = world.units.iter_mut().find(|u| u.id == unit_id).ok_or("They aren't in the world right now.")?;
-            let name = u.name.clone();
-            let car = car_lot::put_back(u).map(|i| car_lot::STOCK[i].name).ok_or_else(|| format!("{name} isn't out in a car."))?;
-            if u.inside_home.is_none() && !u.own_mind && car_lot::shop_at(world).is_some() {
+            let u = world.units.iter().find(|u| u.id == unit_id).ok_or("They aren't in the world right now.")?;
+            let (name, afoot) = (u.name.clone(), u.inside_home.is_none() && !u.own_mind);
+            let (car, at) = car_lot::put_away(world, unit_id).ok_or_else(|| format!("{name} isn't out in a car."))?;
+            if afoot && car_lot::shop_at(world).is_some() {
                 car_lot::go(world, unit_id, now)?;
             }
-            Ok((0, format!("{name} parked. The {car} is back at the Car Dealership.")))
+            Ok((0, format!("{name} parked. The {} is {at}.", car_lot::STOCK[car].name)))
         }
         other => Err(format!("'{}' isn't something to do at the dealership.", other)),
     }
@@ -141,6 +149,12 @@ pub fn hear(said: &str) -> Option<Heard> {
     if thing && (has(&["buy", "purchase", "order", "id like", "sell me"]) || (has(&["get", "want"]) && !has(&["get in", "get into", "get out", "get off", "get your", "get the", "want you", "take", "drive"]))) {
         return ask("buy", if named.is_some() { item() } else { bar::plain(said) }, "");
     }
+    // In a garage of their own: "park the truck at my house", "keep the car in the garage"
+    let garage = has(&["garage", "driveway", "my house", "your house", "our house", "my place", "at home", "the house", "my cabin", "my cottage", "my farmhouse", "my manor", "the cabin", "the cottage", "the farmhouse", "the manor"]);
+    if any && garage && has(&["park", "put", "keep", "store", "leave", "stash", "lock"]) && !has(&["out of", "from"]) {
+        let to = [" in ", " at ", " inside ", " into "].iter().filter_map(|w| line.rfind(w).map(|i| i + w.len())).max().map_or("my house", |at| line[at..].trim());
+        return ask("park", item(), if matches!(to, "home" | "garage" | "the garage" | "the house" | "the driveway") { "my house" } else { to });
+    }
     if any && has(&["park", "put", "leave", "get out", "return", "take", "bring", "drop"])
         && (has(&["park", "get out of", "get out", "drop off"]) || has(&["back to the dealership", "back to the car dealership", "back to the shop", "back to the car shop", "back to dave", "back to daves", "away"]) || line.ends_with(" back "))
         && !has(&["drive"])
@@ -186,13 +200,14 @@ pub fn answer(world: &mut World, unit_id: u32, said: &str, gold: i64, now: i64) 
     let heard = hear(said)?;
     let u = world.units.iter().find(|u| u.id == unit_id)?;
     Some(match heard {
-        Heard::Stock => (0, "Here's what Dave sells. Click a car to buy it: it's kept at the dealership, and I can drive it whenever you like.".to_string()),
+        Heard::Stock => (0, "Here's what Dave sells. Click a car to buy it: it's kept at the dealership, or in the garage of a house of ours if I drive it there.".to_string()),
         Heard::Price(i) => {
             let r = &car_lot::STOCK[i];
             (0, format!("Dave wants {} coins for the {}, and gives {} for one. {}.", r.price, r.name, car_lot::gives(r), does(r)))
         }
         Heard::Theirs => {
             let mine: Vec<&str> = car_lot::owned(u).into_iter().map(|i| car_lot::STOCK[i].name).collect();
+            let mine: Vec<String> = mine.into_iter().zip(car_lot::owned(u)).map(|(n, i)| format!("{n} ({})", if car_lot::driving(u) == Some(i) { "out".to_string() } else { format!("at {}", car_lot::kept_at(world, u, i).1) })).collect();
             (0, if mine.is_empty() { format!("{} doesn't have a car yet. Dave sells them at the Car Dealership.", u.name) } else { format!("{} has: {}.", u.name, mine.join(", ")) })
         }
         Heard::Do(ask) if ask.what == "drive" => return None,
@@ -237,6 +252,13 @@ mod tests {
             ("take the car back to the dealership", on("park", "", "")),
             ("get out of the car", on("park", "", "")),
             ("put the car back", on("park", "", "")),
+            ("park the car at my house", on("park", "", "my house")),
+            ("Put the pickup in the garage", on("park", "Timber Pickup", "my house")),
+            ("store my jeep in my garage", on("park", "Backwoods 4x4", "my garage")),
+            ("keep the car at home", on("park", "", "my house")),
+            ("park the roadster at Raven Hall's garage", on("park", "Golden Bear Roadster", "raven halls garage")),
+            ("take the pickup out of the garage", on("drive", "Timber Pickup", "")),
+            ("drive to my house", on("drive", "", "my house")),
             ("go to the car shop", on("go", "", "")),
             ("go see Dave", on("go", "", "")),
         ] {

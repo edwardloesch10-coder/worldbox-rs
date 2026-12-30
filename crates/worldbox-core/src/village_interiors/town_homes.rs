@@ -403,22 +403,24 @@ fn saddle(r: &mut HiResRoom, tx: isize, ty: isize, col: Rgba) {
 
 /// A cowhide, flat out on the boards.
 fn cowhide(r: &mut HiResRoom, cx: isize, cy: isize, s: f32) {
-    if !r.render_pixels {
-        return;
-    }
-    let (x, y) = (cx as f32, cy as f32);
-    for (grow, c) in [(2.0f32, [90, 60, 40, 255]), (0.0, [244, 236, 220, 255])] {
-        r.ellipse_px(x, y, s + grow, s * 0.6 + grow, c);
-        for (dx, dy) in [(-0.8f32, -0.5f32), (0.8, -0.5), (-0.8, 0.5), (0.8, 0.5)] {
-            r.ellipse_px(x + dx * s, y + dy * s, s * 0.28 + grow, s * 0.2 + grow, c);
+    r.lying(|r| {
+        if !r.render_pixels {
+            return;
         }
-    }
-    for k in 0..11usize {
-        let h = tile_hash(k, cx as usize);
-        let a = (h % 628) as f32 / 100.0;
-        let d = ((h >> 9) % 100) as f32 / 125.0;
-        r.ellipse_px(x + a.cos() * d * s, y + a.sin() * d * s * 0.6, s * 0.13 + (h % 5) as f32, s * 0.08 + (h % 4) as f32, [120, 74, 46, 255]);
-    }
+        let (x, y) = (cx as f32, cy as f32);
+        for (grow, c) in [(2.0f32, [90, 60, 40, 255]), (0.0, [244, 236, 220, 255])] {
+            r.ellipse_px(x, y, s + grow, s * 0.6 + grow, c);
+            for (dx, dy) in [(-0.8f32, -0.5f32), (0.8, -0.5), (-0.8, 0.5), (0.8, 0.5)] {
+                r.ellipse_px(x + dx * s, y + dy * s, s * 0.28 + grow, s * 0.2 + grow, c);
+            }
+        }
+        for k in 0..11usize {
+            let h = tile_hash(k, cx as usize);
+            let a = (h % 628) as f32 / 100.0;
+            let d = ((h >> 9) % 100) as f32 / 125.0;
+            r.ellipse_px(x + a.cos() * d * s, y + a.sin() * d * s * 0.6, s * 0.13 + (h % 5) as f32, s * 0.08 + (h % 4) as f32, [120, 74, 46, 255]);
+        }
+    });
 }
 
 pub(super) fn build_ranch_house(render: bool) -> HiResRoom {
@@ -459,37 +461,41 @@ pub(super) fn build_ranch_house(render: bool) -> HiResRoom {
     if render {
         // Woven, zigzag on zigzag
         let (x0, y0, w, h) = (30 * 16isize, 28 * 16isize, 20 * 16isize, 13 * 16isize);
-        r.rect_px(x0 - 2, y0 - 2, w + 4, h + 4, OUT);
-        for y in 0..h {
-            for x in 0..w {
-                let z = (y + ((x % 32) - 16).abs()) / 13;
-                r.set_px(x0 + x, y0 + y, [rust, sand, teal, sand, [120, 48, 36, 255], [236, 160, 70, 255]][(z % 6) as usize]);
+        r.lying(|r| {
+            r.rect_px(x0 - 2, y0 - 2, w + 4, h + 4, OUT);
+            for y in 0..h {
+                for x in 0..w {
+                    let z = (y + ((x % 32) - 16).abs()) / 13;
+                    r.set_px(x0 + x, y0 + y, [rust, sand, teal, sand, [120, 48, 36, 255], [236, 160, 70, 255]][(z % 6) as usize]);
+                }
             }
-        }
-        for x in (0..w).step_by(5) {
-            r.vline_px(x0 + x, y0 - 7, y0 - 2, sand);
-            r.vline_px(x0 + x, y0 + h + 1, y0 + h + 6, sand);
-        }
+            for x in (0..w).step_by(5) {
+                r.vline_px(x0 + x, y0 - 7, y0 - 2, sand);
+                r.vline_px(x0 + x, y0 + h + 1, y0 + h + 6, sand);
+            }
+        });
     }
     table(&mut r, 32, 32, 16, WALNUT, hide, Laid::Dinner);
     if render {
         // A wagon wheel over it for a light
         let (x, y) = (640.0f32, 420.0f32);
         glow(&mut r, 640, 500, 170, 90, SUN, 0.45);
-        stroke(&mut r, &[(x, y - 34.0), (x, y)], 1.4, 1.4, DARK);
-        for (rx, c) in [(48.0f32, OUT), (46.0, OAK)] {
-            for k in 0..260 {
-                let a = k as f32 / 260.0 * std::f32::consts::TAU;
-                r.ellipse_px(x + a.cos() * rx, y + a.sin() * 13.0, 3.0, 2.4, c);
+        r.hanging(|r| {
+            stroke(r, &[(x, y - 34.0), (x, y)], 1.4, 1.4, DARK);
+            for (rx, c) in [(48.0f32, OUT), (46.0, OAK)] {
+                for k in 0..260 {
+                    let a = k as f32 / 260.0 * std::f32::consts::TAU;
+                    r.ellipse_px(x + a.cos() * rx, y + a.sin() * 13.0, 3.0, 2.4, c);
+                }
             }
-        }
-        for k in 0..8 {
-            let a = k as f32 / 8.0 * std::f32::consts::TAU;
-            stroke(&mut r, &[(x, y), (x + a.cos() * 46.0, y + a.sin() * 13.0)], 1.6, 1.6, OAK);
-            let (lx, ly) = ((x + a.cos() * 46.0) as isize, (y + a.sin() * 13.0) as isize);
-            r.rect_px(lx - 2, ly - 9, 5, 8, WHITE);
-            r.rect_px(lx - 1, ly - 13, 3, 4, [255, 196, 80, 255]);
-        }
+            for k in 0..8 {
+                let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                stroke(r, &[(x, y), (x + a.cos() * 46.0, y + a.sin() * 13.0)], 1.6, 1.6, OAK);
+                let (lx, ly) = ((x + a.cos() * 46.0) as isize, (y + a.sin() * 13.0) as isize);
+                r.rect_px(lx - 2, ly - 9, 5, 8, WHITE);
+                r.rect_px(lx - 1, ly - 13, 3, 4, [255, 196, 80, 255]);
+            }
+        });
     }
     barrel(&mut r, 25, 44, None);
     barrel(&mut r, 27, 45, Some([200, 60, 46, 255]));
@@ -593,15 +599,18 @@ pub(super) const TRAILER_SPOTS: Spots = [
 
 /// A flamingo, on one leg, on the lawn.
 fn flamingo(r: &mut HiResRoom, x: f32, y: f32, left: bool) {
-    let s = if left { -1.0f32 } else { 1.0 };
-    let pink = [250, 130, 160, 255];
-    stroke(r, &[(x, y), (x, y - 16.0)], 0.9, 0.9, DARK);
-    r.ellipse_px(x, y - 20.0, 10.0, 6.6, OUT);
-    stroke(r, &[(x + s * 7.0, y - 22.0), (x + s * 11.0, y - 29.0), (x + s * 7.0, y - 36.0), (x + s * 11.0, y - 40.0)], 3.0, 2.6, OUT);
-    r.ellipse_px(x, y - 20.0, 8.8, 5.4, pink);
-    stroke(r, &[(x + s * 7.0, y - 22.0), (x + s * 11.0, y - 29.0), (x + s * 7.0, y - 36.0), (x + s * 11.0, y - 40.0)], 1.8, 1.6, pink);
-    r.ellipse_px(x - s * 2.0, y - 20.0, 5.0, 2.6, [224, 90, 126, 255]);
-    r.rect_px((x + s * 14.0) as isize - 1, y as isize - 40, 3, 4, DARK);
+    r.at_size(0.65, x, y, |r| {
+        r.stood_on(x - 7.0, x + 7.0, y, 10.0);
+        let s = if left { -1.0f32 } else { 1.0 };
+        let pink = [250, 130, 160, 255];
+        stroke(r, &[(x, y), (x, y - 16.0)], 0.9, 0.9, DARK);
+        r.ellipse_px(x, y - 20.0, 10.0, 6.6, OUT);
+        stroke(r, &[(x + s * 7.0, y - 22.0), (x + s * 11.0, y - 29.0), (x + s * 7.0, y - 36.0), (x + s * 11.0, y - 40.0)], 3.0, 2.6, OUT);
+        r.ellipse_px(x, y - 20.0, 8.8, 5.4, pink);
+        stroke(r, &[(x + s * 7.0, y - 22.0), (x + s * 11.0, y - 29.0), (x + s * 7.0, y - 36.0), (x + s * 11.0, y - 40.0)], 1.8, 1.6, pink);
+        r.ellipse_px(x - s * 2.0, y - 20.0, 5.0, 2.6, [224, 90, 126, 255]);
+        r.rect_px((x + s * 14.0) as isize - 1, y as isize - 40, 3, 4, DARK);
+    });
 }
 
 /// A lawn chair in webbing.
@@ -702,23 +711,25 @@ pub(super) fn build_old_trailer(render: bool) -> HiResRoom {
     picture(&mut r, 520, 4, 44, 28, OAK, Art::Redwoods);
     sofa_h(&mut r, 24, 4, 8, mustard, shade(mustard, 30), shade(mustard, -44), brown);
     armchair(&mut r, 35, 5, avocado, shade(avocado, 28), shade(avocado, -34));
-    r.mark_tiles(26, 13, 5, 2, CellState::Occupied);
+    r.mark_tiles(27, 13, 3, 2, CellState::Occupied);
     if render {
         round_rug(&mut r, 500, 160, 76.0, 34.0, &[brown, mustard, avocado, mustard]);
         // The set, with a coat hanger for an aerial
-        let (x, y) = (26 * 16isize, 12 * 16isize);
-        stroke(&mut r, &[((x + 40) as f32, y as f32), ((x + 22) as f32, (y - 24) as f32)], 0.9, 0.9, STEEL);
-        stroke(&mut r, &[((x + 40) as f32, y as f32), ((x + 60) as f32, (y - 22) as f32)], 0.9, 0.9, STEEL);
-        r.rect_px(x, y, 80, 50, OUT);
-        r.rect_px(x + 2, y + 2, 76, 42, brown);
-        r.round_rect_px(x + 7, y + 6, 48, 33, 6, OUT);
-        for d in 0..29isize {
-            r.hline_px(x + 9, x + 52, y + 8 + d, if tile_hash(d as usize, 3) % 3 == 0 { [196, 214, 220, 255] } else { [120, 146, 160, 255] });
-        }
-        for d in 0..2isize {
-            r.ellipse_px((x + 66) as f32, (y + 14 + d * 14) as f32, 5.0, 5.0, OUT);
-            r.ellipse_px((x + 66) as f32, (y + 14 + d * 14) as f32, 3.6, 3.6, CREAM);
-        }
+        r.at_size(0.68, 456.0, 242.0, |r| {
+            let (x, y) = (26 * 16isize, 12 * 16isize);
+            stroke(r, &[((x + 40) as f32, y as f32), ((x + 22) as f32, (y - 24) as f32)], 0.9, 0.9, STEEL);
+            stroke(r, &[((x + 40) as f32, y as f32), ((x + 60) as f32, (y - 22) as f32)], 0.9, 0.9, STEEL);
+            r.rect_px(x, y, 80, 50, OUT);
+            r.rect_px(x + 2, y + 2, 76, 42, brown);
+            r.round_rect_px(x + 7, y + 6, 48, 33, 6, OUT);
+            for d in 0..29isize {
+                r.hline_px(x + 9, x + 52, y + 8 + d, if tile_hash(d as usize, 3) % 3 == 0 { [196, 214, 220, 255] } else { [120, 146, 160, 255] });
+            }
+            for d in 0..2isize {
+                r.ellipse_px((x + 66) as f32, (y + 14 + d * 14) as f32, 5.0, 5.0, OUT);
+                r.ellipse_px((x + 66) as f32, (y + 14 + d * 14) as f32, 3.6, 3.6, CREAM);
+            }
+        });
         // A bucket under the leak
         r.rect_px(560, 270, 22, 18, OUT);
         r.rect_px(562, 272, 18, 15, STEEL);
@@ -762,14 +773,16 @@ pub(super) fn build_old_trailer(render: bool) -> HiResRoom {
         r.rect_px(33 * 16, 30 * 16, 14 * 16, 7, OUT);
         r.rect_px(33 * 16, 30 * 16, 14 * 16, 5, [120, 80, 48, 255]);
         string_lights(&mut r, 33 * 16, 47 * 16, 25 * 16 + 6);
-        for y in 31 * 16..784isize {
-            let sway = ((y as f32 * 0.03).sin() * 9.0) as isize;
-            for x in 640 - 44 + sway..640 + 44 + sway {
-                if tile_hash(x as usize, y as usize) % 9 > 0 {
-                    r.set_px(x, y, shade([196, 164, 112, 255], (tile_hash(y as usize, x as usize) % 16) as i16 - 8));
+        r.lying(|r| {
+            for y in 31 * 16..784isize {
+                let sway = ((y as f32 * 0.03).sin() * 9.0) as isize;
+                for x in 640 - 44 + sway..640 + 44 + sway {
+                    if tile_hash(x as usize, y as usize) % 9 > 0 {
+                        r.set_px(x, y, shade([196, 164, 112, 255], (tile_hash(y as usize, x as usize) % 16) as i16 - 8));
+                    }
                 }
             }
-        }
+        });
         for k in 0..130usize {
             let h = tile_hash(k, 515);
             let (x, y) = ((30 + h % 1210) as isize, (440 + (h >> 11) % 330) as isize);
@@ -804,10 +817,8 @@ pub(super) fn build_old_trailer(render: bool) -> HiResRoom {
     lawn_chair(&mut r, 9, 35, [80, 140, 200, 255]);
     lawn_chair(&mut r, 19, 35, [226, 120, 60, 255]);
     lawn_chair(&mut r, 14, 41, [70, 150, 110, 255]);
-    if render {
-        for (x, y, l) in [(60.0f32, 480.0f32, false), (92.0, 500.0, true), (430.0, 470.0, false), (464.0, 490.0, true), (470.0, 700.0, true), (60.0, 740.0, false)] {
-            flamingo(&mut r, x, y, l);
-        }
+    for (x, y, l) in [(60.0f32, 480.0f32, false), (92.0, 500.0, true), (430.0, 470.0, false), (464.0, 490.0, true), (470.0, 700.0, true), (60.0, 740.0, false)] {
+        flamingo(&mut r, x, y, l);
     }
     tyres(&mut r, 3, 41, 3);
     flowerbed(&mut r, 21, 43, 8, 3, 4);
@@ -824,10 +835,13 @@ pub(super) fn build_old_trailer(render: bool) -> HiResRoom {
     // The truck, on blocks, and what came out of it
     car(&mut r, 57, 34, [92, 146, 154, 255], true);
     if render {
-        for (x, w) in [(57 * 16 + 18, 24isize), (57 * 16 + 116, 24)] {
-            r.rect_px(x, 38 * 16 - 8, w, 14, OUT);
-            r.rect_px(x + 1, 38 * 16 - 7, w - 2, 12, [176, 170, 160, 255]);
-        }
+        let foot = car_foot(57, 34);
+        r.at_size(CAR, foot.0, foot.1, |r| {
+            for (x, w) in [(57 * 16 + 18, 24isize), (57 * 16 + 116, 24)] {
+                r.rect_px(x, 38 * 16 - 8, w, 14, OUT);
+                r.rect_px(x + 1, 38 * 16 - 7, w - 2, 12, [176, 170, 160, 255]);
+            }
+        });
         r.ellipse_px(1010.0, 626.0, 46.0, 9.0, [54, 46, 40, 255]);
         for k in 0..9usize {
             let h = tile_hash(k, 222);
@@ -847,8 +861,8 @@ pub(super) fn build_old_trailer(render: bool) -> HiResRoom {
         r.round_rect_px(45 * 16 - 6, 43 * 16 + 4, 28, 16, 5, OUT);
         r.round_rect_px(45 * 16 - 4, 43 * 16 + 6, 24, 12, 4, [150, 156, 162, 255]);
         r.rect_px(45 * 16 + 20, 43 * 16 - 4, 3, 12, RED);
-        squirrel(&mut r, 1130.0, 760.0, true);
     }
+    squirrel(&mut r, 1130.0, 760.0, true);
     r.mark_tiles(45, 45, 1, 1, CellState::Occupied);
     pool(&mut r, 62, 43, 9, 4);
     tree(&mut r, 76, 31, 34.0, [120, 146, 66, 255]);

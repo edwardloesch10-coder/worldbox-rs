@@ -14,7 +14,7 @@ use worldbox_core::village::casino::Table;
 use worldbox_core::village::residents::{self, TownTalk, RESIDENTS, RESIDENT_USER_ID};
 use worldbox_core::village::travel::{self, Go, Mark};
 use worldbox_core::village::bar;
-use worldbox_core::village::{auction, car_lot, grocer, indoors, seats, Spot};
+use worldbox_core::village::{at_home, auction, car_lot, grocer, indoors, land, seats, storage, Spot};
 use worldbox_core::{AgentScheduler, CustomItem, ItemRarity, Race, TileKind, Unit, World, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
@@ -22,7 +22,7 @@ use crate::SandboxRes;
 
 #[path = "../../worldbox-server/src/icons.rs"]
 #[allow(dead_code)]
-mod icons;
+pub(crate) mod icons;
 #[path = "../../worldbox-server/src/bar_view.rs"]
 mod bar_view;
 #[path = "../../worldbox-server/src/shop_view.rs"]
@@ -39,11 +39,19 @@ mod casino_view;
 mod grocer_view;
 #[path = "../../worldbox-server/src/auction_view.rs"]
 mod auction_view;
+#[path = "../../worldbox-server/src/land_view.rs"]
+mod land_view;
+#[path = "../../worldbox-server/src/home_view.rs"]
+mod home_view;
+#[path = "../../worldbox-server/src/storage_view.rs"]
+mod storage_view;
+#[path = "../../worldbox-server/src/pet_view.rs"]
+mod pet_view;
 #[path = "../../worldbox-server/src/errand_view.rs"]
 mod errand_view;
 #[path = "../../worldbox-server/src/selfie.rs"]
 #[allow(dead_code)]
-mod selfie;
+pub(crate) mod selfie;
 
 use errand_view::{Errand, Goal, Till};
 
@@ -113,6 +121,8 @@ pub struct LocalTown {
     accounts: HashMap<String, Account>,
     /// And how it stands with the casinos, which the page keeps too.
     tables: HashMap<String, Table>,
+    /// What they've put away at home.
+    homes: HashMap<String, Vec<at_home::Kept>>,
     /// The town whose Auction House this is. The page keeps it, and it goes along with whatever's on
     /// screen, so that the bidding goes on wherever its people are.
     house_of: String,
@@ -169,6 +179,7 @@ impl Default for LocalTown {
             players: HashMap::new(),
             accounts: HashMap::new(),
             tables: HashMap::new(),
+            homes: HashMap::new(),
             house_of: String::new(),
             house_sent: Vec::new(),
             trips: HashMap::new(),
@@ -198,7 +209,7 @@ fn parse_race(raw: &str) -> Race {
 }
 
 /// Moves the residents into a freshly built town (the server's `seed_town_residents`).
-fn seed_residents(world: &mut World, sched: &mut AgentScheduler) {
+pub(crate) fn seed_residents(world: &mut World, sched: &mut AgentScheduler) {
     for (i, r) in RESIDENTS.iter().enumerate() {
         let Some(home) = residents::home_step(world, i) else { continue };
         let key = format!("resident-{}", i);
@@ -245,7 +256,7 @@ fn keep_everyone_inside(world: &mut World, sched: &AgentScheduler) {
         let target = world
             .custom_structures
             .iter()
-            .filter(|cs| world.interior_plane(cs.x, cs.y).is_some())
+            .filter(|cs| world.interior_plane(cs.x, cs.y).is_some() && !worldbox_core::village::land::house_at(world, (cs.x, cs.y)).is_some_and(|h| h.locked))
             .min_by(|a, b| {
                 let da = (a.x as f32 + 0.5 - ux).powi(2) + (a.y as f32 + 0.5 - uy).powi(2);
                 let db = (b.x as f32 + 0.5 - ux).powi(2) + (b.y as f32 + 0.5 - uy).powi(2);
@@ -278,6 +289,9 @@ fn switch_world(sandbox: &mut SandboxRes, chat: &mut ChatRes, town: &mut LocalTo
     keep_everyone_inside(&mut world, &sched);
     let house_of = if !town.house_of.is_empty() && town.house_of == town_of(world_id) {
         world.auction = std::mem::take(&mut sandbox.world.auction);
+        world.storage = std::mem::take(&mut sandbox.world.storage);
+        world.land.take_from(&sandbox.world.land);
+        land::step(&mut world, (wb_local_now_ms() / 1000.0) as i64);
         std::mem::take(&mut town.house_of)
     } else {
         String::new()
@@ -386,6 +400,23 @@ fn drives_as_before(world: &mut World, unit_id: u32, cars: &Value) {
     }
 }
 
+/// Gives a character back their pets (`kept` is the `pet_view::view` the page kept), and has the one
+/// that was out with them out with them.
+fn walks_as_before(world: &mut World, unit_id: u32, kept: &Value) {
+    use worldbox_core::village::pets::{Pet, MOST, NAME_LEN, STOCK};
+    let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) else { return };
+    (u.pets, u.pet_out) = (Vec::new(), 0);
+    for o in kept.get("owned").and_then(Value::as_array).into_iter().flatten().take(MOST) {
+        let s = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("");
+        let Some(breed) = STOCK.iter().position(|b| b.name == s("breed")) else { continue };
+        let name: String = s("name").chars().take(NAME_LEN).collect();
+        u.pets.push(Pet { breed: breed as u8, name: if name.is_empty() { "Pal".to_string() } else { name } });
+        if o.get("out").and_then(Value::as_bool) == Some(true) {
+            u.pet_out = u.pets.len() as u8;
+        }
+    }
+}
+
 /// Gives a character back the drink in them and in their pack from before the page was reloaded
 /// (`bar` is the `bar_view::view` the page kept).
 fn drunk_as_before(world: &mut World, unit_id: u32, bar: &Value) {
@@ -471,9 +502,30 @@ fn done_at_the_till(world: &World, uid: u32, who: &str, till: &Till, had: i64, t
         "sitting": u.and_then(|u| seats::sitting(world, u)),
         "grocer": u.map(|u| grocer_view::view(world, u)),
         "auction": u.map(|u| auction_view::view(world, u, who, now)),
+        "land": u.map(|u| land_view::view(world, u, who, now)),
+        "home": u.map(|u| home_view::view(world, u, who, &till.home, now)),
+        "storage": u.map(|u| storage_view::view(world, u, who, now)),
+        "pets": u.map(|u| pet_view::view(world, u)),
+        "kept": home_view::save(&till.home),
         "things": u.map(things_of),
         "house": worldbox_core::b64_encode(&world.auction_bytes()),
     })
+}
+
+/// What the Auction House owes somebody handed over, and the rent that's due on their locker taken,
+/// if they're in this world (`uid`) or not. What the page is told of it.
+fn settled(world: &mut World, uid: Option<u32>, who: &str, mut till: Till, now: i64) -> Value {
+    let had = till.gold;
+    let paid = auction::settle(world, who, uid);
+    till.gold += paid.coins;
+    till.gems += paid.gems;
+    let (rent, told) = storage::settle(world, who, till.gold, &mut till.account, now);
+    till.gold -= rent;
+    let mut out = done_at_the_till(world, uid.unwrap_or(u32::MAX), who, &till, had, String::new(), now);
+    out["settled"] = json!(true);
+    let from = |shop: &str, notes: Vec<String>| notes.into_iter().map(|n| json!({ "from": shop, "text": n })).collect::<Vec<_>>();
+    out["notes"] = json!([from("the Auction House", paid.notes), from(storage::SHOP, told)].concat());
+    out
 }
 
 /// Another world as it'd be if it were the one on screen, for looking into what's done there without
@@ -525,9 +577,9 @@ fn on(u: &Unit) -> (usize, usize) {
     (u.x.max(0.0) as usize, u.y.max(0.0) as usize)
 }
 
-/// Out of whatever car they're in, which goes back to the dealership. What it was.
-fn out_of_car(world: &mut World, uid: u32) -> Option<&'static str> {
-    world.units.iter_mut().find(|u| u.id == uid).and_then(car_lot::put_back).map(|i| car_lot::STOCK[i].name)
+/// Out of whatever car they're in, which goes back where it's kept. What it was, and where it is.
+fn out_of_car(world: &mut World, uid: u32) -> Option<(&'static str, String)> {
+    car_lot::put_away(world, uid).map(|(i, at)| (car_lot::STOCK[i].name, at))
 }
 
 /// What the page's request is to have done at one of the shops, the bank or the tables, or on a seat.
@@ -539,6 +591,10 @@ fn errand_of(cmd: &Value) -> Result<Errand, String> {
         "gear" => Errand::Shop(shop_view::Ask::one(s("do"), s("item"))?),
         "grocer" => Errand::Grocer(grocer_view::Ask::one(s("do"), s("item"), cmd.get("qty").and_then(Value::as_u64).unwrap_or(1).min(64) as u16)?),
         "auction" => Errand::Auction(auction_view::Ask::from(s("do"), cmd)?),
+        "land" => Errand::Land(land_view::Ask::from(s("do"), cmd)?),
+        "home" => Errand::Home(home_view::Ask::from(s("do"), cmd)?),
+        "storage" => Errand::Storage(storage_view::Ask::from(s("do"), cmd)?),
+        "pets" => Errand::Pet(pet_view::Ask::one(s("do"), s("item"), s("called"))?),
         "bank" => Errand::Bank(bank_view::Ask::one(s("do"), amount)?),
         "casino" => Errand::Casino(casino_view::Ask::one(s("do"), s("game"), s("on"), amount, cmd.get("in_gems").and_then(Value::as_bool).unwrap_or(false))?),
         "car" => Errand::Car(car_view::Ask::one(s("do"), s("item"), s("to"))?),
@@ -552,7 +608,7 @@ fn drive_cmd(car: &str, go: &Go) -> Value {
     let to = match go {
         Go::Outside => String::new(),
         Go::Home => "home".to_string(),
-        Go::InTown(b) => b.clone(),
+        Go::InTown(b) | Go::House(_, b) => b.clone(),
         Go::To(spot, mark) => match mark {
             Mark::Inside(b) => b.to_string(),
             Mark::At(..) => Some(travel::called(*spot, *mark)).filter(|c| !c.is_empty()).unwrap_or_else(|| spot.name().to_string()),
@@ -632,6 +688,31 @@ impl Player<'_> {
         Ok((text, true))
     }
 
+    /// Off to a house of theirs, or land, or somebody's house by its name (the server's `land_meant`).
+    fn visit(&mut self, text: &str) -> Done {
+        let (p, house) = land_view::find(self.world, &auction::tag(&self.id), text, self.now)?;
+        self.set_off(p.spot, house.map_or(Goal::At(p.x, p.y + 2), Goal::In), None)
+    }
+
+    /// Something at home, or in the house they're in (the server's `home_act`).
+    fn home(&mut self, ask: &home_view::Ask, cmd: &Value) -> Done {
+        self.unit()?;
+        let ask = ask.clone().at(self.world, self.uid, &auction::tag(&self.id), self.now)?;
+        // (As it was asked for, if that wasn't on the board, for asking again when they've got there.)
+        let mut again = cmd.clone();
+        if cmd.get("op") != Some(&json!("home")) {
+            again = json!({ "op": "home", "do": ask.what, "item": ask.item, "food": ask.food, "gems": ask.gems });
+            match ask.what.as_str() {
+                "store" | "fetch" if ask.qty > 0 => again["qty"] = json!(ask.qty),
+                _ => again["amount"] = json!(ask.amount),
+            }
+        }
+        if let Some(lot) = ask.lot {
+            again["house"] = json!(format!("#{lot}"));
+        }
+        self.see_to(&Errand::Home(ask), &again)
+    }
+
     /// Does it here and now if it's done here, and otherwise has them go where it is.
     fn see_to(&mut self, errand: &Errand, cmd: &Value) -> Done {
         match errand {
@@ -659,15 +740,16 @@ impl Player<'_> {
             Some(spot) => {
                 let unit = self.unit()?;
                 let mut there = world_like(&world_at(self.world_id, spot));
-                if spot.is_town() {
+                if spot.is_town() || matches!(errand, Errand::Home(_)) {
                     let _ = there.set_auction_bytes(&self.world.auction_bytes());
+                    land::step(&mut there, self.now);
                 }
                 let (x, y) = travel::middle(spot);
                 let uid = there.bring_in(unit, x, y).ok_or("There's no room for anybody else there.")?;
                 if let Some(u) = there.units.iter_mut().find(|u| u.id == uid) {
                     u.own_mind = true;
                 }
-                let mut till = Till { gold: self.till.gold, gems: self.till.gems, account: self.till.account.clone(), table: self.till.table.clone() };
+                let mut till = Till { gold: self.till.gold, gems: self.till.gems, account: self.till.account.clone(), table: self.till.table.clone(), home: self.till.home.clone() };
                 match errand.act(&mut there, uid, &who, &mut till, self.seed, self.now) {
                     Ok((_, text)) => text,
                     Err(why) if why.is_empty() => return Err(why),
@@ -703,6 +785,9 @@ impl Player<'_> {
             Goal::Home if here == to => self.world.custom_structures.iter().find(|c| Some((c.x, c.y)) == end).map_or(String::new(), |c| travel::the(&c.name)),
             goal => goal.called(to),
         };
+        if let Some(why) = self.locked_out(&goal) {
+            return Err(why);
+        }
         let there = match (&goal, end) {
             (Goal::In(_) | Goal::Home, Some(door)) => unit.inside_home == Some(door),
             (Goal::All, Some(_)) => errand.is_none(),
@@ -720,7 +805,7 @@ impl Player<'_> {
         let again = errand.map(|(_, cmd)| {
             let mut again = cmd.clone();
             if let Some(o) = again.as_object_mut() {
-                for k in ["ask", "id", "name", "gold", "gems", "bank", "casino", "seed", "arrived"] {
+                for k in ["ask", "id", "name", "gold", "gems", "bank", "casino", "kept", "seed", "arrived"] {
                     o.remove(k);
                 }
             }
@@ -751,16 +836,35 @@ impl Player<'_> {
         let mut text = travel::setting_out(&name, here, to, &what, car, travel::how_long(here, on(&unit), to, end));
         text += errand.map_or("", |e| e.0.note());
         self.trips.insert(self.id.clone(), trip);
-        Ok((left.map_or(text.clone(), |c| format!("{name} has had too much to drink to drive, so the {c} went back to the dealership. {text}")), true))
+        Ok((left.map_or(text.clone(), |(c, at)| format!("{name} has had too much to drink to drive, so the {c} is back {at}. {text}")), true))
+    }
+
+    /// Why they can't go somewhere, if it's a house that's locked to them.
+    fn locked_out(&self, goal: &Goal) -> Option<String> {
+        let Goal::In(house) = goal else { return None };
+        land::locked_out(self.world, &auction::tag(&self.id), house)
+    }
+
+    /// The server's `WorldManager::car_act`, for putting one in the garage of a house of theirs.
+    fn garage(&mut self, ask: &car_view::Ask) -> Done {
+        let unit = self.unit()?;
+        let (which, spot, house) = car_lot::to_garage(self.world, &unit, &auction::tag(&self.id), &ask.item, &ask.to, self.now)?;
+        let door = goal_tile(self.world, self.sched, &self.id, self.here(), &Goal::In(house.clone()));
+        if self.here() == spot && car_lot::driving(&unit) == Some(which) && unit.inside_home.is_some() && unit.inside_home == door {
+            return car_view::act(self.world, self.uid, ask, 0, self.now).map(|(_, t)| (t, false));
+        }
+        self.drive(&car_view::Ask { what: "drive".to_string(), item: car_lot::STOCK[which].name.to_string(), to: house })
     }
 
     /// The server's `WorldManager::drive`.
     fn drive(&mut self, ask: &car_view::Ask) -> Done {
         let unit = self.unit()?;
         let here = self.here();
-        let which = car_lot::could_drive(&unit, &ask.item)?;
+        let which = car_lot::could_drive(self.world, &unit, &ask.item)?;
         let out = car_lot::driving(&unit) == Some(which);
+        let home = land_view::house_meant(self.world, &auction::tag(&self.id), &ask.to, self.now);
         let go = match ask.to.trim() {
+            _ if home.is_some() => home.unwrap_or(Go::Home),
             // (Out of the dealership and no further: where to is for them to say.)
             "" if !out => Go::Outside,
             "" => return Err(self.where_to()),
@@ -779,24 +883,25 @@ impl Player<'_> {
             return self.go(&go);
         }
         let car = car_lot::STOCK[which].name;
-        if here.is_town() {
+        let (spot, place) = car_lot::kept_at(self.world, &unit, which);
+        if here == spot {
             match car_lot::take_out(self.world, self.uid, car, self.now) {
                 Ok(_) => {
                     let done = self.go(&go);
                     if done.is_err() {
-                        // (Not left sitting in it in the showroom.)
+                        // (Not left sitting in it in the showroom, or the garage.)
                         out_of_car(self.world, self.uid);
                     }
                     let (text, trip) = done?;
-                    return Ok(if go == Go::Outside { (format!("{} has the {car} out in front of the Car Dealership. {}", self.name, self.where_to()), trip) } else { (text, trip) });
+                    return Ok(if go == Go::Outside { (format!("{} has the {car} out in front of {}. {}", self.name, if place == car_lot::SHOP { travel::the(&place) } else { place.clone() }, self.where_to()), trip) } else { (text, trip) });
                 }
                 Err(why) if travel::wanted_at(&why).is_none() => return Err(why),
-                Err(_) if self.arrived => return Err(format!("{} couldn't get into the Car Dealership.", self.name)),
+                Err(_) if self.arrived => return Err(format!("{} couldn't get into {}.", self.name, travel::the(&place))),
                 Err(_) => {}
             }
         }
         let (errand, cmd) = (Errand::Drive(which, go.clone()), drive_cmd(car, &go));
-        self.set_off(Spot::TOWN, Goal::In(car_lot::SHOP.to_string()), Some((&errand, &cmd)))
+        self.set_off(spot, Goal::In(place), Some((&errand, &cmd)))
     }
 
     /// The server's `WorldManager::sit`.
@@ -823,11 +928,14 @@ impl Player<'_> {
         }
     }
 
-    /// Puts them straight down somewhere (only ever because the person playing them asked for just
-    /// that). In another world, the page puts them there: where, and what's said.
+    /// Puts them straight down somewhere (only ever because the person playing them clicked it on the
+    /// map). In another world, the page puts them there: where, and what's said.
     fn teleport(&mut self, go: &Go) -> Result<Value, String> {
         self.unit()?;
         let (to, goal) = Goal::meant(self.here(), go)?;
+        if let Some(why) = self.locked_out(&goal) {
+            return Err(why);
+        }
         self.trips.remove(&self.id);
         let text = goal.teleported(&self.name, to);
         if to != self.here() {
@@ -891,7 +999,7 @@ fn keep_going(world: &mut World, town: &mut LocalTown, now: i64) {
             match &trip.goal {
                 _ if !errands.is_empty() => String::new(),
                 Goal::Home => format!("{} got home.", unit.name),
-                goal => travel::arrived(&unit.name, trip.to, &goal.called(trip.to), car),
+                goal => travel::arrived(&unit.name, trip.to, &goal.called(trip.to), car) + land::about_the_car(world, &unit),
             }
         } else {
             trip.tries += 1;
@@ -899,7 +1007,8 @@ fn keep_going(world: &mut World, town: &mut LocalTown, now: i64) {
                 town.trips.insert(id, trip);
                 continue;
             }
-            format!("{} couldn't get any further.", unit.name)
+            let locked = if let Goal::In(house) = &trip.goal { land::locked_out(world, &unit.who, house) } else { None };
+            locked.unwrap_or_else(|| format!("{} couldn't get any further.", unit.name))
         };
         town.trips.remove(&id);
         town.came.insert(id, json!({ "at": wb_local_now_ms(), "text": text, "errands": errands }));
@@ -911,14 +1020,14 @@ fn slugged(slug: &str) -> Spot {
     Spot::from_slug(slug).unwrap_or(Spot::TOWN)
 }
 
-fn data_url(png: &[u8]) -> String {
+pub(crate) fn data_url(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", worldbox_core::b64_encode(png))
 }
 
 /// What they have to spend, and their accounts, as the page keeps them.
 fn till_of(cmd: &Value) -> Till {
     let n = |k: &str| cmd.get(k).and_then(Value::as_i64).unwrap_or(0);
-    Till { gold: n("gold"), gems: n("gems"), account: bank_view::load(cmd.get("bank").unwrap_or(&Value::Null)), table: casino_view::load(cmd.get("casino").unwrap_or(&Value::Null)) }
+    Till { gold: n("gold"), gems: n("gems"), account: bank_view::load(cmd.get("bank").unwrap_or(&Value::Null)), table: casino_view::load(cmd.get("casino").unwrap_or(&Value::Null)), home: home_view::load(cmd.get("kept").unwrap_or(&Value::Null)) }
 }
 
 /// Does what's asked of a character, and says what came of it.
@@ -967,6 +1076,9 @@ fn asked(world: &mut World, town: &mut LocalTown, uid: u32, cmd: &Value) -> Valu
         "sit" if !them.arrived => them.sit(&s("seat"), &s("to")),
         _ => errand_of(cmd).and_then(|errand| match &errand {
             Errand::Car(ask) if ask.what == "drive" => them.drive(ask),
+            Errand::Car(ask) if ask.at_home() => them.garage(ask),
+            Errand::Land(ask) if ask.what == "visit" => them.visit(&ask.lot),
+            Errand::Home(ask) => them.home(ask, cmd),
             errand => them.see_to(errand, cmd),
         }),
     };
@@ -983,7 +1095,8 @@ fn asked(world: &mut World, town: &mut LocalTown, uid: u32, cmd: &Value) -> Valu
     }
     let Player { id, till, .. } = them;
     town.accounts.insert(id.clone(), till.account);
-    town.tables.insert(id, till.table);
+    town.tables.insert(id.clone(), till.table);
+    town.homes.insert(id, till.home);
     out
 }
 
@@ -992,17 +1105,31 @@ fn asked(world: &mut World, town: &mut LocalTown, uid: u32, cmd: &Value) -> Valu
 fn heard(them: &mut Player, line: &str, cmd: &Value) -> (Option<Done>, Value) {
     let here = them.here();
     let places = them.places();
-    if let Some(to) = travel::teleport(line).filter(|_| !them.arrived) {
-        return match travel_view::place(&to, here, &places).and_then(|go| them.teleport(&go)) {
-            Ok(mut out) => {
-                out["teleported"] = json!(true);
-                (Some(Ok((out["text"].as_str().unwrap_or_default().to_string(), true))), out)
-            }
-            Err(why) => (Some(Err(why)), json!({})),
-        };
+    if travel::wants_fast_travel(line) {
+        return (Some(Ok((travel_view::FAST_LINE.to_string(), false))), json!({ "show_map": true }));
     }
     if travel_view::wants_map(line) {
         return (Some(Ok((travel_view::MAP_LINE.to_string(), false))), json!({ "show_map": true }));
+    }
+    // (At home, or about home, comes before the rest: "go to my house and put 50 coins in the safe".)
+    let inside = them.world.units.iter().find(|u| u.id == them.uid).is_some_and(|u| at_home::house_in(them.world, u).is_some());
+    let owns = at_home::houses(them.world, &auction::tag(&them.id), them.now).next().is_some();
+    // (But a locker's a locker, and "storage" is one for somebody with no house to keep a chest in.)
+    match storage_view::hear(line, owns) {
+        Some(storage_view::Heard::Board) => return (Some(Ok((storage_view::BOARD_LINE.to_string(), false))), json!({ "show_storage": true })),
+        Some(storage_view::Heard::Do(ask)) => return (Some(them.see_to(&Errand::Storage(ask), cmd)), json!({})),
+        None => {}
+    }
+    let pets = them.world.units.iter().find(|u| u.id == them.uid).map_or(Vec::new(), pet_view::names);
+    match pet_view::hear(line, &pets) {
+        Some(pet_view::Heard::Do(ask)) => return (Some(them.see_to(&Errand::Pet(ask), cmd)), json!({})),
+        Some(about) => return (Some(them.see_to(&Errand::Said(line.to_string()), cmd)), json!({ "show_pets": about == pet_view::Heard::Board })),
+        None => {}
+    }
+    match home_view::hear(line, inside, owns) {
+        Some(home_view::Heard::Board(tab)) => return (Some(Ok((home_view::board_line(tab).to_string(), false))), json!({ "show_home": tab })),
+        Some(home_view::Heard::Do(ask)) => return (Some(them.home(&ask, cmd)), json!({})),
+        None => {}
     }
     // (Sitting down comes first: "go to the park and sit on a bench" is both.)
     let round_here: Vec<String> = them.world.custom_structures.iter().map(|c| c.name.clone()).chain(places.iter().cloned()).collect();
@@ -1021,19 +1148,27 @@ fn heard(them: &mut Player, line: &str, cmd: &Value) -> (Option<Done>, Value) {
         return (Some(done), json!({}));
     }
     let said = Errand::Said(line.to_string());
+    match land_view::hear(line, &land_view::houses(them.world)) {
+        Some(land_view::Heard::Do(ask)) if ask.what == "visit" => return (Some(them.visit(&ask.lot)), json!({})),
+        Some(land_view::Heard::Board { build }) => return (Some(them.see_to(&said, cmd)), json!({ "show_land": { "build": build } })),
+        Some(land_view::Heard::Do(ask)) => return (Some(them.see_to(&Errand::Land(ask), cmd)), json!({})),
+        None => {}
+    }
     if let Some(about) = auction_view::hear(line) {
         let show = match &about {
-            auction_view::Heard::Do(a) if a.what == "list" && (a.secs == 0 || a.item.is_empty()) => json!({ "sell": a.item, "qty": a.qty, "start": a.start, "secs": a.secs }),
+            auction_view::Heard::Do(a) if a.what == "list" && (a.secs == 0 || a.item.is_empty()) => json!({ "sell": a.item, "qty": a.qty, "start": a.start, "secs": a.secs, "gems": a.gems }),
             auction_view::Heard::Board => json!({}),
             _ => Value::Null,
         };
         return (Some(them.see_to(&said, cmd)), json!({ "show_auction": show }));
     }
-    if let Some(about) = grocer_view::hear(line) {
-        return (Some(them.see_to(&said, cmd)), json!({ "show_grocer": about == grocer_view::Heard::Stock }));
+    let in_cafe = them.world.units.iter().find(|u| u.id == them.uid).is_some_and(|u| worldbox_core::village::cafe::in_shop(them.world, u));
+    if let Some(about) = grocer_view::hear_at(line, in_cafe) {
+        return (Some(them.see_to(&said, cmd)), json!({ "show_grocer": about.shows() }));
     }
     match car_view::hear(line) {
         Some(car_view::Heard::Do(ask)) if ask.what == "drive" => return (Some(them.drive(&ask)), json!({})),
+        Some(car_view::Heard::Do(ask)) if ask.at_home() => return (Some(them.garage(&ask)), json!({})),
         Some(about) => return (Some(them.see_to(&said, cmd)), json!({ "show_cars": about == car_view::Heard::Stock })),
         None => {}
     }
@@ -1095,6 +1230,16 @@ pub fn local_commands(mut sandbox: ResMut<SandboxRes>, mut chat: ResMut<ChatRes>
                 }
                 let n = cmd.get("n").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let world = &mut sandbox.world;
+                // (The Auction House as the page last had it, and whose land's whose, if this is the first it's
+                // been seen. That comes first: they may be in a house of somebody's.)
+                if town.house_of != town_of(&town.world_id) {
+                    let kept = worldbox_core::b64_decode(&s("house")).ok().filter(|b| !b.is_empty());
+                    if let Some(Err(why)) = kept.map(|b| world.set_auction_bytes(&b)) {
+                        warn!("couldn't open the Auction House: {why}");
+                    }
+                    land::step(world, (wb_local_now_ms() / 1000.0) as i64);
+                    town.house_of = town_of(&town.world_id).to_string();
+                }
                 spawn_player(world, &mut town, &s("id"), &s("name"), &s("race"), &s("bio"), n);
                 stand_where_they_were(world, &mut town, &cmd);
                 if let Some(trip) = cmd.get("trip").and_then(Trip::load) {
@@ -1109,42 +1254,33 @@ pub fn local_commands(mut sandbox: ResMut<SandboxRes>, mut chat: ResMut<ChatRes>
                 if let (Some(uid), Some(cars)) = (town.players.get(&s("id")), cmd.get("cars")) {
                     drives_as_before(world, *uid, cars);
                 }
+                if let (Some(uid), Some(kept)) = (town.players.get(&s("id")), cmd.get("pets")) {
+                    walks_as_before(world, *uid, kept);
+                }
                 if let (Some(uid), Some(food)) = (town.players.get(&s("id")), cmd.get("grocer")) {
                     stocked_as_before(world, *uid, food);
                 }
                 if let (Some(uid), Some(things)) = (town.players.get(&s("id")), cmd.get("things")) {
                     owns_as_before(world, *uid, things);
                 }
-                // (The Auction House as the page last had it, if this is the first it's been seen.)
-                if town.house_of != town_of(&town.world_id) {
-                    let kept = worldbox_core::b64_decode(&s("house")).ok().filter(|b| !b.is_empty());
-                    if let Some(Err(why)) = kept.map(|b| world.set_auction_bytes(&b)) {
-                        warn!("couldn't open the Auction House: {why}");
-                    }
-                    town.house_of = town_of(&town.world_id).to_string();
-                }
                 town.accounts.insert(s("id"), bank_view::load(cmd.get("bank").unwrap_or(&Value::Null)));
                 town.tables.insert(s("id"), casino_view::load(cmd.get("casino").unwrap_or(&Value::Null)));
+                town.homes.insert(s("id"), home_view::load(cmd.get("kept").unwrap_or(&Value::Null)));
                 town.publish_in = 0.0;
             }
-            // What the Auction House owes them.
+            // What the Auction House owes them, and any rent that's due on their locker (wherever they are).
             "settle" => {
-                let who = auction::tag(&s("id"));
-                let Some(uid) = town.players.get(&s("id")).copied() else {
-                    wb_local_put("__wbLocalBar", &s("ask"), &json!({ "error": "They aren't in the world right now." }).to_string());
+                if s("town") != town.house_of {
+                    wb_local_put("__wbLocalBar", &s("ask"), &json!({ "error": "Another town's on screen." }).to_string());
                     continue;
-                };
-                let mut till = till_of(&cmd);
-                let had = till.gold;
-                let paid = auction::settle(&mut sandbox.world, &who, Some(uid));
-                till.gold += paid.coins;
-                let mut out = done_at_the_till(&sandbox.world, uid, &who, &till, had, String::new(), (wb_local_now_ms() / 1000.0) as i64);
-                out["notes"] = json!(paid.notes);
+                }
+                let uid = town.players.get(&s("id")).copied();
+                let out = settled(&mut sandbox.world, uid, &auction::tag(&s("id")), till_of(&cmd), (wb_local_now_ms() / 1000.0) as i64);
                 wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
                 town.publish_in = 0.0;
             }
             // Something for a character to do: said to them, or asked for on one of the boards or the map.
-            "talk" | "go" | "car" | "sit" | "casino" | "grocer" | "auction" | "bank" | "drink" | "gear" => {
+            "talk" | "go" | "car" | "sit" | "casino" | "grocer" | "auction" | "storage" | "pets" | "land" | "home" | "bank" | "drink" | "gear" => {
                 let Some(uid) = town.players.get(&s("id")).copied() else {
                     wb_local_put("__wbLocalBar", &s("ask"), &json!({ "error": "They aren't in the world right now." }).to_string());
                     continue;
@@ -1161,11 +1297,24 @@ pub fn local_commands(mut sandbox: ResMut<SandboxRes>, mut chat: ResMut<ChatRes>
                 out["open"] = json!(true);
                 wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
             }
+            "land_board" => {
+                let id = s("id");
+                let mut out = land_view::board(&sandbox.world, (!id.is_empty()).then(|| auction::tag(&id)).as_deref());
+                out["open"] = json!(true);
+                wb_local_put("__wbLocalBar", &s("ask"), &out.to_string());
+            }
+            "house_picture" => {
+                let n = |k: &str| cmd.get(k).and_then(Value::as_u64).unwrap_or(0) as usize;
+                wb_local_put("__wbLocalBar", &s("ask"), &json!({ "picture": land_view::house_picture(n("plan"), n("wall"), n("roof")) }).to_string());
+            }
             "groceries" => {
                 wb_local_put("__wbLocalBar", "groceries", &json!(grocer_view::stock()).to_string());
             }
             "car_lot" => {
                 wb_local_put("__wbLocalBar", "cars", &json!(car_view::stock()).to_string());
+            }
+            "pet_shop" => {
+                wb_local_put("__wbLocalBar", "pets", &json!(pet_view::stock()).to_string());
             }
             "casino_games" => {
                 wb_local_put("__wbLocalBar", "casino", &casino_view::games().to_string());
@@ -1270,7 +1419,7 @@ fn gathering_targets(world: &World, u: &Unit) -> Value {
 
 /// What the character sheet shows about a character in the world (the server's `sheet_view`
 /// stats and inventory parts).
-fn unit_view(world: &World, u: &Unit, who: &str, race: Race, account: &Account, table: &Table) -> Value {
+fn unit_view(world: &World, u: &Unit, who: &str, race: Race, account: &Account, table: &Table, kept: &[at_home::Kept]) -> Value {
     use icons::{icon_data_url, item_kind_art, BOAT, STONE, WOOD};
     let inv = &u.inventory;
     let custom_weapon = u.held_item_id.and_then(|hid| {
@@ -1364,7 +1513,11 @@ fn unit_view(world: &World, u: &Unit, who: &str, race: Race, account: &Account, 
         "sitting": seats::sitting(world, u),
         "grocer": grocer_view::view(world, u),
         "auction": auction_view::view(world, u, who, (wb_local_now_ms() / 1000.0) as i64),
-        "owed": auction::owes(world, who, Some(u.id)),
+        "land": land_view::view(world, u, who, (wb_local_now_ms() / 1000.0) as i64),
+        "home": home_view::view(world, u, who, kept, (wb_local_now_ms() / 1000.0) as i64),
+        "pets": pet_view::view(world, u),
+        "storage": storage_view::view(world, u, who, (wb_local_now_ms() / 1000.0) as i64),
+        "owed": auction::owes(world, who, Some(u.id)) || storage::owes(world, who, (wb_local_now_ms() / 1000.0) as i64),
         "things": things_of(u),
         "targets": gathering_targets(world, u),
     })
@@ -1392,7 +1545,7 @@ pub fn local_publish(time: Res<Time>, sandbox: Res<SandboxRes>, mut town: ResMut
     for (id, uid) in &town.players {
         let Some(u) = world.units.iter().find(|u| u.id == *uid && u.hp > 0.0) else { continue };
         let race = town.sched.characters.get(id).map(|c| c.race).unwrap_or(Race::Human);
-        let mut view = unit_view(world, u, &auction::tag(id), race, town.accounts.get(id).unwrap_or(&Account::default()), town.tables.get(id).unwrap_or(&Table::default()));
+        let mut view = unit_view(world, u, &auction::tag(id), race, town.accounts.get(id).unwrap_or(&Account::default()), town.tables.get(id).unwrap_or(&Table::default()), town.homes.get(id).map_or(&[], Vec::as_slice));
         // (Where they are and where they're going, for the page to keep, and to take them on.)
         view["pos"] = json!({ "world": town.world_id, "at": [u.x, u.y], "inside": u.inside_home.map(|h| [h.0, h.1]) });
         let trip = town.trips.get(id);
@@ -1407,8 +1560,13 @@ pub fn local_publish(time: Res<Time>, sandbox: Res<SandboxRes>, mut town: ResMut
         .map(|(n, x0, y0, x1, y1)| json!([n, x0, y0, x1, y1]))
         .collect();
     let names: Vec<&str> = world.units.iter().filter(|u| u.hp > 0.0).map(|u| u.name.as_str()).collect();
+    // (Rent's due from somebody who isn't here: the page has it seen to all the same.)
+    let now = (wb_local_now_ms() / 1000.0) as i64;
+    let here: Vec<String> = town.players.keys().map(|id| auction::tag(id)).collect();
+    let owed_away = storage::due(world, now).iter().chain(world.storage.notes.iter().map(|n| &n.0)).any(|who| !here.contains(who));
     let state = json!({
         "world": town.world_id,
+        "owed_away": owed_away,
         "names": names,
         "seed": world.seed,
         "places": places,
@@ -1489,8 +1647,144 @@ mod tests {
         town.trips.insert("w".into(), Trip::load(&trip).unwrap());
         walk(&mut world, &mut town);
 
-        // Teleporting is only for when it's asked for.
+        // Fast travel is only for a click on the map.
         let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "teleport to the bank" })));
+        assert_eq!((&out["jump"], &out["show_map"], &out["teleported"]), (&Value::Null, &json!(true), &Value::Null), "{out}");
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "go", "to": "the bank", "teleport": true })));
         assert_eq!((&out["jump"], &out["put"], &out["teleported"]), (&json!(""), &json!("in:Pioneer Bank"), &json!(true)), "{out}");
+    }
+
+    #[test]
+    fn pets_are_bought_without_a_server_too() {
+        let (mut world, mut town, uid) = town_with_wanda("norcal-town");
+        let ask = |mut cmd: Value, gems: i64| {
+            cmd["id"] = json!("w");
+            cmd["name"] = json!("Wanda");
+            cmd["gems"] = json!(gems);
+            cmd
+        };
+        assert_eq!(asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "show me the pets" }), 9))["show_pets"], json!(true));
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "pets", "do": "buy", "item": "Lop Rabbit" }), 9));
+        assert!(out["error"].is_null() && out["trip"] == json!(true), "{out}");
+        walk(&mut world, &mut town);
+        let mut e = town.came.remove("w").unwrap()["errands"][0].clone();
+        e["arrived"] = json!(true);
+        let out = asked(&mut world, &mut town, uid, &ask(e, 9));
+        assert_eq!((&out["gems"], &out["pets"]["owned"][0]["breed"], &out["pets"]["owned"][0]["out"]), (&json!(7), &json!("Lop Rabbit"), &json!(true)), "{out}");
+        assert_ne!(out["pets"]["with"], json!("Wanda"), "it's not called after its owner");
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "pets", "do": "rename", "item": out["pets"]["with"], "called": "Flop" }), 7));
+        assert_eq!(out["pets"]["with"], json!("Flop"), "{out}");
+        // The page keeps it, and it's there again on the next part of the map.
+        let (mut next, _, uid) = town_with_wanda("norcal-town__oak-savanna");
+        walks_as_before(&mut next, uid, &out["pets"]);
+        let u = next.units.iter().find(|u| u.id == uid).unwrap();
+        assert_eq!(worldbox_core::village::pets::with(u).unwrap().full(), "Flop the Lop Rabbit");
+    }
+
+    #[test]
+    fn lockers_are_rented_without_a_server_too() {
+        let (mut world, mut town, uid) = town_with_wanda("norcal-town");
+        let ask = |mut cmd: Value, gold: i64| {
+            cmd["id"] = json!("w");
+            cmd["name"] = json!("Wanda");
+            cmd["gold"] = json!(gold);
+            cmd
+        };
+        owns_as_before(&mut world, uid, &json!([{ "name": "Old Clock", "category": "tool", "description": "Stopped.", "qty": 1, "art": "6x6|#ffffff,#000000|001100/012210/122221/122221/012210/001100", "hold": "tool", "rarity": "Epic" }]));
+        assert_eq!(asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "how much is a locker?" }), 40))["show_storage"], json!(true));
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "rent a small locker" }), 40));
+        assert!(out["error"].is_null() && out["trip"] == json!(true), "{out}");
+        walk(&mut world, &mut town);
+        let mut e = town.came.remove("w").unwrap()["errands"][0].clone();
+        e["arrived"] = json!(true);
+        let out = asked(&mut world, &mut town, uid, &ask(e, 40));
+        assert_eq!((&out["cost"], &out["storage"]["locker"]["size"]), (&json!(15), &json!("Small")), "{out}");
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "storage", "do": "store", "item": "Old Clock" }), 25));
+        assert_eq!((&out["storage"]["locker"]["things"][0]["name"], &out["things"]), (&json!("Old Clock"), &json!([])), "{out}");
+        // It goes with them to the rest of the map, and the rent's taken wherever they are.
+        let mut next = World::generate_for_world_id("norcal-town", seed_for("norcal-town"));
+        next.set_auction_bytes(&worldbox_core::b64_decode(out["house"].as_str().unwrap()).unwrap()).unwrap();
+        let who = auction::tag("w");
+        let now = next.storage.lockers[0].until;
+        assert!(storage::owes(&next, &who, now) && !storage::owes(&next, &who, now - 1));
+        let till = |gold: i64| till_of(&json!({ "gold": gold }));
+        let out = settled(&mut next, None, &who, till(25), now);
+        assert_eq!((&out["cost"], &out["settled"], &out["bar"], &out["notes"][0]["from"]), (&json!(15), &json!(true), &Value::Null, &json!("Stowaway Storage")), "{out}");
+        // And if it isn't there, what's in the locker's sold.
+        let now = next.storage.lockers[0].until;
+        let out = settled(&mut next, None, &who, till(10), now);
+        assert_eq!((&out["cost"], next.storage.lockers.len()), (&json!(0), 0), "{}", out["notes"]);
+        assert!(next.auction.lots.iter().any(|l| l.item.name == "Old Clock" && l.seller_name == storage::SHOP && !l.gems));
+    }
+
+    #[test]
+    fn land_is_bought_and_built_on_without_a_server_too() {
+        let (mut world, mut town, uid) = town_with_wanda("norcal-town");
+        let ask = |mut cmd: Value| {
+            cmd["id"] = json!("w");
+            cmd["name"] = json!("Wanda");
+            cmd["gold"] = json!(1000);
+            cmd["gems"] = json!(9);
+            cmd
+        };
+        let do_it = |world: &mut World, town: &mut LocalTown, cmd: Value| {
+            let out = asked(world, town, uid, &ask(cmd));
+            assert!(out["error"].is_null() && out["trip"] == json!(true), "{out}");
+            walk(world, town);
+            let mut e = town.came.remove("w").unwrap()["errands"][0].clone();
+            e["arrived"] = json!(true);
+            asked(world, town, uid, &ask(e))
+        };
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "what land is for sale" })));
+        assert_eq!(out["show_land"], json!({ "build": false }), "{out}");
+        let out = do_it(&mut world, &mut town, json!({ "op": "land", "do": "buy", "lot": "Lot 2, Edge of Town" }));
+        assert_eq!((&out["gems"], &out["cost"], &out["land"]["owned"][0]["address"]), (&json!(4), &json!(0), &json!("Lot 2, Edge of Town")), "{out}");
+        let code = out["land"]["owned"][0]["code"].clone();
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "land", "do": "build", "lot": format!("#{code}"), "plan": 0, "walls": 5, "roof": 1, "called": "" })));
+        assert_eq!((&out["cost"], &out["gems"], &out["land"]["owned"][0]["house"]["name"]), (&json!(0), &json!(7), &json!("Wanda's Cabin")), "{out}");
+        // It's kept with the Auction House's books, for wherever they go next.
+        let mut next = World::generate_for_world_id("norcal-town", seed_for("norcal-town"));
+        next.set_auction_bytes(&worldbox_core::b64_decode(out["house"].as_str().unwrap()).unwrap()).unwrap();
+        land::step(&mut next, i64::MAX - 1);
+        assert!(next.custom_structures.iter().any(|c| c.name == "Wanda's Cabin" && next.interior_plane(c.x, c.y).is_some()));
+        world.land.held[0].home.as_mut().unwrap().ready = 0;
+        world.land.changed();
+        land::step(&mut world, 1);
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "go to my house" })));
+        assert!(out["text"].as_str().unwrap().contains("Wanda's Cabin"), "{out}");
+        walk(&mut world, &mut town);
+        assert!(world.units.iter().find(|u| u.id == uid).unwrap().inside_home.is_some_and(|h| world.custom_structures.iter().any(|c| (c.x, c.y) == h && c.name == "Wanda's Cabin")));
+        // The safe there keeps what's put in it, with the rest of what the page keeps of theirs.
+        let home = |world: &mut World, town: &mut LocalTown, mut cmd: Value, kept: &Value| {
+            cmd["op"] = json!("home");
+            cmd["kept"] = kept.clone();
+            asked(world, town, uid, &ask(cmd))
+        };
+        let out = home(&mut world, &mut town, json!({ "do": "put", "amount": 250, "currency": "coins" }), &Value::Null);
+        assert_eq!((&out["cost"], &out["home"]["houses"][0]["coins"], &out["home"]["here"]["yours"]), (&json!(250), &json!(250), &json!(true)), "{out}");
+        let kept = out["kept"].clone();
+        let out = home(&mut world, &mut town, json!({ "do": "take", "amount": "all", "currency": "coins" }), &kept);
+        assert_eq!((&out["cost"], &out["home"]["houses"][0]["coins"]), (&json!(-250), &json!(0)), "{out}");
+        let out = home(&mut world, &mut town, json!({ "do": "use", "item": "bed" }), &kept);
+        assert!(out["text"].as_str().unwrap().contains("sleeping soundly") && out["kept"] == kept, "{out}");
+        let mut cmd = ask(json!({ "op": "talk", "text": "what's in my safe?" }));
+        cmd["kept"] = kept.clone();
+        assert_eq!(asked(&mut world, &mut town, uid, &cmd)["show_home"], json!("safe"));
+        // The door locks, and a car's driven into the garage and out again.
+        let out = home(&mut world, &mut town, json!({ "do": "lock" }), &kept);
+        assert!(out["home"]["houses"][0]["locked"] == json!(true) && out["house"].is_string(), "{out}");
+        assert!(world.land.held[0].locked && !land::locked_to(&world, world.units.iter().find(|u| u.id == uid).unwrap(), world.units.iter().find(|u| u.id == uid).unwrap().inside_home.unwrap()));
+        world.units.iter_mut().find(|u| u.id == uid).unwrap().cars = 0b11;
+        // (To the dealership for it first, and then home in it.)
+        town.came.clear();
+        let out = do_it(&mut world, &mut town, json!({ "op": "car", "do": "park", "item": worldbox_core::village::car_lot::STOCK[1].name, "to": format!("#{code}") }));
+        assert!(out["error"].is_null() && out["trip"] == json!(true), "{out}");
+        walk(&mut world, &mut town);
+        assert_eq!(world.land.held[0].cars(), vec![1]);
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "talk", "text": "sit down" })));
+        assert_eq!((&out["cars"]["owned"][1]["at"], &out["cars"]["driving"]), (&json!("Wanda's Cabin"), &Value::Null), "{out}");
+        let out = asked(&mut world, &mut town, uid, &ask(json!({ "op": "car", "do": "drive", "item": worldbox_core::village::car_lot::STOCK[1].name, "to": "cattle ranch" })));
+        assert!(out["error"].is_null() && out["trip"] == json!(true), "{out}");
+        assert!(world.land.held[0].cars().is_empty());
     }
 }

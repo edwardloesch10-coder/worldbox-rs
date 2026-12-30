@@ -4,13 +4,14 @@
 //! Scenery only, drawn by each viewer's page, like the logging town (camp.rs).
 
 use bevy::prelude::*;
+use worldbox_core::village::scale::Scaled;
 use worldbox_core::village::casino_town::{
     is_casino_town, off_the_river, river_half_width, CasinoThing, DOCK, OWNER, PARKING, PLAZA, PROPS,
     STRIP, STRIP_ROW, TOWN_NAME,
 };
 use worldbox_core::village::resident_art::{staff, Step, SECURITY, STAFF, WAITRESS};
 use worldbox_core::village_interiors::{casino_people, casino_slots, village_interior_plane};
-use worldbox_core::{custom_structure_tile_rect, CellState, PlaneGrid, TileKind, World, WORLD_H};
+use worldbox_core::{custom_structure_tile_rect, CellState, PlaneGrid, TileKind, World};
 
 use crate::nephilim::{fbm, hash, image_of, tile_to_world, Sheet, OUTLINE};
 use crate::sprites::{AVATAR_TALL, INDOORS_SCALE};
@@ -28,15 +29,12 @@ fn wb_report_casino(_s: &str) {}
 
 /// Pixels per tile of the ground picture.
 const PX: f32 = 10.0;
-/// World units per pixel for the things standing about.
-const THING_SCALE: f32 = 0.9;
 /// And for the people, who stand as tall as the characters who come in.
 const PERSON_SCALE: f32 = AVATAR_TALL * INDOORS_SCALE / 32.0;
 /// How many pictures the things that move have.
 const FRAMES: usize = 4;
 /// The room fills this many world units when it's open, and stands in front of everything.
 const ROOM: Vec2 = Vec2::new(800.0, 500.0);
-const ROOM_FRONT_Z: f32 = 21.0;
 
 type Rgb = [u8; 3];
 const GOLD: Rgb = [240, 194, 78];
@@ -94,7 +92,7 @@ fn frames_of(thing: CasinoThing) -> usize {
 }
 
 /// One of the things, as a picture; `k` is which of its pictures.
-fn draw_thing(thing: CasinoThing, k: usize) -> Sheet {
+pub(crate) fn draw_thing(thing: CasinoThing, k: usize) -> Sheet {
     let v = Vec2::new;
     match thing {
         CasinoThing::WelcomeSign => {
@@ -621,7 +619,7 @@ pub fn sync_casino(
                 let wait = 2.0 + unit(&mut rng) * 12.0;
                 kids.spawn((
                     person(&people[kind][0]),
-                    Transform::from_xyz(0.0, 0.0, ROOM_FRONT_Z),
+                    Transform::from_xyz(0.0, 0.0, crate::buildings::room_depth(y as f32)),
                     Worker { kind, pos, goal: pos, home: pos, wait, step: 0.0, left: i % 2 == 0, rng },
                 ));
             }
@@ -631,7 +629,7 @@ pub fn sync_casino(
                 let at = Vec2::new((px.x / 1280.0 - 0.5) * ROOM.x, (0.5 - px.y / 800.0) * ROOM.y);
                 kids.spawn((
                     Sprite { image: light.clone(), custom_size: Some(Vec2::new(10.0, 3.75)), ..default() },
-                    Transform::from_xyz(at.x, at.y, ROOM_FRONT_Z - 0.5),
+                    Transform::from_xyz(at.x, at.y, crate::buildings::room_depth(y as f32)),
                     SlotLight(i as i32),
                 ));
             }
@@ -652,7 +650,7 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, world: &World) -
     for p in &PROPS {
         if !pictures.iter().any(|x| x.0 == p.thing) {
             let sheets: Vec<Sheet> = (0..frames_of(p.thing)).map(|k| draw_thing(p.thing, k)).collect();
-            let size = Vec2::new(sheets[0].w as f32, sheets[0].h as f32) * THING_SCALE;
+            let size = Vec2::new(sheets[0].w as f32, sheets[0].h as f32) * p.thing.per_px();
             let frames = sheets.iter().map(|s| image_of(images, s.w, s.h, s.finish())).collect();
             pictures.push((p.thing, frames, size));
         }
@@ -682,7 +680,7 @@ fn lay_out(commands: &mut Commands, images: &mut Assets<Image>, world: &World) -
                 let at = tile_to_world(p.x, p.y);
                 let mut e = kids.spawn((
                     Sprite { image: frames[0].clone(), custom_size: Some(size), flip_x: p.flip, ..default() },
-                    Transform::from_xyz(at.x, at.y + size.y * 0.5 - 2.0, 2.0 + p.y / WORLD_H as f32 * 0.5),
+                    Transform::from_xyz(at.x, at.y + size.y * 0.5 - 2.0, crate::render::depth(p.y)),
                 ));
                 if frames.len() > 1 {
                     e.insert(Flicker { frames, phase: i });
@@ -800,7 +798,7 @@ pub fn animate_casino(
         tf.translation = Vec3::new(
             (g.pos.x / 80.0 - 0.5) * ROOM.x,
             (0.5 - g.pos.y / 50.0) * ROOM.y + tall + bob,
-            ROOM_FRONT_Z + g.pos.y / 50.0 * 0.6,
+            crate::buildings::room_depth(g.pos.y),
         );
     }
     *report_in -= dt;

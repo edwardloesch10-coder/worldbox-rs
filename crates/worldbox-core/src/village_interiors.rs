@@ -18,16 +18,18 @@ mod rooms_camp;
 mod rooms_casino;
 mod rooms_coast;
 mod rooms_downtown;
+mod rooms_ghost;
 mod rooms_homes;
+mod rooms_land;
+mod rooms_storage;
+mod rooms_pets;
 mod rooms_resort;
 mod rooms_ruins;
 mod town_civic;
 mod town_homes;
 mod town_shops;
 
-pub use rooms_downtown::{bar_front, gun_front};
-pub use town_shops::{auction_front, bank_front, car_front, grocer_front};
-pub use canvas::{INTERIOR_H, INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W};
+pub use canvas::{RoomFront, INTERIOR_H, INTERIOR_PX_PER_TILE, INTERIOR_TILES_H, INTERIOR_TILES_W, INTERIOR_W};
 
 fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
     let room = match key {
@@ -37,6 +39,14 @@ fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
         "antique shop" | "antiques" => town_shops::build_antique_shop(render_pixels),
         "car dealership" | "dealership" => town_shops::build_car_dealership(render_pixels),
         "auction house" => town_shops::build_auction_house(render_pixels),
+        "construction company" => rooms_land::build_company(render_pixels),
+        "stowaway storage" => rooms_storage::build_storage(render_pixels),
+        "the muddy paw" => rooms_pets::build_pet_shop(render_pixels),
+        "log cabin" => rooms_land::build_cabin(render_pixels),
+        "garden cottage" => rooms_land::build_cottage(render_pixels),
+        "farmhouse" => rooms_land::build_farmhouse(render_pixels),
+        "modern house" => rooms_land::build_modern(render_pixels),
+        "stone manor" => rooms_land::build_manor(render_pixels),
         "gun shop" | "gun store" | "gunsmith" => rooms_downtown::build_gun_shop(render_pixels),
         "pioneer bank" | "bank" => town_shops::build_pioneer_bank(render_pixels),
         "library & studio" | "library" => town_civic::build_library_studio(render_pixels),
@@ -63,6 +73,18 @@ fn build_by_key(key: &str, render_pixels: bool) -> Option<canvas::HiResRoom> {
         "bunkhouse no. 2" => rooms_ruins::build_burned_bunkhouse(render_pixels),
         "cookhouse" => rooms_ruins::build_cookhouse(render_pixels),
         "engine shed" => rooms_ruins::build_engine_shed(render_pixels),
+        // The deserted town at Granite Falls.
+        "sheriff's office" => rooms_ghost::build_sheriff(render_pixels),
+        "falls mercantile" => rooms_ghost::build_mercantile(render_pixels),
+        "bijou cinema" => rooms_ghost::build_cinema(render_pixels),
+        "silver spoon diner" => rooms_ghost::build_diner(render_pixels),
+        "falls courthouse" => rooms_ghost::build_courthouse(render_pixels),
+        "pine rest motel" => rooms_ghost::build_motel(render_pixels),
+        "last drop gas" => rooms_ghost::build_gas(render_pixels),
+        "number 9 quarry street" => rooms_ghost::build_nine(render_pixels),
+        "number 12 quarry street" => rooms_ghost::build_twelve(render_pixels),
+        "church of the falls" => rooms_ghost::build_church(render_pixels),
+        "falls schoolhouse" => rooms_ghost::build_school(render_pixels),
         // Lucky Bend, the casino town in River Bend.
         "golden bear casino" => rooms_casino::build_golden_bear(render_pixels),
         "royal flush hotel" => rooms_casino::build_hotel(render_pixels),
@@ -110,6 +132,14 @@ fn canonical_key(name: &str) -> &'static str {
         "antique shop" | "antiques" => "antique shop",
         "car dealership" | "dealership" => "car dealership",
         "auction house" => "auction house",
+        "construction company" => "construction company",
+        "stowaway storage" => "stowaway storage",
+        "the muddy paw" => "the muddy paw",
+        "log cabin" => "log cabin",
+        "garden cottage" => "garden cottage",
+        "farmhouse" => "farmhouse",
+        "modern house" => "modern house",
+        "stone manor" => "stone manor",
         "gun shop" | "gun store" | "gunsmith" => "gun shop",
         "pioneer bank" | "bank" => "pioneer bank",
         "library & studio" | "library" => "library & studio",
@@ -135,6 +165,17 @@ fn canonical_key(name: &str) -> &'static str {
         "bunkhouse no. 2" => "bunkhouse no. 2",
         "cookhouse" => "cookhouse",
         "engine shed" => "engine shed",
+        "sheriff's office" => "sheriff's office",
+        "falls mercantile" => "falls mercantile",
+        "bijou cinema" => "bijou cinema",
+        "silver spoon diner" => "silver spoon diner",
+        "falls courthouse" => "falls courthouse",
+        "pine rest motel" => "pine rest motel",
+        "last drop gas" => "last drop gas",
+        "number 9 quarry street" => "number 9 quarry street",
+        "number 12 quarry street" => "number 12 quarry street",
+        "church of the falls" => "church of the falls",
+        "falls schoolhouse" => "falls schoolhouse",
         "golden bear casino" => "golden bear casino",
         "royal flush hotel" => "royal flush hotel",
         "i do chapel" => "i do chapel",
@@ -178,10 +219,18 @@ pub fn render_village_interior(name: &str) -> Option<(usize, usize, Vec<[u8; 4]>
     build_by_key(key, true).map(|r| r.finish())
 }
 
+/// The same room's picture, with what stands in it cut out to go over whoever's behind it.
+pub fn village_room_and_fronts(name: &str) -> Option<(usize, usize, Vec<[u8; 4]>, Vec<RoomFront>)> {
+    let room = build_by_key(canonical_key(name), true)?;
+    let fronts = room.fronts();
+    let (w, h, px, _) = room.finish();
+    Some((w, h, px, fronts))
+}
+
 /// Returns the statically cached `80x50` `PlaneGrid` for a Classic Village building with
 /// **zero RGBA texture allocation** — safe to call on every server simulation tick.
 pub fn village_interior_plane(name: &str) -> Option<&'static PlaneGrid> {
-    fitted(name).map(|r| &r.0)
+    fitted(name).map(|r| &r.plane)
 }
 
 /// Somewhere to sit in a building: what it is, the middle of whoever's on it, and the floor they
@@ -195,7 +244,41 @@ pub struct RoomSeat {
 
 /// Everything there is to sit on in a building, in a fixed order.
 pub fn village_interior_seats(name: &str) -> &'static [RoomSeat] {
-    fitted(name).map_or(&[], |r| &r.1)
+    fitted(name).map_or(&[], |r| &r.seats)
+}
+
+/// Something to do something with in a house somebody's had built ([`crate::village::at_home`]): what
+/// it is, its place in the room (left, top, right and bottom), and the floor in front of it. Room
+/// positions, 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomThing {
+    pub what: &'static str,
+    pub rect: (f32, f32, f32, f32),
+    pub floor: (f32, f32),
+}
+
+/// Everything like that in a building.
+pub fn village_interior_things(name: &str) -> &'static [RoomThing] {
+    fitted(name).map_or(&[], |r| &r.things)
+}
+
+/// The same, out of what a room was drawn with.
+fn things_in(drawn: &[(&'static str, (isize, isize, isize, isize))], plane: &PlaneGrid) -> Vec<RoomThing> {
+    drawn
+        .iter()
+        .filter_map(|&(what, (x, y, w, h))| {
+            // (Whoever's using it stands just in front.)
+            let front = seats_in(&[(what, x * 16 + w * 8, (y + h) * 16 + 8)], plane).first()?.floor;
+            let (pw, ph) = (plane.width as f32, plane.height as f32);
+            Some(RoomThing { what, rect: (x as f32 / pw, y as f32 / ph, (x + w) as f32 / pw, (y + h) as f32 / ph), floor: front })
+        })
+        .collect()
+}
+
+/// The two sides of every bed in a house that's been built, with a head on the pillow and the rest
+/// under the covers: they come after the seats.
+fn beds_in(drawn: &[(&'static str, (isize, isize, isize, isize))]) -> Vec<(&'static str, isize, isize)> {
+    drawn.iter().filter(|t| t.0 == "bed").flat_map(|&(_, (x, y, ..))| [20, 52].map(|dx| ("bed", x * 16 + dx, y * 16 + 24))).collect()
 }
 
 /// The seats a room was drawn with that can be got to, each with the nearest bit of floor.
@@ -231,11 +314,26 @@ fn seats_in(drawn: &[(&'static str, isize, isize)], plane: &PlaneGrid) -> Vec<Ro
         .collect()
 }
 
-/// A building's floor plan and its seats, worked out once.
-fn fitted(name: &str) -> Option<&'static (PlaneGrid, Vec<RoomSeat>)> {
-    static ROOMS: OnceLock<HashMap<&'static str, (PlaneGrid, Vec<RoomSeat>)>> = OnceLock::new();
+/// What there is to know about a room without a picture of it.
+struct Fitted {
+    plane: PlaneGrid,
+    seats: Vec<RoomSeat>,
+    things: Vec<RoomThing>,
+}
+
+/// A building's floor plan, its seats and what there is to use, worked out once.
+fn fitted(name: &str) -> Option<&'static Fitted> {
+    static ROOMS: OnceLock<HashMap<&'static str, Fitted>> = OnceLock::new();
     let map = ROOMS.get_or_init(|| {
-        const KEYS: [&str; 60] = [
+        const KEYS: [&str; 79] = [
+            "the muddy paw",
+            "stowaway storage",
+            "construction company",
+            "log cabin",
+            "garden cottage",
+            "farmhouse",
+            "modern house",
+            "stone manor",
             "auction house",
             "redwood coffee",
             "general store",
@@ -267,6 +365,17 @@ fn fitted(name: &str) -> Option<&'static (PlaneGrid, Vec<RoomSeat>)> {
             "bunkhouse no. 2",
             "cookhouse",
             "engine shed",
+            "sheriff's office",
+            "falls mercantile",
+            "bijou cinema",
+            "silver spoon diner",
+            "falls courthouse",
+            "pine rest motel",
+            "last drop gas",
+            "number 9 quarry street",
+            "number 12 quarry street",
+            "church of the falls",
+            "falls schoolhouse",
             "golden bear casino",
             "royal flush hotel",
             "i do chapel",
@@ -300,10 +409,14 @@ fn fitted(name: &str) -> Option<&'static (PlaneGrid, Vec<RoomSeat>)> {
         let mut m = HashMap::with_capacity(KEYS.len());
         for k in KEYS {
             if let Some(room) = build_by_key(k, false) {
-                let drawn = room.seats.clone();
+                let (mut drawn, things) = (room.seats.clone(), room.things.clone());
                 let plane = room.finish().3;
-                let seats = seats_in(&drawn, &plane);
-                m.insert(k, (plane, seats));
+                // (Nobody's allowed on the furniture in Walt's show home.)
+                if crate::village::land::PLANS.iter().any(|p| p.name.eq_ignore_ascii_case(k)) {
+                    drawn.extend(beds_in(&things));
+                }
+                let (seats, things) = (seats_in(&drawn, &plane), things_in(&things, &plane));
+                m.insert(k, Fitted { plane, seats, things });
             }
         }
         m
@@ -325,6 +438,14 @@ pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)]
         "antique shop" => &town_shops::ANTIQUE_SHOP_SPOTS,
         "car dealership" => &town_shops::CAR_DEALERSHIP_SPOTS,
         "auction house" => &town_shops::AUCTION_HOUSE_SPOTS,
+        "construction company" => &rooms_land::COMPANY_SPOTS,
+        "stowaway storage" => &rooms_storage::STORAGE_SPOTS,
+        "the muddy paw" => &rooms_pets::PET_SHOP_SPOTS,
+        "log cabin" => &rooms_land::CABIN_SPOTS,
+        "garden cottage" => &rooms_land::COTTAGE_SPOTS,
+        "farmhouse" => &rooms_land::FARMHOUSE_SPOTS,
+        "modern house" => &rooms_land::MODERN_SPOTS,
+        "stone manor" => &rooms_land::MANOR_SPOTS,
         "gun shop" => &rooms_downtown::GUN_SHOP_SPOTS,
         "pioneer bank" => &town_shops::PIONEER_BANK_SPOTS,
         "library & studio" => &town_civic::LIBRARY_SPOTS,
@@ -350,6 +471,17 @@ pub fn village_interior_spots(name: &str) -> &'static [(f32, f32, &'static str)]
         "bunkhouse no. 2" => &rooms_ruins::BURNED_SPOTS,
         "cookhouse" => &rooms_ruins::COOKHOUSE_SPOTS,
         "engine shed" => &rooms_ruins::ENGINE_SHED_SPOTS,
+        "sheriff's office" => &rooms_ghost::SHERIFF_SPOTS,
+        "falls mercantile" => &rooms_ghost::MERCANTILE_SPOTS,
+        "bijou cinema" => &rooms_ghost::CINEMA_SPOTS,
+        "silver spoon diner" => &rooms_ghost::DINER_SPOTS,
+        "falls courthouse" => &rooms_ghost::COURTHOUSE_SPOTS,
+        "pine rest motel" => &rooms_ghost::MOTEL_SPOTS,
+        "last drop gas" => &rooms_ghost::GAS_SPOTS,
+        "number 9 quarry street" => &rooms_ghost::NINE_SPOTS,
+        "number 12 quarry street" => &rooms_ghost::TWELVE_SPOTS,
+        "church of the falls" => &rooms_ghost::CHURCH_SPOTS,
+        "falls schoolhouse" => &rooms_ghost::SCHOOL_SPOTS,
         "golden bear casino" => &rooms_casino::GOLDEN_BEAR_SPOTS,
         "royal flush hotel" => &rooms_casino::HOTEL_SPOTS,
         "i do chapel" => &rooms_casino::CHAPEL_SPOTS,
@@ -411,6 +543,39 @@ mod tests {
     use std::collections::VecDeque;
 
     #[test]
+    fn what_stands_in_a_room_goes_over_whoevers_behind_it() {
+        // (Row by row, whether something's drawn over somebody at this spot on the floor.)
+        let over = |name: &str, x: usize, y: usize, row: usize| {
+            let (_, _, _, fronts) = village_room_and_fronts(name).unwrap();
+            fronts.iter().any(|f| {
+                let (dx, dy) = (x.wrapping_sub(f.at.0), y.wrapping_sub(f.at.1));
+                f.row > row && dx < f.size.0 && dy < f.size.1 && f.px[dy * f.size.0 + dx][3] > 0
+            })
+        };
+        // The counter in the bank's in front of Bill, who's in the row behind it, and behind who's served.
+        let (tx, ty, tw) = crate::village::bank::COUNTER_TILES;
+        let (x, y) = ((tx + tw / 2) as usize * 16, ty as usize * 16 + 8);
+        assert!(over("Pioneer Bank", x, y, ty as usize - 1));
+        assert!(!over("Pioneer Bank", x, y, ty as usize + 3));
+        let rooms = ["Loggers Bar", "Gun Shop", "Library", "Golden Bear Casino", "Auction House", "Boathouse"];
+        for name in rooms {
+            let (w, h, px, fronts) = village_room_and_fronts(name).unwrap_or_else(|| panic!("{name}?"));
+            assert!(fronts.len() > 5, "{name}: {}", fronts.len());
+            let mut size = 0;
+            for f in &fronts {
+                assert!(f.row > 2 && f.row <= INTERIOR_TILES_H && f.at.0 + f.size.0 <= w && f.at.1 + f.size.1 <= h);
+                assert_eq!(f.px.len(), f.size.0 * f.size.1);
+                size += f.px.len();
+                // It's the room's own picture that's cut up.
+                for (k, p) in f.px.iter().enumerate().filter(|p| p.1[3] > 0) {
+                    assert_eq!(*p, px[(f.at.1 + k / f.size.0) * w + f.at.0 + k % f.size.0], "{name}");
+                }
+            }
+            assert!(size < w * h, "{name}'s cut-outs are {size} pixels");
+        }
+    }
+
+    #[test]
     fn the_casino_towns_people_have_room_to_stand() {
         let mut bad = Vec::new();
         for cs in ["Golden Bear Casino", "Royal Flush Hotel", "I Do Chapel", "Starlight Theater", "High Roller Poker Club", "All-Night Buffet", "Last Chance Pawn", "Lucky Otter Riverboat"] {
@@ -449,6 +614,14 @@ mod tests {
             "Ranch House",
             "Old Trailer",
             "Auction House",
+            "Construction Company",
+            "Stowaway Storage",
+            "The Muddy Paw",
+            "Log Cabin",
+            "Garden Cottage",
+            "Farmhouse",
+            "Modern House",
+            "Stone Manor",
             "Deadfall Sawmill",
             "Sawdust Burner",
             "Company Store",
@@ -458,6 +631,17 @@ mod tests {
             "Bunkhouse No. 2",
             "Cookhouse",
             "Engine Shed",
+            "Sheriff's Office",
+            "Falls Mercantile",
+            "Bijou Cinema",
+            "Silver Spoon Diner",
+            "Falls Courthouse",
+            "Pine Rest Motel",
+            "Last Drop Gas",
+            "Number 9 Quarry Street",
+            "Number 12 Quarry Street",
+            "Church of the Falls",
+            "Falls Schoolhouse",
             "Golden Bear Casino",
             "Royal Flush Hotel",
             "I Do Chapel",

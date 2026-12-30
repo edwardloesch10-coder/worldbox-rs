@@ -6,6 +6,7 @@
 
 use bevy::prelude::*;
 use bevy::utils::Instant;
+use worldbox_core::village::scale::Scaled;
 use worldbox_core::village::ski_mountain::{colour, snow, Grade, Quarter, Which};
 use worldbox_core::village::ski_resort::{local, on_rink, quarter_of, resort_props, ResortThing, LIFTS, RINK};
 use worldbox_core::{TileKind, World, WORLD_H, WORLD_W};
@@ -29,7 +30,7 @@ const STRIP: usize = 60;
 /// How long to spend painting it each frame.
 const BUDGET_MS: u128 = 14;
 /// World units per pixel for the things standing about.
-const THING_SCALE: f32 = 0.9;
+const THING_SCALE: f32 = worldbox_core::village::scale::THING_PER_PX;
 /// How high the cable runs over the foot of its towers, and how far apart its two sides are.
 const CABLE_UP: f32 = 46.0;
 const CABLE_OUT: f32 = 11.0;
@@ -147,7 +148,7 @@ pub(crate) fn draw_fir(v: u32) -> Sheet {
 }
 
 /// One of the things, as a picture.
-fn draw_thing(thing: ResortThing) -> Sheet {
+pub(crate) fn draw_thing(thing: ResortThing) -> Sheet {
     let v = Vec2::new;
     match thing {
         ResortThing::WelcomeSign => {
@@ -569,7 +570,7 @@ fn draw_thing(thing: ResortThing) -> Sheet {
 }
 
 /// A lift tower: a steel post, its crossarm and the wheels the cable runs over.
-fn draw_tower(dead: bool) -> Sheet {
+pub(crate) fn draw_tower(dead: bool) -> Sheet {
     let mut s = Sheet::new(44, 62);
     heap(&mut s, 22.0, 57.0, 9.0);
     s.part(|l| {
@@ -944,12 +945,12 @@ pub fn sync_ski(mut commands: Commands, sandbox: Res<SandboxRes>, mut images: Re
     scene.painting = Some(Painting::new(world, which));
     let mut pics = pictures(&mut images, &mut scene);
     let (ox, oy) = ((which.0 * WORLD_W) as f32, (which.1 * WORLD_H) as f32);
-    let depth = |y: f32| 2.0 + y / WORLD_H as f32 * 0.5;
+    use crate::render::depth;
     let props = resort_props(which);
     for p in &props {
         if !pics.things.iter().any(|x| x.0 == p.thing) {
             let s = draw_thing(p.thing);
-            let size = Vec2::new(s.w as f32, s.h as f32) * THING_SCALE;
+            let size = Vec2::new(s.w as f32, s.h as f32) * p.thing.per_px();
             pics.things.push((p.thing, image_of(&mut images, s.w, s.h, s.finish()), size));
         }
     }

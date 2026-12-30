@@ -1,6 +1,7 @@
 //! The Car Dealership: Dave stands behind the counter in the showroom and sells cars for coins.
 //! A car that's been bought is kept at the dealership, in the customers' bays, until its owner
-//! takes it out; it's back there whenever they aren't driving it.
+//! takes it out; it's back there whenever they aren't driving it, unless they've driven it home to a
+//! house of their own with room in the garage ([`super::land::Holding::garage`]).
 //!
 //! Which cars somebody has, and the one they're out in, are kept on the [`Unit`] (so they're saved
 //! with the world and everyone watching sees them); the coins are the caller's business, as at the
@@ -8,6 +9,8 @@
 
 use super::bar::{self, plain, Order, ROOM};
 use super::car_art::Shape;
+use super::land::{self, Change, Holding};
+use super::{travel, Spot};
 use crate::world::{Unit, World};
 
 /// The dealership's name in the town plan.
@@ -40,8 +43,8 @@ pub const BAYS: [(f32, f32); 12] = [
     (1.6, 44.6), (12.4, 44.6), (23.2, 44.6),
 ];
 pub const BAY: (f32, f32) = (10.2, 4.4);
-/// How long a car is in the room's picture, in pixels.
-pub const IN_THE_ROOM: usize = 156;
+/// How long a car is in the room's picture, in pixels: about three people long.
+pub const IN_THE_ROOM: usize = 104;
 
 fn on(rect: (f32, f32, f32, f32), room_x: f32, room_y: f32) -> bool {
     let (px, py) = (room_x * ROOM.0 * 16.0, room_y * ROOM.1 * 16.0);
@@ -56,7 +59,7 @@ pub fn on_price_board(room_x: f32, room_y: f32) -> bool {
 
 /// Or on one of the cars in the showroom.
 pub fn on_a_car(room_x: f32, room_y: f32) -> bool {
-    ON_SHOW.iter().any(|&(_, x, y)| on((x as f32 * 16.0, y as f32 * 16.0, 160.0, 80.0), room_x, room_y))
+    ON_SHOW.iter().any(|&(_, x, y)| on((x as f32 * 16.0 + 16.0, y as f32 * 16.0, 128.0, 90.0), room_x, room_y))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -125,7 +128,7 @@ pub fn in_the_bays(world: &World) -> Vec<(String, usize)> {
     let mut all: Vec<(String, usize)> = Vec::new();
     for u in world.units.iter().filter(|u| u.cars != 0 && u.hp > 0.0) {
         let out = driving(u);
-        all.extend(owned(u).into_iter().filter(|&i| Some(i) != out).map(|i| (u.name.clone(), i)));
+        all.extend(owned(u).into_iter().filter(|&i| Some(i) != out && world.land.garage_of(u, i).is_none()).map(|i| (u.name.clone(), i)));
     }
     all.sort();
     all.truncate(BAYS.len());
@@ -227,7 +230,8 @@ fn wants_truck(text: &str) -> bool {
 }
 
 /// Which of theirs is meant: the one named, or the one they have out, or the best they've got.
-fn theirs(u: &Unit, text: &str) -> Result<usize, String> {
+/// (Of those, one that's in the garage of the house they're in comes first.)
+fn theirs(world: &World, u: &Unit, text: &str) -> Result<usize, String> {
     let mine = owned(u);
     if mine.is_empty() {
         return Err(format!("{} doesn't have a car. Dave sells them at the Car Dealership.", u.name));
@@ -239,7 +243,8 @@ fn theirs(u: &Unit, text: &str) -> Result<usize, String> {
     if let Some(i) = driving(u).filter(|&i| !truck || is_truck(i)) {
         return Ok(i);
     }
-    mine.into_iter().filter(|&i| !truck || is_truck(i)).max_by_key(|&i| STOCK[i].price).ok_or_else(|| format!("{} doesn't have a truck. Dave sells them at the Car Dealership.", u.name))
+    let here = |i: usize| garage(world, u, i).is_some_and(|g| in_garage(world, u, g));
+    mine.into_iter().filter(|&i| !truck || is_truck(i)).max_by_key(|&i| (here(i), STOCK[i].price)).ok_or_else(|| format!("{} doesn't have a truck. Dave sells them at the Car Dealership.", u.name))
 }
 
 /// Where the dealership is in this world, if it has one.
@@ -396,7 +401,7 @@ pub fn sell(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<Ord
         return Err("There's no Car Dealership in this world.".to_string());
     }
     let u = &world.units[ui];
-    let (name, idx) = (u.name.clone(), theirs(u, text)?);
+    let (name, idx) = (u.name.clone(), theirs(world, u, text)?);
     // (If it could be any of several, they had better say.)
     if find(text).is_none() && owned(u).len() > 1 {
         let all: Vec<&str> = owned(u).into_iter().map(|i| STOCK[i].name).collect();
@@ -405,6 +410,9 @@ pub fn sell(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<Ord
     go(world, unit_id, now)?;
     world.units[ui].driving = 0;
     world.units[ui].cars &= !(1 << idx);
+    if let Some(lot) = world.land.garage_of(&world.units[ui], idx).map(|h| h.plot) {
+        world.land.change(lot, Change::Car(idx, false));
+    }
     let (r, paid) = (STOCK[idx], gives(&STOCK[idx]));
     let patter = ["I'm robbing myself here.", "I'll find her a good home. For double.", "Shake on it!", "Come back when you're ready to upgrade."];
     let line = format!("{} coins for the {}. {}", paid, r.name, bar::picked(world, &patter));
@@ -414,20 +422,71 @@ pub fn sell(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<Ord
 
 /// Whether somebody could get in one of their cars just now, and which it'd be (`text` as for
 /// [`sell`]): they need to have one, and to be sober.
-pub fn could_drive(u: &Unit, text: &str) -> Result<usize, String> {
-    let i = theirs(u, text)?;
+pub fn could_drive(world: &World, u: &Unit, text: &str) -> Result<usize, String> {
+    let i = theirs(world, u, text)?;
     if u.drinks >= bar::TIPSY {
         return Err(format!("{} is {} and isn't getting behind a wheel. Walk, or sleep it off.", u.name, bar::state(u)));
     }
     Ok(i)
 }
 
-/// Gets in one of their cars, at the dealership (or swaps, if they're in another): the driving off
-/// is the scheduler's (`AgentScheduler::walk`).
+/// The house of theirs that a car's in the garage of, if it's in one.
+fn garage<'a>(world: &'a World, u: &Unit, i: usize) -> Option<&'a Holding> {
+    world.land.garage_of(u, i).filter(|h| h.home.is_some())
+}
+
+/// Whether they're in that house.
+fn in_garage(world: &World, u: &Unit, h: &Holding) -> bool {
+    let p = h.at();
+    world.land.spot() == Some(p.spot) && u.inside_home == Some((p.x, p.y))
+}
+
+/// Where a car of theirs is kept: which part of the map, and the building.
+pub fn kept_at(world: &World, u: &Unit, i: usize) -> (Spot, String) {
+    match garage(world, u, i) {
+        Some(h) => (h.at().spot, h.home.as_ref().map_or(String::new(), |o| o.name.clone())),
+        None => (Spot::TOWN, SHOP.to_string()),
+    }
+}
+
+/// Which car's to go in the garage of which house of theirs, and where that is (`car` and `house` in
+/// their words), if there's room for it: the one they're in, if they don't say, or the best that
+/// isn't there already.
+pub fn to_garage(world: &World, u: &Unit, who: &str, car: &str, house: &str, now: i64) -> Result<(usize, Spot, String), String> {
+    let code = super::at_home::which(world, u.id, who, house, now)?;
+    let h = world.land.holding(code).ok_or("There's no such house.")?;
+    let (name, holds) = h.home.as_ref().map(|o| (o.name.clone(), o.plan().garage.len())).unwrap_or_default();
+    let other = owned(u).into_iter().filter(|&i| !h.keeps_car(i)).max_by_key(|&i| STOCK[i].price);
+    let i = match (find(car).is_none() && !wants_truck(car), driving(u).or(other)) {
+        (true, Some(i)) => could_drive(world, u, STOCK[i].name)?,
+        _ => could_drive(world, u, car)?,
+    };
+    if h.keeps_car(i) {
+        return Err(format!("The {} is in the garage at {name} already.", STOCK[i].name));
+    }
+    if !h.has_room() {
+        let has: Vec<&str> = h.cars().into_iter().map(|i| STOCK[i].name).collect();
+        return Err(format!("The garage at {name} holds {holds}, and it's full: the {}.", has.join(", the ")));
+    }
+    Ok((i, h.at().spot, name))
+}
+
+/// Gets in one of their cars, where it's kept (or swaps, if they're in another): the driving off is
+/// the scheduler's (`AgentScheduler::walk`).
 pub fn take_out(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<usize, String> {
     let ui = bar::awake(world, unit_id, now)?;
-    let i = could_drive(&world.units[ui], text)?;
+    let i = could_drive(world, &world.units[ui], text)?;
     if driving(&world.units[ui]) == Some(i) {
+        return Ok(i);
+    }
+    if let Some(h) = garage(world, &world.units[ui], i) {
+        if !in_garage(world, &world.units[ui], h) {
+            return Err(travel::not_there(&kept_at(world, &world.units[ui], i).1));
+        }
+        let lot = h.plot;
+        world.land.change(lot, Change::Car(i, false));
+        land::pull_in(world, ui);
+        world.units[ui].driving = i as u8 + 1;
         return Ok(i);
     }
     if shop_at(world).is_none() {
@@ -436,6 +495,15 @@ pub fn take_out(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result
     bar::go_to(world, unit_id, SHOP, now)?;
     world.units[ui].driving = i as u8 + 1;
     Ok(i)
+}
+
+/// Out of the car: it goes in the garage, if they're at home and there's room, or else back to the
+/// dealership. What it was, if they had one out, and where it is now.
+pub fn put_away(world: &mut World, unit_id: u32) -> Option<(usize, String)> {
+    let ui = world.units.iter().position(|u| u.id == unit_id)?;
+    let i = land::pull_in(world, ui).or_else(|| put_back(&mut world.units[ui]))?;
+    let at = kept_at(world, &world.units[ui], i).1;
+    Some((i, if at == SHOP { format!("at the {SHOP}") } else { format!("in the garage at {at}") }))
 }
 
 /// Out of the car, and it goes back to the dealership. What it was, if they had one out.

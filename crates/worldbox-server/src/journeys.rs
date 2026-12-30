@@ -69,14 +69,144 @@ impl WorldManager {
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_millis(200));
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut n = 0u32;
             loop {
                 every.tick().await;
+                n = n.wrapping_add(1);
+                if n % 5 == 0 {
+                    mgr.land_all_round().await;
+                }
+                if n % 25 == 0 {
+                    mgr.collect_the_rent().await;
+                }
                 let going: Vec<Uuid> = mgr.journeys.lock().await.keys().copied().collect();
                 for id in going {
                     mgr.advance(id).await;
                 }
             }
         });
+    }
+
+    /// Tells every place that's open on the map who owns what land there now: that's kept with the town.
+    async fn land_all_round(&self) {
+        let open: Vec<(String, Arc<WorldRuntime>)> = self.worlds.read().await.iter().map(|(k, v)| (k.clone(), Arc::clone(v))).collect();
+        // First, what's been done at a house out there (a lock turned, a car put away) that the town
+        // has yet to hear of.
+        for (id, area) in &open {
+            if !area.world.read().await.land.has_news() {
+                continue;
+            }
+            let spot = Spot::from_world_id(id);
+            let cut = id.split("__").next().unwrap_or(id).to_string();
+            let town = open.iter().map(|(t, _)| t.clone()).find(|t| Spot::from_world_id(t).is_town() && crate::sheet::world_of(t, spot) == *id);
+            // (One with a name so long that it's cut short here can't be told what it is, till it's open.)
+            let Some(town) = town.or(Some(cut).filter(|t| t.len() < 46 - spot.slug().map_or(0, str::len))) else { continue };
+            let Ok(town) = self.get_or_start(&town, None).await else { continue };
+            let news = area.world.write().await.land.tell();
+            town.world.write().await.land.hear_news(&news);
+            *town.dirty.write().await = true;
+        }
+        for (town, rt) in open.iter().filter(|(id, _)| Spot::from_world_id(id).is_town()) {
+            let land = {
+                let world = rt.world.read().await;
+                let behind = |o: &worldbox_core::village::land::Land| o.rev != world.land.rev;
+                let mut any = false;
+                for (id, area) in &open {
+                    let spot = Spot::from_world_id(id);
+                    any |= !spot.is_town() && crate::sheet::world_of(town, spot) == *id && behind(&area.world.read().await.land);
+                }
+                any.then(|| world.land.clone())
+            };
+            let Some(land) = land else { continue };
+            for (id, area) in &open {
+                let spot = Spot::from_world_id(id);
+                if !spot.is_town() && crate::sheet::world_of(town, spot) == *id && area.world.read().await.land.rev != land.rev {
+                    let mut world = area.world.write().await;
+                    world.land.take_from(&land);
+                    land::step(&mut world, Utc::now().timestamp());
+                    drop(world);
+                    *area.dirty.write().await = true;
+                }
+            }
+        }
+    }
+
+    /// Has the rent paid on every locker that it's come due on, in the towns that are open, whether or
+    /// not there's anybody looking.
+    async fn collect_the_rent(&self) {
+        let open: Vec<(String, Arc<WorldRuntime>)> = self.worlds.read().await.iter().filter(|(id, _)| Spot::from_world_id(id).is_town()).map(|(k, v)| (k.clone(), Arc::clone(v))).collect();
+        for (id, rt) in open {
+            let due = worldbox_core::village::storage::due(&*rt.world.read().await, Utc::now().timestamp());
+            if due.is_empty() {
+                continue;
+            }
+            let mut round = vec![id.clone()];
+            round.extend(crate::sheet::worlds_round(&id));
+            for rec in self.store.list_characters_in_worlds(&round).await.unwrap_or_default() {
+                if due.contains(&auction::tag(&rec.id.to_string())) && crate::sheet::town_of(&rec) == id {
+                    if let Err(e) = self.settle(rec.id).await {
+                        eprintln!("[{id}] the rent on {}'s locker couldn't be seen to: {e}", rec.name);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A character's own house, or land, or somebody's house by its name: where that is.
+    async fn land_meant(&self, rec: &CharacterRecord, text: &str) -> Result<(Spot, Goal), String> {
+        let rt = self.get_or_start(&crate::sheet::town_of(rec), None).await?;
+        let world = rt.world.read().await;
+        let (p, house) = crate::land_view::find(&world, &auction::tag(&rec.id.to_string()), text, Utc::now().timestamp())?;
+        Ok((p.spot, house.map_or(Goal::At(p.x, p.y + 2), Goal::In)))
+    }
+
+    /// The names of the houses people have built round a character's town.
+    pub async fn houses(&self, rec: &CharacterRecord) -> Vec<String> {
+        match self.running(&crate::sheet::town_of(rec)).await {
+            Some(rt) => crate::land_view::houses(&*rt.world.read().await),
+            None => Vec::new(),
+        }
+    }
+
+    /// Walt's board, as a character sees it. (It's in town, wherever they are.)
+    pub async fn land_board(&self, town: &str, character_id: Option<Uuid>) -> Result<Value, String> {
+        let rt = self.get_or_start(town, None).await?;
+        let who = character_id.map(|id| auction::tag(&id.to_string()));
+        let board = crate::land_view::board(&*rt.world.read().await, who.as_deref());
+        Ok(board)
+    }
+
+    /// Before land's sold: whether somebody hasn't built on it already, in a world from before there
+    /// was any for sale. If they have, it's off Walt's list from now on.
+    async fn look_at_the_ground(&self, rec: &CharacterRecord, errand: &Errand) -> Result<(), String> {
+        let ask = match errand {
+            Errand::Land(ask) => ask.clone(),
+            Errand::Said(said) => match crate::land_view::hear(said, &[]) {
+                Some(crate::land_view::Heard::Do(ask)) => ask,
+                _ => return Ok(()),
+            },
+            _ => return Ok(()),
+        };
+        if ask.what != "buy" {
+            return Ok(());
+        }
+        let town = crate::sheet::town_of(rec);
+        let rt = self.get_or_start(&town, None).await?;
+        let Ok(p) = land::choose(&*rt.world.read().await, &ask.lot) else { return Ok(()) };
+        let id = crate::sheet::world_of(&town, p.spot);
+        let built = match self.running(&id).await {
+            Some(rt) => land::built_on(&*rt.world.read().await, p),
+            None => match self.store.get_world_snapshot(&id).await? {
+                Some(snap) => World::from_snapshot_b64_with_speed(&snap.state_b64).is_ok_and(|(w, _)| land::built_on(&w, p)),
+                None => false,
+            },
+        };
+        if !built {
+            return Ok(());
+        }
+        rt.world.write().await.land.shut(p.code);
+        *rt.dirty.write().await = true;
+        Err(format!("There's something standing on {} already, so Walt's taken it off his list. Pick another lot.", p.address()))
     }
 
     async fn journey(&self, character_id: Uuid) -> Option<Journey> {
@@ -149,6 +279,12 @@ impl WorldManager {
         if auctions {
             self.settle(character_id).await?;
         }
+        // (Lockers are kept with the world, and what they cost with the character: both are saved at once.)
+        let lockers = matches!(&errand, Errand::Storage(_)) || matches!(&errand, Errand::Said(s) if crate::storage_view::hear(s, true).is_some());
+        if lockers {
+            self.settle(character_id).await?;
+        }
+        let land = matches!(&errand, Errand::Land(_)) || matches!(&errand, Errand::Said(s) if crate::land_view::hear(s, &[]).is_some_and(|h| !h.shows()));
         match &errand {
             Errand::Drive(which, go) => return self.drive_off(character_id, *which, go, arrived).await,
             Errand::Sit(want) => {
@@ -162,6 +298,9 @@ impl WorldManager {
         if let Errand::Casino(ask) = &errand {
             ask.check(&rec.name, &crate::casino_view::load(&rec.appearance["sheet"]["casino"]), &purse_of(&rec))?;
         }
+        if land {
+            self.look_at_the_ground(&rec, &errand).await?;
+        }
         let here = Spot::from_world_id(&rec.world_id);
         let away = errand.spot().filter(|s| *s != here);
         // Asked from somewhere else on the map, it's looked into first: there's no sense in going all
@@ -173,7 +312,7 @@ impl WorldManager {
                 let done = rt.at_the_till(character_id, |world, unit_id, till, now| errand.act(world, unit_id, &auction::tag(&character_id.to_string()), till, seed(), now)).await;
                 match done {
                     Ok(done) => {
-                        if auctions {
+                        if auctions || land || lockers {
                             // (Coins are saved at once, so what they were for is too.)
                             rt.flush_snapshot(false).await;
                         }
@@ -210,6 +349,7 @@ impl WorldManager {
             gems: crate::sheet::gems_of(rec),
             account: crate::bank_view::load(&rec.appearance["sheet"]["bank"]),
             table: crate::casino_view::load(&rec.appearance["sheet"]["casino"]),
+            home: crate::home_view::load(&rec.appearance["sheet"]["home"]),
         };
         let who = auction::tag(&rec.id.to_string());
         Ok(match errand.act(&mut world, unit_id, &who, &mut till, seed(), Utc::now().timestamp()) {
@@ -241,6 +381,9 @@ impl WorldManager {
                 (Goal::All, Some(_)) => errand.is_none(),
                 _ => false,
             };
+            if let Some(why) = self.locked_out(&rec, &goal).await {
+                return Err(why);
+            }
             let what = match &goal {
                 Goal::Home if here == to => rt.building_at(end.unwrap_or_default()).await.map_or(String::new(), |b| travel::the(&b)),
                 goal => goal.called(to),
@@ -284,9 +427,17 @@ impl WorldManager {
             let mut text = travel::setting_out(&name, here, to, &what, car, travel::how_long(here, on(&unit), to, end));
             text += j.errands.first().map_or("", Errand::note);
             self.journeys.lock().await.insert(character_id, j);
-            left.map_or(text.clone(), |c| format!("{name} has had too much to drink to drive, so the {c} went back to the dealership. {text}"))
+            left.map_or(text.clone(), |(c, at)| format!("{name} has had too much to drink to drive, so the {c} is back {at}. {text}"))
         };
         self.say_at(character_id, text).await
+    }
+
+    /// Why a character can't go where they're off to, if that's a house that's locked to them.
+    async fn locked_out(&self, rec: &CharacterRecord, goal: &Goal) -> Option<String> {
+        let Goal::In(house) = goal else { return None };
+        let rt = self.get_or_start(&crate::sheet::town_of(rec), None).await.ok()?;
+        let world = rt.world.read().await;
+        land::locked_out(&world, &auction::tag(&rec.id.to_string()), house)
     }
 
     /// Sends a character on the next stretch of a journey: to where they're going if it's here, or
@@ -370,7 +521,7 @@ impl WorldManager {
                     self.journeys.lock().await.insert(character_id, again);
                     return;
                 }
-                held_up = Some(format!("{} couldn't get any further.", rec.name));
+                held_up = Some(self.locked_out(&rec, &j.goal).await.unwrap_or_else(|| format!("{} couldn't get any further.", rec.name)));
             }
             self.give_up_journey(character_id).await;
             match held_up {
@@ -378,7 +529,8 @@ impl WorldManager {
                 None => {
                     let what = j.goal.called(j.to);
                     let car = car_lot::driving(&unit).map(|i| car_lot::STOCK[i].name);
-                    Ok(if j.goal == Goal::Home { format!("{} got home.", rec.name) } else { travel::arrived(&rec.name, j.to, &what, car) })
+                    let car_note = land::about_the_car(&*rt.world.read().await, &unit);
+                    Ok(if j.goal == Goal::Home { format!("{} got home.", rec.name) } else { travel::arrived(&rec.name, j.to, &what, car) + car_note })
                 }
             }
         };
@@ -417,13 +569,17 @@ impl WorldManager {
         }
     }
 
-    /// Puts a character straight down somewhere, with no going there. This is only for the person
-    /// who plays them, when they've asked for just this: neither the game nor an AI ever does it.
+    /// Puts a character straight down somewhere, with no going there: fast travel. This is only for
+    /// the person who plays them, when they've clicked the place on the map: neither the game nor an
+    /// AI ever does it.
     pub async fn teleport(&self, character_id: Uuid, go: &Go) -> Result<Value, String> {
         let text = {
             let _road = self.roads.lock().await;
             let (rec, _, _) = self.who(character_id).await?;
             let (to, goal) = Goal::meant(Spot::from_world_id(&rec.world_id), go)?;
+            if let Some(why) = self.locked_out(&rec, &goal).await {
+                return Err(why);
+            }
             self.give_up_journey(character_id).await;
             self.travel(character_id, to).await?;
             let (rec, rt, _) = self.who(character_id).await?;
@@ -440,14 +596,20 @@ impl WorldManager {
     }
 
     /// Sends a character somewhere in one of their cars (`ask.to` as for [`Self::go`]). It's fetched
-    /// from the dealership first, unless they're out in it already. With no `to`, they're sat in it
-    /// outside the dealership, and where it goes is for them to say.
+    /// from where it's kept first, unless they're out in it already. With no `to`, they're sat in it
+    /// outside there, and where it goes is for them to say.
     pub async fn drive(&self, character_id: Uuid, ask: &crate::car_view::Ask) -> Result<Value, String> {
         let (rec, rt, unit) = self.who(character_id).await?;
         let here = Spot::from_world_id(&rec.world_id);
-        let which = car_lot::could_drive(&unit, &ask.item)?;
+        let which = car_lot::could_drive(&*rt.world.read().await, &unit, &ask.item)?;
         let out = car_lot::driving(&unit) == Some(which);
+        let home = {
+            let town = self.get_or_start(&crate::sheet::town_of(&rec), None).await?;
+            let world = town.world.read().await;
+            crate::land_view::house_meant(&world, &auction::tag(&rec.id.to_string()), &ask.to, Utc::now().timestamp())
+        };
         let go = match ask.to.trim() {
+            _ if home.is_some() => home.unwrap_or(Go::Home),
             // (Out of the dealership and no further.)
             "" if !out => Go::Outside,
             "" => return Err(rt.where_to(&rec.name).await),
@@ -469,28 +631,29 @@ impl WorldManager {
     }
 
     async fn drive_off(&self, character_id: Uuid, which: usize, go: &Go, arrived: bool) -> Result<Value, String> {
-        let (rec, rt, _) = self.who(character_id).await?;
+        let (rec, rt, unit) = self.who(character_id).await?;
         let car = car_lot::STOCK[which].name;
-        let fetch = || self.set_off(character_id, Spot::TOWN, Goal::In(car_lot::SHOP.to_string()), Some(Errand::Drive(which, go.clone())));
-        if !Spot::from_world_id(&rec.world_id).is_town() {
+        let (spot, place) = car_lot::kept_at(&*rt.world.read().await, &unit, which);
+        let fetch = || self.set_off(character_id, spot, Goal::In(place.clone()), Some(Errand::Drive(which, go.clone())));
+        if Spot::from_world_id(&rec.world_id) != spot {
             return fetch().await;
         }
         match rt.take_out(character_id, car).await {
             Ok(_) => {}
             Err(why) if travel::wanted_at(&why).is_some() && !arrived => return fetch().await,
-            Err(why) if travel::wanted_at(&why).is_some() => return Err(format!("{} couldn't get into the Car Dealership.", rec.name)),
+            Err(why) if travel::wanted_at(&why).is_some() => return Err(format!("{} couldn't get into {}.", rec.name, travel::the(&place))),
             Err(why) => return Err(why),
         }
         let mut done = match self.go(character_id, go).await {
             Ok(done) => done,
             Err(why) => {
-                // (Not left sitting in it in the showroom.)
+                // (Not left sitting in it in the showroom, or the garage.)
                 rt.out_of_car(character_id).await;
                 return Err(why);
             }
         };
         if *go == Go::Outside {
-            done["text"] = json!(format!("{} has the {car} out in front of the Car Dealership. {}", rec.name, rt.where_to(&rec.name).await));
+            done["text"] = json!(format!("{} has the {car} out in front of {}. {}", rec.name, if spot.is_town() && place == car_lot::SHOP { travel::the(&place) } else { place.clone() }, rt.where_to(&rec.name).await));
         }
         Ok(done)
     }
@@ -545,6 +708,14 @@ impl WorldManager {
         self.run(character_id, Errand::Shop(ask.clone())).await
     }
 
+    /// Whether they're in the café, where "the menu" is Linda's.
+    pub async fn in_cafe(&self, rec: &CharacterRecord) -> bool {
+        let Some(rt) = self.running(&rec.world_id).await else { return false };
+        let Some(u) = rt.unit_of(rec).await else { return false };
+        let world = rt.world.read().await;
+        worldbox_core::village::cafe::in_shop(&world, &u)
+    }
+
     pub async fn grocer_act(&self, character_id: Uuid, ask: &crate::grocer_view::Ask) -> Result<Value, String> {
         self.run(character_id, Errand::Grocer(ask.clone())).await
     }
@@ -554,12 +725,94 @@ impl WorldManager {
     }
 
     pub async fn auction_act(&self, character_id: Uuid, ask: &crate::auction_view::Ask) -> Result<Value, String> {
+        if ask.gems.is_some() {
+            // (Said before they set out, and not when they get there.)
+            let (_, rt, unit) = self.who(character_id).await?;
+            let why = crate::auction_view::wrong_money(&*rt.world.read().await, unit.id, &auction::tag(&character_id.to_string()), ask);
+            if let Some(why) = why {
+                return Err(why);
+            }
+        }
         self.run(character_id, Errand::Auction(ask.clone())).await
+    }
+
+    pub async fn storage_act(&self, character_id: Uuid, ask: &crate::storage_view::Ask) -> Result<Value, String> {
+        self.run(character_id, Errand::Storage(ask.clone())).await
+    }
+
+    /// How a character stands at the storage place in their town, wherever they are.
+    pub async fn storage_of(&self, rec: &CharacterRecord) -> Result<Value, String> {
+        let town = self.get_or_start(&crate::sheet::town_of(rec), None).await?;
+        let rt = self.get_or_start(&rec.world_id, None).await?;
+        Ok(rt.storage_of(rec, &town).await)
+    }
+
+    pub async fn land_act(&self, character_id: Uuid, ask: &crate::land_view::Ask) -> Result<Value, String> {
+        if ask.what == "visit" {
+            let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+            let (to, goal) = self.land_meant(&rec, &ask.lot).await?;
+            return self.set_off(character_id, to, goal, None).await;
+        }
+        self.run(character_id, Errand::Land(ask.clone())).await
+    }
+
+    pub async fn pet_act(&self, character_id: Uuid, ask: &crate::pet_view::Ask) -> Result<Value, String> {
+        self.run(character_id, Errand::Pet(ask.clone())).await
+    }
+
+    /// What a character's pets are called.
+    pub async fn pets_of(&self, rec: &CharacterRecord) -> Vec<String> {
+        let Some(rt) = self.running(&rec.world_id).await else { return Vec::new() };
+        rt.unit_of(rec).await.map_or(Vec::new(), |u| crate::pet_view::names(&u))
+    }
+
+    /// Something with their safe, their chest or the furniture, at home (gone to first) or in the
+    /// house they're in.
+    pub async fn home_act(&self, character_id: Uuid, ask: &crate::home_view::Ask) -> Result<Value, String> {
+        let (_, rt, unit) = self.who(character_id).await?;
+        let ask = ask.clone().at(&*rt.world.read().await, unit.id, &auction::tag(&character_id.to_string()), Utc::now().timestamp())?;
+        if let Some(p) = ask.lot.and_then(land::plot) {
+            // (Where it is has to have heard whose it is.)
+            let rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
+            let town = crate::sheet::town_of(&rec);
+            let dest = crate::sheet::world_of(&town, p.spot);
+            self.make_way(&dest, &[&dest, &rec.world_id, &town]).await;
+            self.get_or_start(&town, None).await?;
+            self.get_or_start(&dest, None).await?;
+            self.land_all_round().await;
+        }
+        let done = self.run(character_id, Errand::Home(ask)).await;
+        self.land_all_round().await;
+        done
+    }
+
+    /// Whether a character's in a house somebody had built, and whether they've one of their own.
+    pub async fn at_home(&self, rec: &CharacterRecord) -> (bool, bool) {
+        if self.running(&rec.world_id).await.is_none() {
+            // (Nobody's been looking at where they are, so it's been put away.)
+            let town = crate::sheet::town_of(rec);
+            self.make_way(&rec.world_id, &[&rec.world_id, &town]).await;
+        }
+        let Ok(rt) = self.get_or_start(&rec.world_id, None).await else { return (false, false) };
+        let Some(u) = rt.unit_of(rec).await else { return (false, false) };
+        let world = rt.world.read().await;
+        let owns = worldbox_core::village::at_home::houses(&world, &auction::tag(&rec.id.to_string()), Utc::now().timestamp()).next().is_some();
+        (worldbox_core::village::at_home::house_in(&world, &u).is_some(), owns)
     }
 
     pub async fn car_act(&self, character_id: Uuid, ask: &crate::car_view::Ask) -> Result<Value, String> {
         if ask.what == "drive" {
             return self.drive(character_id, ask).await;
+        }
+        if ask.at_home() {
+            // Into the garage of a house of theirs: driven there, unless that's where they are.
+            let (_, rt, unit) = self.who(character_id).await?;
+            let (which, _, house) = car_lot::to_garage(&*rt.world.read().await, &unit, &auction::tag(&character_id.to_string()), &ask.item, &ask.to, Utc::now().timestamp())?;
+            let there = car_lot::driving(&unit) == Some(which) && unit.inside_home.is_some() && unit.inside_home == rt.door_of(&house).await;
+            if !there {
+                let ask = crate::car_view::Ask { what: "drive".to_string(), item: car_lot::STOCK[which].name.to_string(), to: house };
+                return self.drive(character_id, &ask).await;
+            }
         }
         self.run(character_id, Errand::Car(ask.clone())).await
     }
@@ -591,7 +844,15 @@ impl WorldManager {
             }
         }
         assert!(self.journey(character_id).await.is_none(), "still on the way");
-        arrivals(character_id).pop().unwrap_or_default()
+        // (On a busy computer the town's own clock may have got there first, and be just about to say so,
+        // or whoever asked may have been told already.)
+        for _ in 0..30 {
+            if let Some(told) = arrivals(character_id).pop() {
+                return told;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        journey_word(character_id)["text"].as_str().unwrap_or_default().to_string()
     }
 }
 

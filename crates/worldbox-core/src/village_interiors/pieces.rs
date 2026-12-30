@@ -235,36 +235,40 @@ pub(super) fn stained_glass(r: &mut HiResRoom, cx: isize, y: isize, w: isize, h:
 
 /// A row of little flags on a string.
 pub(super) fn pennants(r: &mut HiResRoom, x0: isize, x1: isize, y: isize, cols: &[Rgba]) {
-    if !r.render_pixels {
-        return;
-    }
-    let mut n = 0;
-    let mut x = x0;
-    while x + 12 <= x1 {
-        let sag = (((x - x0) % 96 - 48).abs() / 9) * -1 + 5;
-        r.hline_px(x, x + 13, y + sag, DARK);
-        let c = cols[n % cols.len()];
-        for k in 0..10 {
-            r.hline_px(x + 1 + k / 2, x + 11 - k / 2, y + sag + 1 + k, if k < 2 { shade(c, 26) } else { c });
+    r.hanging(|r| {
+        if !r.render_pixels {
+            return;
         }
-        n += 1;
-        x += 14;
-    }
+        let mut n = 0;
+        let mut x = x0;
+        while x + 12 <= x1 {
+            let sag = (((x - x0) % 96 - 48).abs() / 9) * -1 + 5;
+            r.hline_px(x, x + 13, y + sag, DARK);
+            let c = cols[n % cols.len()];
+            for k in 0..10 {
+                r.hline_px(x + 1 + k / 2, x + 11 - k / 2, y + sag + 1 + k, if k < 2 { shade(c, 26) } else { c });
+            }
+            n += 1;
+            x += 14;
+        }
+    });
 }
 
 /// Bulbs strung along, lit.
 pub(super) fn string_lights(r: &mut HiResRoom, x0: isize, x1: isize, y: isize) {
-    if !r.render_pixels {
-        return;
-    }
-    for x in x0..x1 {
-        let sag = 6 - (((x - x0) % 80 - 40).pow(2) / 270);
-        r.set_px(x, y + sag, DARK);
-        if (x - x0) % 16 == 8 {
-            glow(r, x, y + sag + 4, 12, 12, SUN, 0.5);
-            r.rect_px(x - 1, y + sag + 1, 3, 4, [255, 240, 170, 255]);
+    r.hanging(|r| {
+        if !r.render_pixels {
+            return;
         }
-    }
+        for x in x0..x1 {
+            let sag = 6 - (((x - x0) % 80 - 40).pow(2) / 270);
+            r.set_px(x, y + sag, DARK);
+            if (x - x0) % 16 == 8 {
+                glow(r, x, y + sag + 4, 12, 12, SUN, 0.5);
+                r.rect_px(x - 1, y + sag + 1, 3, 4, [255, 240, 170, 255]);
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -782,6 +786,28 @@ pub(super) fn bed(r: &mut HiResRoom, tx: isize, ty: isize, wood: Rgba, quilt: Qu
         r.round_rect_px(px, y + 16, 29, 15, 4, shade(WHITE, -26));
         r.round_rect_px(px + 1, y + 16, 27, 12, 4, WHITE);
     }
+    // (The bedclothes go over whoever's in it.)
+    r.covering(ty + 4, |r| bedclothes(r, x, y, quilt));
+    r.rect_px(x + 2, y + 76, 72, 6, wood);
+    r.hline_px(x + 2, x + 73, y + 76, shade(wood, 30));
+    if let Some(c) = canopy {
+        r.rect_px(x - 4, y - 14, 84, 14, OUT);
+        for k in 0..82isize {
+            let f = ((k % 12) - 6).abs() as i16 * 6 - 18;
+            r.vline_px(x - 3 + k, y - 13, y - 3 - (k / 6) % 2 * 2, shade(c, f));
+        }
+        r.rect_px(x - 3, y - 13, 82, 2, GOLD);
+        for (px, dir) in [(x - 4, 1isize), (x + 69, -1)] {
+            r.rect_px(px, y, 11, 54, OUT);
+            for k in 0..9isize {
+                r.vline_px(px + 1 + k, y, y + 52, shade(c, ((k * dir).rem_euclid(5)) as i16 * 9 - 18));
+            }
+            r.rect_px(px, y + 26, 11, 3, GOLD);
+        }
+    }
+}
+
+fn bedclothes(r: &mut HiResRoom, x: isize, y: isize, quilt: Quilt) {
     r.rect_px(x + 3, y + 30, 70, 46, shade(WHITE, -12));
     for dy in 0..42isize {
         for dx in 0..70isize {
@@ -802,23 +828,6 @@ pub(super) fn bed(r: &mut HiResRoom, tx: isize, ty: isize, wood: Rgba, quilt: Qu
         }
     }
     r.rect_px(x + 3, y + 30, 70, 6, WHITE);
-    r.rect_px(x + 2, y + 76, 72, 6, wood);
-    r.hline_px(x + 2, x + 73, y + 76, shade(wood, 30));
-    if let Some(c) = canopy {
-        r.rect_px(x - 4, y - 14, 84, 14, OUT);
-        for k in 0..82isize {
-            let f = ((k % 12) - 6).abs() as i16 * 6 - 18;
-            r.vline_px(x - 3 + k, y - 13, y - 3 - (k / 6) % 2 * 2, shade(c, f));
-        }
-        r.rect_px(x - 3, y - 13, 82, 2, GOLD);
-        for (px, dir) in [(x - 4, 1isize), (x + 69, -1)] {
-            r.rect_px(px, y, 11, 54, OUT);
-            for k in 0..9isize {
-                r.vline_px(px + 1 + k, y, y + 52, shade(c, ((k * dir).rem_euclid(5)) as i16 * 9 - 18));
-            }
-            r.rect_px(px, y + 26, 11, 3, GOLD);
-        }
-    }
 }
 
 /// A run of kitchen along the wall: cupboards, a sink, a stove and what's on top. `tw` >= 8.
@@ -1131,68 +1140,80 @@ pub(super) fn flowerbed(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: 
     }
 }
 
-/// A car, side on, ten tiles by four, polished.
+/// How much smaller than it draws itself a [`car`] is, to be in scale with whoever drives it, and the
+/// point it's drawn down to when it's at (tx, ty).
+pub(super) const CAR: f32 = 0.68;
+pub(super) fn car_foot(tx: isize, ty: isize) -> (f32, f32) {
+    ((tx * 16 + 80) as f32, (ty * 16 + 64) as f32)
+}
+
+/// A car, side on, polished: seven tiles by three, in the middle of ten by four.
 pub(super) fn car(r: &mut HiResRoom, tx: isize, ty: isize, body: Rgba, truck: bool) {
-    r.mark_tiles(tx, ty, 10, 4, CellState::Occupied);
-    if !r.render_pixels {
-        return;
-    }
-    let (x, y) = (tx * 16 + 2, ty * 16 - 6);
-    glow(r, x + 80, y + 64, 84, 12, [10, 12, 20, 255], 0.6);
-    let glass = [150, 206, 232, 255];
-    // The cabin
-    for dy in 0..26isize {
-        let lean = dy * 6 / 10;
-        let (l, w) = if truck { (x + 74 - lean / 2, 44 + lean) } else { (x + 44 - lean, 68 + lean * 2) };
-        r.hline_px(l, l + w, y + 4 + dy, if dy < 2 { OUT } else { body });
-        r.rect_px(l, y + 4 + dy, 2, 1, OUT);
-        r.rect_px(l + w, y + 4 + dy, 2, 1, OUT);
-        if (5..23).contains(&dy) {
-            let parts: &[(isize, isize)] = if truck { &[(6, w - 12)] } else { &[(6, w / 2 - 9), (w / 2 + 2, w / 2 - 8)] };
-            for &(gx, gw) in parts {
-                r.hline_px(l + gx, l + gx + gw, y + 4 + dy, if dy < 7 { shade(glass, -40) } else { glass });
-                r.rect_px(l + gx + gw - 6 - dy / 2, y + 4 + dy, 4, 1, WHITE);
+    let foot = car_foot(tx, ty);
+    r.at_size(CAR, foot.0, foot.1, |r| {
+        r.mark_tiles(tx, ty, 10, 4, CellState::Occupied);
+        if !r.render_pixels {
+            return;
+        }
+        let (x, y) = (tx * 16 + 2, ty * 16 - 6);
+        glow(r, x + 80, y + 64, 84, 12, [10, 12, 20, 255], 0.6);
+        let glass = [150, 206, 232, 255];
+        // The cabin
+        for dy in 0..26isize {
+            let lean = dy * 6 / 10;
+            let (l, w) = if truck { (x + 74 - lean / 2, 44 + lean) } else { (x + 44 - lean, 68 + lean * 2) };
+            r.hline_px(l, l + w, y + 4 + dy, if dy < 2 { OUT } else { body });
+            r.rect_px(l, y + 4 + dy, 2, 1, OUT);
+            r.rect_px(l + w, y + 4 + dy, 2, 1, OUT);
+            if (5..23).contains(&dy) {
+                let parts: &[(isize, isize)] = if truck { &[(6, w - 12)] } else { &[(6, w / 2 - 9), (w / 2 + 2, w / 2 - 8)] };
+                for &(gx, gw) in parts {
+                    r.hline_px(l + gx, l + gx + gw, y + 4 + dy, if dy < 7 { shade(glass, -40) } else { glass });
+                    r.rect_px(l + gx + gw - 6 - dy / 2, y + 4 + dy, 4, 1, WHITE);
+                }
             }
         }
-    }
-    r.hline_px(if truck { x + 74 } else { x + 46 }, if truck { x + 118 } else { x + 110 }, y + 5, shade(body, 54));
-    // The body
-    r.round_rect_px(x, y + 28, 156, 30, 8, OUT);
-    r.round_rect_px(x + 2, y + 30, 152, 26, 7, body);
-    r.rect_px(x + 8, y + 31, 140, 3, shade(body, 50));
-    r.rect_px(x + 4, y + 46, 148, 9, shade(body, -32));
-    r.rect_px(x + 2, y + 44, 152, 2, [226, 230, 236, 255]);
-    if truck {
-        r.rect_px(x + 6, y + 24, 66, 7, OUT);
-        r.rect_px(x + 7, y + 25, 64, 5, shade(body, -20));
-    }
-    for dx in if truck { [73isize, 116] } else { [62, 98] } {
-        r.vline_px(x + dx, y + 31, y + 53, shade(body, -54));
-    }
-    r.rect_px(x + 66, y + 38, 9, 2, [240, 242, 246, 255]);
-    r.rect_px(x + 148, y + 34, 7, 8, [255, 244, 176, 255]);
-    r.rect_px(x + 1, y + 34, 5, 8, [226, 58, 48, 255]);
-    r.rect_px(x + 146, y + 52, 12, 5, STEEL);
-    r.rect_px(x - 2, y + 52, 12, 5, STEEL);
-    for wx in [x + 32, x + 124] {
-        let (cx, cy) = (wx as f32, (y + 56) as f32);
-        r.ellipse_px(cx, cy - 1.0, 17.0, 16.0, OUT);
-        r.ellipse_px(cx, cy, 14.0, 13.6, [46, 44, 50, 255]);
-        r.ellipse_px(cx, cy, 8.4, 8.0, [222, 226, 232, 255]);
-        r.ellipse_px(cx, cy, 3.0, 3.0, [96, 102, 112, 255]);
-        for k in 0..5 {
-            let a = k as f32 / 5.0 * std::f32::consts::TAU;
-            r.rect_px((cx + a.cos() * 5.6) as isize, (cy + a.sin() * 5.4) as isize, 2, 2, [120, 126, 136, 255]);
+        r.hline_px(if truck { x + 74 } else { x + 46 }, if truck { x + 118 } else { x + 110 }, y + 5, shade(body, 54));
+        // The body
+        r.round_rect_px(x, y + 28, 156, 30, 8, OUT);
+        r.round_rect_px(x + 2, y + 30, 152, 26, 7, body);
+        r.rect_px(x + 8, y + 31, 140, 3, shade(body, 50));
+        r.rect_px(x + 4, y + 46, 148, 9, shade(body, -32));
+        r.rect_px(x + 2, y + 44, 152, 2, [226, 230, 236, 255]);
+        if truck {
+            r.rect_px(x + 6, y + 24, 66, 7, OUT);
+            r.rect_px(x + 7, y + 25, 64, 5, shade(body, -20));
         }
-    }
+        for dx in if truck { [73isize, 116] } else { [62, 98] } {
+            r.vline_px(x + dx, y + 31, y + 53, shade(body, -54));
+        }
+        r.rect_px(x + 66, y + 38, 9, 2, [240, 242, 246, 255]);
+        r.rect_px(x + 148, y + 34, 7, 8, [255, 244, 176, 255]);
+        r.rect_px(x + 1, y + 34, 5, 8, [226, 58, 48, 255]);
+        r.rect_px(x + 146, y + 52, 12, 5, STEEL);
+        r.rect_px(x - 2, y + 52, 12, 5, STEEL);
+        for wx in [x + 32, x + 124] {
+            let (cx, cy) = (wx as f32, (y + 56) as f32);
+            r.ellipse_px(cx, cy - 1.0, 17.0, 16.0, OUT);
+            r.ellipse_px(cx, cy, 14.0, 13.6, [46, 44, 50, 255]);
+            r.ellipse_px(cx, cy, 8.4, 8.0, [222, 226, 232, 255]);
+            r.ellipse_px(cx, cy, 3.0, 3.0, [96, 102, 112, 255]);
+            for k in 0..5 {
+                let a = k as f32 / 5.0 * std::f32::consts::TAU;
+                r.rect_px((cx + a.cos() * 5.6) as isize, (cy + a.sin() * 5.4) as isize, 2, 2, [120, 126, 136, 255]);
+            }
+        }
+    });
 }
 
 /// A turntable's ring on the showroom floor (walked over), with light on it.
 pub(super) fn spotlit(r: &mut HiResRoom, cx: isize, cy: isize, rx: f32, ry: f32, rim: Rgba, top: Rgba) {
-    r.ellipse_px(cx as f32, cy as f32 + 5.0, rx + 2.0, ry + 2.0, OUT);
-    r.ellipse_px(cx as f32, cy as f32 + 3.0, rx, ry, shade(rim, -40));
-    r.ellipse_px(cx as f32, cy as f32, rx, ry, rim);
-    r.ellipse_px(cx as f32, cy as f32, rx - 5.0, ry - 4.0, top);
+    r.lying(|r| {
+        r.ellipse_px(cx as f32, cy as f32 + 5.0, rx + 2.0, ry + 2.0, OUT);
+        r.ellipse_px(cx as f32, cy as f32 + 3.0, rx, ry, shade(rim, -40));
+        r.ellipse_px(cx as f32, cy as f32, rx, ry, rim);
+        r.ellipse_px(cx as f32, cy as f32, rx - 5.0, ry - 4.0, top);
+    });
     glow(r, cx, cy, (rx * 0.95) as isize, (ry * 0.95) as isize, [255, 250, 226, 255], 0.5);
 }
 
@@ -1449,12 +1470,14 @@ pub(super) fn bars(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, gate: (is
 /// A round rug.
 pub(super) fn round_rug(r: &mut HiResRoom, cx: isize, cy: isize, rx: f32, ry: f32, cols: &[Rgba]) {
     let (x, y) = (cx as f32, cy as f32);
-    r.ellipse_px(x + 1.0, y + 2.0, rx + 1.0, ry + 1.0, shade(cols[0], -60));
-    let n = cols.len() as f32;
-    for (k, &c) in cols.iter().enumerate() {
-        let f = 1.0 - k as f32 / n;
-        r.ellipse_px(x, y, rx * f, ry * f, c);
-    }
+    r.lying(|r| {
+        r.ellipse_px(x + 1.0, y + 2.0, rx + 1.0, ry + 1.0, shade(cols[0], -60));
+        let n = cols.len() as f32;
+        for (k, &c) in cols.iter().enumerate() {
+            let f = 1.0 - k as f32 / n;
+            r.ellipse_px(x, y, rx * f, ry * f, c);
+        }
+    });
 }
 
 /// A big old wind-up gramophone on a cabinet: two tiles by two.
@@ -1601,13 +1624,15 @@ pub(super) fn toy_corner(r: &mut HiResRoom, tx: isize, ty: isize) {
 
 /// Light from a lamp overhead: a shade on a wire and its pool on the floor.
 pub(super) fn hanging_lamp(r: &mut HiResRoom, cx: isize, y: isize, col: Rgba) {
-    if !r.render_pixels {
-        return;
-    }
-    glow(r, cx, y + 40, 66, 40, SUN, 0.3);
-    r.vline_px(cx, y - 18, y - 4, DARK);
-    for k in 0..8isize {
-        r.hline_px(cx - 4 - k, cx + 4 + k, y - 4 + k, if k == 7 { OUT } else { shade(col, 20 - k as i16 * 6) });
-    }
-    r.rect_px(cx - 5, y + 4, 10, 3, [255, 242, 184, 255]);
+    r.hanging(|r| {
+        if !r.render_pixels {
+            return;
+        }
+        glow(r, cx, y + 40, 66, 40, SUN, 0.3);
+        r.vline_px(cx, y - 18, y - 4, DARK);
+        for k in 0..8isize {
+            r.hline_px(cx - 4 - k, cx + 4 + k, y - 4 + k, if k == 7 { OUT } else { shade(col, 20 - k as i16 * 6) });
+        }
+        r.rect_px(cx - 5, y + 4, 10, 3, [255, 242, 184, 255]);
+    });
 }

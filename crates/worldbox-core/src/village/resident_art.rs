@@ -942,6 +942,131 @@ fn abe(step: Step) -> Pic {
     p
 }
 
+fn walt(step: Step) -> Pic {
+    let mut p = Pic::new();
+    let g = geo(Build::Big);
+    let (hx, hy) = (g.hx, g.hy);
+    let hiviz = rgb(236, 122, 44);
+    let band = rgb(238, 240, 196);
+    let shirt = rgb(70, 104, 128);
+    let h = body(&mut p, &g, step, &Outfit {
+        skin: rgb(222, 170, 132),
+        shade: rgb(188, 134, 100),
+        top: shirt,
+        sleeves: Sleeves::Long,
+        legs: Legs::Pants(rgb(112, 88, 62)),
+        shoes: rgb(74, 52, 34),
+    });
+    // An orange vest with bright bands, open down the middle, and a tool belt under it.
+    p.rect(g.tx0 + 1, g.ty0, 4, g.ty1 - g.ty0, hiviz);
+    p.rect(g.tx1 - 4, g.ty0, 4, g.ty1 - g.ty0, hiviz);
+    for y in [g.ty0 + 2, g.ty0 + 5] {
+        p.row(g.tx0 + 1, g.tx0 + 4, y, band);
+        p.row(g.tx1 - 4, g.tx1 - 1, y, band);
+    }
+    p.row(g.tx0, g.tx1, g.ty1, rgb(96, 60, 32));
+    p.dots(&[(11, g.ty1), (12, g.ty1)], rgb(244, 192, 44));
+    // A roll of plans under his arm.
+    p.rect(h.l.0 - 1, h.l.1 - 4, 2, 6, band);
+    p.dots(&[(h.l.0 - 1, h.l.1 - 4), (h.l.0, h.l.1 - 4)], rgb(96, 150, 196));
+    // A yellow hard hat with a lamp-bright ridge.
+    let hat = rgb(244, 192, 44);
+    p.row(hx + 1, hx + 6, hy - 2, hat);
+    p.row(hx, hx + 7, hy - 1, hat);
+    p.row(hx, hx + 7, hy, hat);
+    p.row(hx - 1, hx + 8, hy + 1, rgb(206, 150, 26));
+    p.col(hx + 3, hy - 2, hy, rgb(255, 232, 140));
+    // Grey at the temples, a big grey moustache, and a pencil behind the ear.
+    let grey = rgb(158, 156, 154);
+    p.dots(&[(hx, hy + 2), (hx + 7, hy + 2), (hx, hy + 3)], grey);
+    p.row(hx + 1, hx + 6, hy + 5, grey);
+    p.dots(&[(hx + 1, hy + 6), (hx + 6, hy + 6)], grey);
+    p.dots(&[(hx + 7, hy + 3), (hx + 8, hy + 2)], hat);
+    p.outline();
+    p
+}
+
+fn kit(step: Step) -> Pic {
+    let mut p = Pic::new();
+    let g = geo(Build::Adult);
+    let (hx, hy) = (g.hx, g.hy);
+    let green = rgb(74, 136, 92);
+    let cream = rgb(244, 232, 206);
+    let h = body(&mut p, &g, step, &Outfit {
+        skin: rgb(236, 190, 152),
+        shade: rgb(204, 150, 114),
+        top: cream,
+        sleeves: Sleeves::Short(4),
+        legs: Legs::Pants(rgb(92, 118, 158)),
+        shoes: rgb(86, 58, 38),
+    });
+    // A green apron with a paw print on the bib and muddy ones lower down.
+    p.rect(9, g.ty0 + 2, 6, g.leg_y0 - g.ty0, green);
+    p.dots(&[(9, g.ty0), (14, g.ty0), (9, g.ty0 + 1), (14, g.ty0 + 1)], green);
+    p.dots(&[(11, g.ty0 + 3), (13, g.ty0 + 3), (12, g.ty0 + 4), (11, g.ty0 + 5), (12, g.ty0 + 5), (13, g.ty0 + 5)], cream);
+    p.dots(&[(10, g.leg_y0), (13, g.leg_y0 + 1), (11, g.leg_y0 + 1)], rgb(112, 78, 50));
+    // A carrot, held out of reach.
+    p.dots(&[(h.r.0, h.r.1 + 1), (h.r.0, h.r.1 + 2), (h.r.0, h.r.1 + 3)], rgb(238, 126, 44));
+    p.dots(&[(h.r.0, h.r.1 - 1), (h.r.0 + 1, h.r.1 - 1)], green);
+    // Red hair going everywhere, with a bit of straw in it.
+    let hair = rgb(196, 92, 46);
+    let shine = rgb(228, 128, 70);
+    p.row(hx + 1, hx + 6, hy - 2, hair);
+    p.row(hx - 1, hx + 8, hy - 1, hair);
+    p.row(hx - 1, hx + 8, hy, hair);
+    p.dots(&[(hx + 2, hy - 3), (hx + 5, hy - 3), (hx - 1, hy + 1), (hx, hy + 1), (hx + 8, hy + 1), (hx + 7, hy + 1), (hx + 3, hy + 1), (hx - 1, hy + 2), (hx + 8, hy + 2), (hx - 1, hy + 3), (hx + 8, hy + 3)], hair);
+    p.dots(&[(hx + 2, hy - 1), (hx + 5, hy - 2), (hx + 6, hy), (hx + 1, hy)], shine);
+    p.dots(&[(hx + 7, hy - 3), (hx + 6, hy - 2)], cream);
+    // Freckles, and a grin.
+    p.dots(&[(hx + 1, hy + 5), (hx + 6, hy + 5)], rgb(204, 150, 114));
+    p.row(hx + 3, hx + 5, hy + 6, rgb(112, 78, 50));
+    p.outline();
+    p
+}
+
+fn lou(step: Step) -> Pic {
+    let mut p = Pic::new();
+    let g = geo(Build::Adult);
+    let (hx, hy) = (g.hx, g.hy);
+    let teal = rgb(47, 132, 128);
+    let dark = rgb(32, 98, 98);
+    let orange = rgb(234, 122, 44);
+    let h = body(&mut p, &g, step, &Outfit {
+        skin: rgb(168, 112, 76),
+        shade: rgb(134, 86, 58),
+        top: teal,
+        sleeves: Sleeves::Short(4),
+        legs: Legs::Pants(teal),
+        shoes: rgb(74, 52, 34),
+    });
+    // Teal coveralls zipped up the front, with a name patch and a tool belt.
+    p.col(12, g.ty0, g.leg_y0 + 1, dark);
+    p.rect(13, g.ty0 + 2, 3, 2, rgb(250, 246, 236));
+    p.dots(&[(14, g.ty0 + 2)], orange);
+    p.row(g.tx0, g.tx1, g.ty1, rgb(74, 52, 34));
+    // A great big ring of keys.
+    let gold = rgb(240, 194, 74);
+    p.dots(&[(h.r.0, h.r.1 + 1), (h.r.0 + 1, h.r.1 + 1), (h.r.0 - 1, h.r.1 + 2), (h.r.0 + 2, h.r.1 + 2), (h.r.0, h.r.1 + 3), (h.r.0 + 1, h.r.1 + 3)], gold);
+    p.dots(&[(h.r.0 - 1, h.r.1 + 4), (h.r.0 + 1, h.r.1 + 4), (h.r.0 + 1, h.r.1 + 5)], rgb(206, 212, 220));
+    // Dark curls, held back with an orange bandana.
+    let hair = rgb(58, 38, 34);
+    let shine = rgb(94, 62, 50);
+    p.row(hx + 1, hx + 6, hy - 3, hair);
+    p.row(hx, hx + 7, hy - 2, hair);
+    p.row(hx - 1, hx + 8, hy - 1, hair);
+    p.row(hx, hx + 7, hy, orange);
+    p.row(hx, hx + 7, hy + 1, rgb(200, 94, 28));
+    p.dots(&[(hx + 8, hy), (hx + 9, hy - 1), (hx + 9, hy + 1)], orange);
+    p.dots(&[(hx + 2, hy - 3), (hx + 5, hy - 2), (hx + 1, hy - 1), (hx + 7, hy - 1)], shine);
+    p.dots(&[(hx - 1, hy + 1), (hx - 1, hy + 2), (hx - 1, hy + 3), (hx, hy + 2), (hx + 8, hy + 2), (hx + 8, hy + 3), (hx + 7, hy + 2)], hair);
+    // A pencil behind one ear, and a grin.
+    p.dots(&[(hx + 8, hy + 1)], gold);
+    p.row(hx + 3, hx + 5, hy + 6, rgb(250, 246, 236));
+    p.dots(&[(hx + 2, hy + 5), (hx + 6, hy + 5)], rgb(74, 52, 34));
+    p.outline();
+    p
+}
+
 /// How one of the casino town's people wears their hair or hat.
 #[derive(Clone, Copy)]
 enum Top {
@@ -1097,6 +1222,9 @@ pub(crate) fn sprite(idx: usize, step: Step) -> Pic {
         "Banker Bill" => bill(step),
         "Grocer Gwen" => gwen(step),
         "Auctioneer Abe" => abe(step),
+        "Foreman Walt" => walt(step),
+        "Locker Lou" => lou(step),
+        "Critter Kit" => kit(step),
         _ => harry(step),
     }
 }

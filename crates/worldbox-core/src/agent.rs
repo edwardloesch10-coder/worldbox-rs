@@ -586,6 +586,9 @@ impl AgentScheduler {
 
         if let Some(unit) = world.units.iter_mut().find(|u| u.id == unit_id) {
             unit.name = name.clone();
+            if user_id != crate::village::residents::RESIDENT_USER_ID {
+                unit.who = crate::village::auction::tag(&character_id);
+            }
             unit.target_x = home.0 as f32 + 0.5;
             unit.target_y = home.1 as f32 + 0.5;
         }
@@ -704,10 +707,12 @@ impl AgentScheduler {
         }
         let Some(from) = world.units.iter().find(|u| u.id == unit_id).map(|u| (u.x as usize, u.y as usize)) else { return false };
         let step = crate::village::travel::footing(world, from);
+        // (Up off a bench, they walk away from it.)
+        let beside = step.0.abs_diff(from.0) <= 2 && step.1.abs_diff(from.1) <= 2 && world.tile(from.0, from.1).is_land_walkable();
         if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
             (u.seat, u.hold_ticks, u.active_anim) = (None, 0, None);
             // (Some doorsteps are over the water.)
-            if step != from {
+            if step != from && !beside {
                 (u.x, u.y) = (step.0 as f32 + 0.5, step.1 as f32 + 0.5);
             }
         }
@@ -774,8 +779,8 @@ impl AgentScheduler {
         let choice = seats::choose(world, &world.units[ui], want, place)?;
         let name = world.units[ui].name.clone();
         let seats::Choice::Here(seat) = choice else {
-            // (On foot from here: a car goes back to the dealership.)
-            let left = crate::village::car_lot::put_back(&mut world.units[ui]).map_or(String::new(), |i| format!(" The {} went back to the dealership.", crate::village::car_lot::STOCK[i].name));
+            // (On foot from here: a car goes back where it's kept.)
+            let left = crate::village::car_lot::put_away(world, id).map_or(String::new(), |(i, at)| format!(" The {} is back {at}.", crate::village::car_lot::STOCK[i].name));
             return match choice {
                 seats::Choice::In(at) if !self.open_country && !world.units[ui].own_mind && world.units[ui].inside_home.is_some() => {
                     world.enter_home(id, at.0, at.1);
@@ -820,6 +825,7 @@ impl AgentScheduler {
 
     /// One step of a walk: on along the way, and in at the door.
     fn walk_on(&mut self, world: &mut World, character_id: &str, unit_id: u32) {
+        let solid = world.solid_within(20);
         let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) else { return };
         if u.inside_home.is_some() {
             if self.walks.remove(character_id).is_some() {
@@ -861,12 +867,13 @@ impl AgentScheduler {
             if w.held_up > 20 {
                 w.held_up = 0;
                 let (dx, dy) = (next.0 as f32 + 0.5 - ux, next.1 as f32 + 0.5 - uy);
-                let step = (1.0 / dx.hypot(dy).max(0.01)).min(1.0);
+                let step = (1.5 / dx.hypot(dy).max(0.01)).min(1.0);
                 (u.x, u.y) = (ux + dx * step, uy + dy * step);
             }
             let aim = w.way[(w.done + 1).min(w.way.len() - 1)];
             // (A car goes to each turning, and round it.)
-            let aim = if !car && gap(aim) < gap(next) + 1.5 { aim } else { next };
+            let middle = (aim.0 as f32 + 0.5, aim.1 as f32 + 0.5);
+            let aim = if !car && gap(aim) < gap(next) + 1.5 && solid.clear((ux, uy), middle) { aim } else { next };
             (u.target_x, u.target_y) = (aim.0 as f32 + 0.5, aim.1 as f32 + 0.5);
             return;
         }
@@ -906,8 +913,16 @@ impl AgentScheduler {
         minute_of_day: u16,
     ) -> Vec<AgentStepEvent> {
         world.town_minute = Some(minute_of_day);
+        // (Whoever's from before that was written down.)
+        for u in world.units.iter_mut().filter(|u| u.own_mind && u.who.is_empty()) {
+            if let Some(c) = self.characters.values().find(|c| c.unit_id == u.id) {
+                u.who = crate::village::auction::tag(&c.character_id);
+            }
+        }
         crate::village::bar::sober_up(world, now_epoch_secs);
         crate::village::auction::step(world, now_epoch_secs);
+        crate::village::land::step(world, now_epoch_secs);
+        crate::village::storage::step(world, now_epoch_secs);
         let mut events = Vec::new();
 
         // 1. Pop all due ad-hoc tasks from the min-heap; expire stale ones, queue ready ones per character.
@@ -1269,11 +1284,13 @@ pub fn resolve_action_target(
 }
 
 /// What places are called besides their own names.
-const POIS: [&str; 60] = [
+const POIS: [&str; 80] = [
     "home", "house", "town_hall", "townhall", "city_hall", "gun_shop", "gun_store", "guns", "gunsmith", "sporting_goods", "bank", "pioneer_bank", "the_bank", "mansion", "lurve",
     "lurve_mansion", "village", "village_square", "square", "town_square", "center", "fountain", "well", "village_fountain", "cafe", "bakery", "coffee", "village_cafe", "auction", "auctions",
     "auction_house", "auctioneer", "shop", "store", "general_store", "market", "mart", "grocer", "grocery", "grocery_store", "groceries", "supermarket", "library", "studio", "art_studio",
-    "books", "library_studio", "inn", "tavern", "lodge", "village_inn", "shrine", "dock", "pier", "harbor", "forge", "workshop", "forest", "woods", "beach",
+    "books", "library_studio", "construction", "construction_company", "builder", "builders", "walt", "foreman",
+    "storage", "public_storage", "storage_facility", "storage_unit", "stowaway", "locker", "lockers",
+    "pet_shop", "pet_store", "pets", "muddy_paw", "the_muddy_paw", "animal_shop", "critter_kit", "inn", "tavern", "lodge", "village_inn", "shrine", "dock", "pier", "harbor", "forge", "workshop", "forest", "woods", "beach",
 ];
 
 /// Whether there's anywhere in the world that goes by this name.
@@ -1331,6 +1348,15 @@ pub fn resolve_poi(world: &World, poi: &str, home: (usize, usize)) -> (usize, us
         }
         "cafe" | "bakery" | "coffee" | "village_cafe" => {
             find_struct(&["cafe", "bakery", "coffee"]).unwrap_or_else(|| world.village_square_tile())
+        }
+        "construction" | "construction_company" | "builder" | "builders" | "walt" | "foreman" => {
+            find_struct(&["construction company"]).unwrap_or_else(|| world.village_square_tile())
+        }
+        "storage" | "public_storage" | "storage_facility" | "storage_unit" | "stowaway" | "locker" | "lockers" => {
+            find_struct(&["stowaway"]).unwrap_or_else(|| world.village_square_tile())
+        }
+        "pet_shop" | "pet_store" | "pets" | "muddy_paw" | "the_muddy_paw" | "animal_shop" | "critter_kit" => {
+            find_struct(&["muddy paw"]).unwrap_or_else(|| world.village_square_tile())
         }
         "auction" | "auctions" | "auction_house" | "auctioneer" => {
             find_struct(&["auction"]).unwrap_or_else(|| world.village_square_tile())
@@ -1434,9 +1460,10 @@ fn find_nearest_tile<F: Fn(TileKind) -> bool>(
 pub fn find_walkable_tile(world: &World, near: (usize, usize)) -> Option<(usize, usize)> {
     let cx = near.0.clamp(1, WORLD_W - 2);
     let cy = near.1.clamp(1, WORLD_H - 2);
-    let is_dry_land = |t: TileKind| t.is_walkable() && !t.is_water();
+    let solid = world.solid();
+    let free = |x: usize, y: usize| world.tiles[y * WORLD_W + x].is_land_walkable() && !solid.on(x, y);
 
-    if is_dry_land(world.tiles[cy * WORLD_W + cx]) {
+    if free(cx, cy) {
         return Some((cx, cy));
     }
     let mut fallback_water: Option<(usize, usize)> = None;
@@ -1455,7 +1482,7 @@ pub fn find_walkable_tile(world: &World, near: (usize, usize)) -> Option<(usize,
                 if nx >= 1 && ny >= 1 && nx < (WORLD_W - 1) as isize && ny < (WORLD_H - 1) as isize {
                     let (ux, uy) = (nx as usize, ny as usize);
                     let t = world.tiles[uy * WORLD_W + ux];
-                    if is_dry_land(t) {
+                    if free(ux, uy) {
                         return Some((ux, uy));
                     }
                     if fallback_water.is_none() && t.is_walkable() {
@@ -1702,7 +1729,7 @@ mod tests {
     #[test]
     fn people_go_in_and_out_of_the_buildings_on_foot() {
         use crate::village::{travel, Spot};
-        for (slug, all) in [("frost-hollow", true), ("walnut-grove", true), ("north-ridge", true)] {
+        for (slug, all) in [("frost-hollow", true), ("walnut-grove", true), ("granite-falls", true), ("north-ridge", true)] {
             let spot = Spot::from_slug(slug).unwrap();
             let mut world = World::generate_area(7, spot);
             let mut sched = AgentScheduler { open_country: all, ..Default::default() };
@@ -1719,7 +1746,6 @@ mod tests {
     #[test]
     fn a_car_goes_no_faster_than_walking_and_keeps_to_the_road() {
         use crate::village::car_lot;
-        use crate::TileKind;
         let across = |car: bool| {
             let mut world = World::generate_for_world_id("norcal-town", 7);
             let mut sched = AgentScheduler::default();
@@ -1746,7 +1772,7 @@ mod tests {
                 }
                 assert_eq!(car_lot::at_the_wheel(u).is_some(), car && u.inside_home.is_none());
                 steps += 1;
-                on_road += matches!(world.tile(u.x as usize, u.y as usize), TileKind::Road | TileKind::Path) as i32;
+                on_road += world.tile(u.x as usize, u.y as usize).is_paved() as i32;
             }
             panic!("never got there (car: {car}): {},{}", world.units[0].x, world.units[0].y);
         };

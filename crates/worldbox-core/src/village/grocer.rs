@@ -2,12 +2,16 @@
 //! (nothing stronger than lemonade) for coins. What's bought goes in the inventory, and can be eaten
 //! anywhere; it does some good (health back).
 //!
+//! What Lovely Linda sells at Redwood Coffee ([`super::cafe`]) is food like any other, so it's kept
+//! here with the rest, and bought and eaten the same way. So are the cigarettes Gwen keeps behind the
+//! counter, except that they're smoked ([`super::smokes`]).
+//!
 //! The coins are the caller's business, as at the bar ([`super::bar`]).
 
 use std::sync::OnceLock;
 
 use super::bar::{self, plain, Order, ROOM};
-use super::Canvas;
+use super::{cafe, smokes, Canvas};
 use crate::world::{ItemRarity, Unit, World};
 
 /// The store's name in the town plan.
@@ -59,14 +63,18 @@ pub struct Food {
     pub note: &'static str,
     /// Whether it's drunk and not eaten.
     pub drunk: bool,
+    /// Or smoked, and neither.
+    pub smoked: bool,
+    /// How many there are for the price.
+    pub comes: u16,
 }
 
 const fn food(kind: &'static str, name: &'static str, price: i64, heals: u8, note: &'static str) -> Food {
-    Food { name, kind, price, heals, note, drunk: false }
+    Food { name, kind, price, heals, note, drunk: false, smoked: false, comes: 1 }
 }
 
 const fn sip(kind: &'static str, name: &'static str, price: i64, heals: u8, note: &'static str) -> Food {
-    Food { name, kind, price, heals, note, drunk: true }
+    Food { name, kind, price, heals, note, drunk: true, smoked: false, comes: 1 }
 }
 
 const FRESH: &str = "Fruit and vegetables";
@@ -74,7 +82,20 @@ const BAKED: &str = "Fresh bread and cakes";
 const DELI: &str = "Meat, eggs and dairy";
 const SHELF: &str = "Pantry and treats";
 
-pub const STOCK: [Food; 24] = [
+/// How many of the things below are Gwen's: the rest are on Linda's menu.
+pub const GROCERIES: usize = 25;
+
+/// Whether it's the café that sells this.
+pub fn from_the_cafe(idx: usize) -> bool {
+    idx >= GROCERIES
+}
+
+/// Who sells it, and where.
+pub fn seller(idx: usize) -> (&'static str, &'static str) {
+    if from_the_cafe(idx) { ("Linda", cafe::SHOP) } else { ("Gwen", SHOP) }
+}
+
+pub const STOCK: [Food; GROCERIES + 17] = [
     food(FRESH, "Orchard Apple", 2, 6, "Crisp. Keeps doctors at a distance."),
     food(FRESH, "Sunset Orange", 2, 6, "Peels itself, nearly."),
     food(FRESH, "Bunch of Bananas", 3, 8, "Best before Thursday."),
@@ -99,6 +120,25 @@ pub const STOCK: [Food; 24] = [
     food(SHELF, "Peppered Jerky", 6, 15, "Chews back."),
     food(SHELF, "Dark Chocolate", 4, 9, "Half of it never makes it out of the store."),
     sip(SHELF, "Fresh Lemonade", 3, 8, "Sour, then sweet, then gone."),
+    Food { name: smokes::NAME, kind: "Kept behind the counter", price: 10, heals: 0, note: "Ten to a pack. Each one costs a little health.", drunk: false, smoked: true, comes: 10 },
+    // Linda's, at Redwood Coffee (some of it's chalked up over her bar)
+    sip(cafe::BREWED, "Drip Coffee", 2, 5, "Black, honest, and refilled without asking."),
+    sip(cafe::BREWED, "Double Espresso", 3, 8, "Two sips. You'll hear colors."),
+    sip(cafe::BREWED, "Velvet Latte", 4, 10, "Comes with a heart in the foam. Ironically."),
+    sip(cafe::BREWED, "Redwood Mocha", 5, 13, "As tall as the trees, nearly."),
+    sip(cafe::BREWED, "Cold Brew", 4, 10, "Steeped overnight, like a grudge."),
+    sip(cafe::BREWED, "Lavender Oat Latte", 6, 15, "Linda's pick. Oat on oat, with oat."),
+    sip(cafe::BREWED, "Hot Cocoa", 3, 8, "Two marshmallows. Three if you ask nicely."),
+    sip(cafe::BREWED, "Garden Tea", 2, 6, "Mint from the pot by the door."),
+    food(cafe::OVEN, "Blueberry Muffin", 4, 10, "The top's the best part. Everyone knows."),
+    food(cafe::OVEN, "Banana Bread", 4, 11, "How old bananas get a second chance."),
+    food(cafe::OVEN, "Lemon Scone", 3, 8, "Crumbles if you look at it wrong."),
+    food(cafe::OVEN, "Almond Croissant", 5, 13, "Twice baked, and once photographed."),
+    food(cafe::OVEN, "Fudge Brownie", 4, 10, "The corner pieces belong to the people."),
+    food(cafe::LUNCH, "Avocado Toast", 8, 20, "This is why you can't afford a house."),
+    food(cafe::LUNCH, "Grilled Cheese", 7, 18, "Cut corner to corner, as is right."),
+    food(cafe::LUNCH, "Tomato Soup", 6, 15, "For dipping the grilled cheese in."),
+    food(cafe::LUNCH, "Breakfast Burrito", 9, 23, "Her master's degree, wrapped in foil."),
 ];
 
 // ── Pictures ────────────────────────────────────────────────────────────────────────────────
@@ -106,7 +146,7 @@ pub const STOCK: [Food; 24] = [
 /// A 16 x 16 picture of something for sale, as pixel art.
 pub fn food_art(idx: usize) -> &'static str {
     static ART: OnceLock<Vec<String>> = OnceLock::new();
-    &ART.get_or_init(|| (0..STOCK.len()).map(draw).collect())[idx.min(STOCK.len() - 1)]
+    &ART.get_or_init(|| (0..STOCK.len()).map(|i| if from_the_cafe(i) { cafe::draw(STOCK[i].name) } else if STOCK[i].smoked { smokes::draw() } else { draw(i) }).collect())[idx.min(STOCK.len() - 1)]
 }
 
 fn draw(idx: usize) -> String {
@@ -450,41 +490,57 @@ const ANY: [(&str, &str); 14] = [
 
 /// The thing that's named somewhere in what's said, in full or for short ("three apples please").
 pub fn named_in(said: &str) -> Option<usize> {
+    named_here(said, false)
+}
+
+/// The same for somebody who's at the café, or talking about it: a croissant's one of Linda's then.
+pub fn named_here(said: &str, at_cafe: bool) -> Option<usize> {
     let line = format!(" {} ", plain(said));
-    let says = |name: &str| line.contains(&format!(" {} ", name)) || line.contains(&format!(" {}s ", name));
-    if let Some(i) = STOCK.iter().position(|f| says(&plain(f.name))) {
+    if smokes::named_in(said) {
+        return STOCK.iter().position(|f| f.smoked);
+    }
+    let says = |line: &str, name: &str| line.contains(&format!(" {} ", name)) || line.contains(&format!(" {}s ", name));
+    if let Some(i) = STOCK.iter().position(|f| says(&line, &plain(f.name))) {
         return Some(i);
     }
-    let short = CALLED.iter().find(|(called, _)| says(called))?.1;
+    let hers = cafe::without_the_place(&line);
+    let here: &[(&str, &str)] = if at_cafe || cafe::meant(said) { &cafe::CALLED_HERE } else { &[] };
+    let short = cafe::CALLED.iter().chain(here).find(|(called, _)| says(&hers, called)).or_else(|| CALLED.iter().find(|(called, _)| says(&line, called)))?.1;
     STOCK.iter().position(|f| f.name == short)
 }
 
 /// The sort of thing this asks for, if it doesn't name one.
-fn sort_in(text: &str) -> Option<&'static str> {
+fn sort_in(text: &str, at_cafe: bool) -> Option<&'static str> {
+    let any: &[(&str, &'static str)] = if at_cafe || cafe::meant(text) { &cafe::ANY } else { &ANY };
     plain(text).split(' ').find_map(|w| {
         let w = w.strip_suffix('s').unwrap_or(w);
-        ANY.iter().find(|(called, _)| *called == w).map(|a| a.1)
+        any.iter().find(|(called, _)| *called == w).map(|a| a.1)
     })
 }
 
 fn is_sort(i: usize, sort: &str) -> bool {
-    sort.is_empty() || STOCK[i].kind == sort
+    !STOCK[i].smoked && (sort.is_empty() || STOCK[i].kind == sort)
 }
 
 /// Whether this asks for something she might sell, by name or by sort.
 pub fn asks_for(text: &str) -> bool {
-    named_in(text).is_some() || sort_in(text).is_some()
+    asks_here(text, false)
 }
 
-fn find(text: &str) -> Option<usize> {
+/// The same for somebody who's at the café.
+pub fn asks_here(text: &str, at_cafe: bool) -> bool {
+    named_here(text, at_cafe).is_some() || sort_in(text, at_cafe).is_some()
+}
+
+fn find(text: &str, at_cafe: bool) -> Option<usize> {
     let want = plain(text);
     if want.is_empty() {
         return None;
     }
-    STOCK.iter().position(|f| plain(f.name) == want).or_else(|| named_in(text))
+    STOCK.iter().position(|f| plain(f.name) == want).or_else(|| named_here(text, at_cafe))
 }
 
-/// What this is out of the things Gwen sells, if it's one of them.
+/// What this is out of the things Gwen and Linda sell, if it's one of them.
 pub fn stock_of(name: &str) -> Option<usize> {
     STOCK.iter().position(|f| f.name.eq_ignore_ascii_case(name.trim()))
 }
@@ -592,56 +648,78 @@ pub fn leave(world: &mut World, unit_id: u32, now: i64) -> Result<String, String
     bar::leave_shop(world, unit_id, SHOP, now)
 }
 
-fn wrong(text: &str) -> String {
-    if text.trim().is_empty() {
+fn wrong(text: &str, at_cafe: bool) -> String {
+    if at_cafe {
+        format!("Linda doesn't make '{}'. Pick something off her menu by its name.", text.trim())
+    } else if text.trim().is_empty() {
         "Say what to buy: Gwen has a price list.".to_string()
     } else {
         format!("Gwen doesn't sell '{}'. Pick something off her list by its name.", text.trim())
     }
 }
 
-/// Buys `qty` of something from Gwen with the customer's `gold`: it goes in their inventory. They
+/// Buys `qty` of something from Gwen (or from Linda, if it's one of hers) with the customer's `gold`: it goes in their inventory. They
 /// go to the store first if they aren't in it. `text` is its name, or just a sort ("some fruit").
 pub fn buy(world: &mut World, unit_id: u32, text: &str, qty: u16, gold: i64, now: i64) -> Result<Order, String> {
     let ui = bar::awake(world, unit_id, now)?;
-    if shop_at(world).is_none() {
-        return Err("There's no General Store in this world.".to_string());
-    }
+    let at_cafe = cafe::in_shop(world, &world.units[ui]) || cafe::meant(text);
     let qty = qty.max(1);
-    let idx = match (find(text), sort_in(text)) {
+    let idx = match (find(text, at_cafe), sort_in(text, at_cafe)) {
         (Some(i), _) => i,
         (None, Some(sort)) => {
-            let all: Vec<usize> = (0..STOCK.len()).filter(|&i| is_sort(i, sort)).collect();
+            let all: Vec<usize> = (0..STOCK.len()).filter(|&i| from_the_cafe(i) == at_cafe && is_sort(i, sort)).collect();
             let afford: Vec<usize> = all.iter().copied().filter(|&i| STOCK[i].price * qty as i64 <= gold).collect();
             let from = if afford.is_empty() { &all } else { &afford };
             from[world.tick_count as usize / 7 % from.len()]
         }
-        (None, None) => return Err(wrong(text)),
+        (None, None) => return Err(wrong(text, at_cafe && !text.trim().is_empty())),
     };
     let f = STOCK[idx];
+    let (who, shop) = seller(idx);
+    if bar::place_of(world, shop).is_none() {
+        return Err(format!("There's no {shop} in this world."));
+    }
     let name = world.units[ui].name.clone();
     if qty > MAX_BOUGHT {
-        return Err(format!("Gwen sells {} of one thing at a time at most.", MAX_BOUGHT));
+        return Err(format!("{who} sells {MAX_BOUGHT} of one thing at a time at most."));
     }
     let cost = f.price * qty as i64;
     if cost > gold {
         return Err(format!("That's {} coins, and {} has {}.", cost, name, gold));
     }
-    go(world, unit_id, now)?;
-    pack(world, ui, idx, qty)?;
+    if from_the_cafe(idx) { cafe::go(world, unit_id, now)? } else { go(world, unit_id, now)? };
+    pack(world, ui, idx, qty * f.comes)?;
     let lots = lots(idx, qty);
     let patter = ["Fresh in this morning.", "Mind how you go.", "You'll want a bag for that.", "Say hello to your mother.", "Good choice, love."];
-    gwen_says(world, &name, format!("{}, {} coins. {}", lots, cost, bar::picked(world, &patter)));
-    Ok(Order { cost, text: format!("{} bought {} for {} coins. {} in the inventory.", name, lots, cost, if qty > 1 { "They're" } else { "It's" }) })
+    if from_the_cafe(idx) {
+        cafe::linda_says(world, &name, format!("{}, {} coins. {}", lots, cost, bar::picked(world, &cafe::PATTER)));
+    } else {
+        gwen_says(world, &name, format!("{}, {} coins. {}", lots, cost, bar::picked(world, &patter)));
+    }
+    Ok(Order { cost, text: format!("{} bought {} for {} coins. {} in the inventory.", name, lots, cost, if qty > 1 || f.comes > 1 { "They're" } else { "It's" }) })
 }
 
 fn lots(idx: usize, qty: u16) -> String {
+    if STOCK[idx].smoked {
+        return if qty > 1 { format!("{} packs of {}", qty, STOCK[idx].name) } else { format!("a pack of {}", STOCK[idx].name) };
+    }
     if qty > 1 { format!("{} x {}", qty, STOCK[idx].name) } else { STOCK[idx].name.to_string() }
 }
 
 /// The groceries they're carrying: (which one, how many).
 pub fn carried(u: &Unit) -> Vec<(usize, u16)> {
     u.custom_items.iter().filter_map(|it| stock_of(&it.name).map(|i| (i, it.qty))).collect()
+}
+
+/// What's said of it in an inventory.
+pub fn about(idx: usize) -> String {
+    let f = &STOCK[idx];
+    if f.smoked { f.note.to_string() } else { format!("+{} health. {}", f.heals, f.note) }
+}
+
+/// What one of them's worth, as Gwen or Linda sells it.
+pub fn worth(idx: usize) -> i64 {
+    STOCK[idx].price / STOCK[idx].comes as i64
 }
 
 /// Puts groceries in their inventory.
@@ -656,7 +734,7 @@ pub fn pack(world: &mut World, ui: usize, idx: usize, qty: u16) -> Result<(), St
         ui,
         f.name.to_string(),
         "food".to_string(),
-        format!("+{} health. {}", f.heals, f.note),
+        about(idx),
         qty,
         food_art(idx).to_string(),
         "tool".to_string(),
@@ -674,26 +752,19 @@ pub fn pack(world: &mut World, ui: usize, idx: usize, qty: u16) -> Result<(), St
 pub fn carrying(u: &Unit, text: &str) -> Option<usize> {
     let has = carried(u);
     if text.trim().is_empty() {
-        return has.first().map(|c| c.0);
+        return has.iter().map(|c| c.0).find(|&i| !STOCK[i].smoked);
     }
-    if let Some(i) = find(text) {
-        return has.iter().any(|c| c.0 == i).then_some(i);
+    if let Some(i) = find(text, false) {
+        // (Whichever croissant they have is the one that's meant.)
+        let last = |i: usize| STOCK[i].name.rsplit(' ').next();
+        return has.iter().find(|c| c.0 == i).or_else(|| has.iter().find(|c| last(c.0) == last(i))).map(|c| c.0);
     }
-    let sort = sort_in(text)?;
-    has.iter().map(|c| c.0).find(|&i| is_sort(i, sort))
+    let of = |sort: &str| has.iter().map(|c| c.0).find(|&i| is_sort(i, sort));
+    sort_in(text, false).and_then(of).or_else(|| sort_in(text, true).and_then(of))
 }
 
-/// Eats (or drinks) one they're carrying, wherever they are.
-pub fn eat(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<String, String> {
-    let ui = bar::awake(world, unit_id, now)?;
-    let u = &mut world.units[ui];
-    let Some(idx) = carrying(u, text) else {
-        return Err(match find(text) {
-            Some(i) => format!("{} isn't carrying any {}. Gwen sells it at the General Store.", u.name, STOCK[i].name),
-            None => format!("{} isn't carrying anything like that to eat. Gwen sells groceries at the General Store.", u.name),
-        });
-    };
-    let f = STOCK[idx];
+/// One less of something they're carrying: how many that leaves.
+pub(super) fn use_up(u: &mut Unit, idx: usize) -> Result<u16, String> {
     let at = u.custom_items.iter().position(|it| stock_of(&it.name) == Some(idx) && it.qty > 0).ok_or("It's gone.")?;
     u.custom_items[at].qty -= 1;
     let left = u.custom_items[at].qty;
@@ -703,6 +774,24 @@ pub fn eat(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<Stri
             u.held_item_id = None;
         }
     }
+    Ok(left)
+}
+
+/// Eats (or drinks) one they're carrying, wherever they are.
+pub fn eat(world: &mut World, unit_id: u32, text: &str, now: i64) -> Result<String, String> {
+    let ui = bar::awake(world, unit_id, now)?;
+    let u = &mut world.units[ui];
+    let Some(idx) = carrying(u, text) else {
+        return Err(match find(text, false) {
+            Some(i) => format!("{} isn't carrying any {}. {} sells it at {}{}.", u.name, STOCK[i].name, seller(i).0, if from_the_cafe(i) { "" } else { "the " }, seller(i).1),
+            None => format!("{} isn't carrying anything like that to eat. Gwen sells groceries at the General Store, and there's lunch at Redwood Coffee.", u.name),
+        });
+    };
+    let f = STOCK[idx];
+    if f.smoked {
+        return smokes::smoke(world, unit_id, now);
+    }
+    let left = use_up(u, idx)?;
     let was = u.hp;
     u.hp = (u.hp + f.heals as f32).min(u.max_hp.max(u.hp));
     let gained = (u.hp - was).round() as i32;
@@ -798,7 +887,7 @@ mod tests {
             assert!(crate::pixel_art::parse_pixel_art(art, 16).is_ok(), "{}", f.name);
             assert!(arts.insert(art), "{} looks like something else", f.name);
             assert_eq!(named_in(f.name), Some(i), "{}", f.name);
-            assert!(f.price > 0 && f.heals > 0 && f.note.len() < 60 && f.name.chars().count() <= 24);
+            assert!(f.price > 0 && (f.heals > 0) != f.smoked && worth(i) > 0 && f.note.len() < 60 && f.name.chars().count() <= 24);
             assert!(bar::named_in(f.name).is_none(), "{} is a drink at the bar", f.name);
         }
         for (called, name) in CALLED {

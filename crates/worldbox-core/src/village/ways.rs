@@ -394,6 +394,8 @@ pub fn about(spot: Spot) -> String {
         format!("deep in the {FOREST_NAME}, with nothing built on it yet")
     } else if is(super::logging_town::LOGGING_AREA_SLUG) {
         "an abandoned logging town in a field of stumps".to_string()
+    } else if is(super::ghost_town::GHOST_AREA_SLUG) {
+        "a deserted town under a waterfall, with the Nephilim living in it".to_string()
     } else if is(super::casino_town::CASINO_AREA_SLUG) {
         format!("where the lights of {} never go out", super::casino_town::TOWN_NAME)
     } else if super::ski_resort::part_of(spot).is_some() {
@@ -409,7 +411,7 @@ pub fn about(spot: Spot) -> String {
 
 /// Makes the empty world for the area at `spot`: the same land as the town's (a meadow ragged
 /// at the edges in the redwoods, groves, wildflowers, boulders), with nothing built on it (but the
-/// abandoned logging town in Walnut Grove, the casino town in River Bend, the ski resort on Cold
+/// abandoned logging town in Walnut Grove, the deserted town at Granite Falls, the casino town in River Bend, the ski resort on Cold
 /// Crown, the abandoned summer camp in Frost Hollow and the lighthouse on the coast) and no one in it. Every way out of it runs off its edges, and the trails all meet: in the middle of
 /// the meadow, or on the highway along the top row.
 pub fn seed_area(world: &mut World, spot: Spot) {
@@ -433,6 +435,7 @@ pub fn seed_area(world: &mut World, spot: Spot) {
     let resort = super::ski_resort::part_of(spot);
     let coast = super::coast::part_of(spot);
     let camp = spot.slug() == Some(super::summer_camp::CAMP_AREA_SLUG);
+    let ghost = spot.slug() == Some(super::ghost_town::GHOST_AREA_SLUG);
     for &(edge, along, _, road) in &ways {
         if road {
             continue;
@@ -457,6 +460,8 @@ pub fn seed_area(world: &mut World, spot: Spot) {
                 _ => start.0 + if start.0 < vx { 14 } else { -14 },
             };
             (x, side_y)
+        } else if ghost {
+            super::ghost_town::trail_end(edge)
         } else if casino {
             super::casino_town::trail_end(edge)
         } else if let Some(which) = resort {
@@ -498,6 +503,9 @@ pub fn seed_area(world: &mut World, spot: Spot) {
     let logging = spot.slug() == Some(super::logging_town::LOGGING_AREA_SLUG);
     if logging {
         super::logging_town::build_logging_town(world);
+    }
+    if ghost {
+        super::ghost_town::build_ghost_town(world);
     }
     if casino {
         super::casino_town::build_casino_town(world);
@@ -552,6 +560,9 @@ pub fn seed_area(world: &mut World, spot: Spot) {
     }
     if camp {
         world.push_event(super::summer_camp::EVENT.to_string());
+    }
+    if ghost {
+        world.push_event(super::ghost_town::EVENT.to_string());
     }
     if crater {
         world.push_event(
@@ -684,7 +695,7 @@ mod tests {
             let (x, y) = crossing(edge, along);
             assert!(laid(&w, x, y), "the way to {} must reach the edge", to.name());
         }
-        assert_eq!(w.custom_structures.len(), 20, "no signs: the road itself is the way");
+        assert_eq!(w.custom_structures.len(), 23, "no signs: the road itself is the way");
     }
 
     #[test]
@@ -697,11 +708,12 @@ mod tests {
                 let casino = spot.slug() == Some(crate::village::casino_town::CASINO_AREA_SLUG);
                 let resort = crate::village::ski_resort::part_of(spot).is_some();
                 let camp = spot.slug() == Some(crate::village::summer_camp::CAMP_AREA_SLUG);
+                let ghost = spot.slug() == Some(crate::village::ghost_town::GHOST_AREA_SLUG);
                 let coast = crate::village::coast::part_of(spot);
                 let lighthouse = coast == Some(crate::village::coast::NORTH_RIDGE);
                 assert!(
-                    (logging || casino || resort || camp || lighthouse) != w.custom_structures.is_empty(),
-                    "{:?}: nothing built but the two towns, the resort, the camp and the lighthouse",
+                    (logging || ghost || casino || resort || camp || lighthouse) != w.custom_structures.is_empty(),
+                    "{:?}: nothing built but the three towns, the resort, the camp and the lighthouse",
                     spot
                 );
                 let ways = ways_from(spot);

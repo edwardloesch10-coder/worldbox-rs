@@ -4,18 +4,18 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use worldbox_core::village::{bar, gun_shop};
+use worldbox_core::village::{bar, gun_shop, scale};
 use worldbox_core::{ItemKind, ItemRarity, Race, Traits, WORLD_H, WORLD_W};
 
 use crate::chat::ChatRes;
 use crate::persist::PersistRes;
-use crate::render::{WORLD_SPRITE_H, WORLD_SPRITE_W};
+use crate::render::{NAME_LIFT, THIN, WORLD_SPRITE_H, WORLD_SPRITE_W};
 use crate::SandboxRes;
 
 /// How tall a character's own picture stands, in world units, and how much bigger everybody is
 /// drawn in a room that fills the view.
-pub(crate) const AVATAR_TALL: f32 = 13.6;
-pub(crate) const INDOORS_SCALE: f32 = 1.08;
+pub(crate) const AVATAR_TALL: f32 = scale::PERSON;
+pub(crate) const INDOORS_SCALE: f32 = scale::PERSON_PX * crate::buildings::INTERIOR_ROOM_W / worldbox_core::INTERIOR_W as f32 / AVATAR_TALL;
 
 pub const UNIT_W: usize = 12;
 pub const UNIT_H: usize = 16;
@@ -1027,28 +1027,30 @@ fn indoor_task_anim(task: &str, elapsed: f32, unit_id: u32) -> (f32, f32, Quat, 
 /// Computes exact local `(translation, rotation, size)` for a character's 1 active held item
 /// according to the strict `hold_style` rules (`sword`, `tool`, `torch`, `mascot`, `shield`, `wear_hat`).
 fn hold_pose_transform(style: &str, flip: bool, walk_bob: f32) -> (Vec3, Quat, Vec2) {
+    let size = Vec2::splat(AVATAR_TALL * worldbox_core::village::scale::carried(style));
     let dir = if flip { -1.0 } else { 1.0 };
     match style {
         "sword" => (
             Vec3::new(dir * 5.2, 1.4 + walk_bob, 0.045),
             Quat::from_rotation_z(-dir * 0.18),
-            Vec2::splat(8.5),
+            size,
         ),
         "tool" => (
             Vec3::new(dir * 5.0, 1.6 + walk_bob, 0.045),
             Quat::from_rotation_z(-dir * 0.10),
-            Vec2::splat(8.0),
+            size,
         ),
         "torch" => (
             Vec3::new(dir * 4.8, 2.6 + walk_bob * 0.8, 0.045),
             Quat::IDENTITY,
-            Vec2::splat(7.5),
+            size,
         ),
         "shield" => (
             Vec3::new(dir * 3.4, -0.4 + walk_bob * 0.5, 0.046),
             Quat::IDENTITY,
-            Vec2::splat(7.5),
+            size,
         ),
+        // (Worn, not carried: as wide as the head.)
         "wear_hat" => (
             Vec3::new(0.0, 6.4 + walk_bob * 0.6, 0.048),
             Quat::IDENTITY,
@@ -1058,7 +1060,7 @@ fn hold_pose_transform(style: &str, flip: bool, walk_bob: f32) -> (Vec3, Quat, V
         _ => (
             Vec3::new(dir * 4.8, 0.6 + walk_bob, 0.045),
             Quat::IDENTITY,
-            Vec2::splat(7.5),
+            size,
         ),
     }
 }
@@ -1188,7 +1190,6 @@ pub fn sync_unit_sprites(
             0.0
         };
         let expanded_home = crate::buildings::active_expanded_home(&sandbox);
-        let behind_counter = u.inside_home.is_some() && crate::barroom::is_behind_counter(world, u, interp_ry);
         let (target_wx, base_wy, target_wz, root_visible, root_scale, anim_x, anim_y) =
             if let Some((hx, hy)) = u.inside_home {
                 if let Some((ehx, ehy)) = expanded_home {
@@ -1202,8 +1203,10 @@ pub fn sync_unit_sprites(
                         );
                         (
                             pos.x,
-                            pos.y,
-                            21.0 + interp_ry * 0.6 + if behind_counter { crate::barroom::BEHIND } else { 0.0 },
+                            // (Standing, their feet are where they stand, however big they're drawn.)
+                            pos.y + if u.seat.is_some() { 0.0 } else { (INDOORS_SCALE - 1.0) * 5.0 },
+                            // (Sitting, it's the middle of them that's there, and they're in front of the seat.)
+                            crate::buildings::room_depth(interp_ry * 50.0 + if u.seat.is_some() { 1.5 } else { 0.0 }),
                             true,
                             INDOORS_SCALE,
                             interp_rx * 80.0,
@@ -1234,7 +1237,7 @@ pub fn sync_unit_sprites(
             } else {
                 let wx = (interp_x / WORLD_W as f32 - 0.5) * WORLD_SPRITE_W;
                 let wy = (0.5 - interp_y / WORLD_H as f32) * WORLD_SPRITE_H;
-                let wz = 2.0 + (interp_y / WORLD_H as f32) * 0.5;
+                let wz = crate::render::depth(interp_y);
                 (wx, wy + 2.0, wz, expanded_home.is_none(), 1.0f32, interp_x, interp_y)
             };
         let target_wy = base_wy + wave_bob;
@@ -1339,7 +1342,7 @@ pub fn sync_unit_sprites(
         let sip = pool.map.get_mut(&u.id).and_then(|v| v.drinking.look(u.drinks, u.is_out(), settled, elapsed));
         let having = sip.filter(|_| u.last_drink > 0).map(|s| bar::drink_art_at(u.last_drink as usize - 1, s.left));
         let held_custom_info = match having {
-            _ if u.is_out() => None,
+            _ if u.is_out() || worldbox_core::village::at_home::asleep(world, u) => None,
             None => held_custom_info,
             Some(art) => {
                 if !pool.custom_item_cache.contains_key(art) {
@@ -1531,7 +1534,11 @@ pub fn sync_unit_sprites(
                     && u.active_anim.is_none()
                     && u.attack_flash == 0
                 {
-                    let activity_label: &str = if !u.home_activity.is_empty()
+                    // (What there is to do in a house somebody built shows by where they're stood.)
+                    let at_home = worldbox_core::village::at_home::doing(world, u);
+                    let activity_label: &str = if let Some(doing) = at_home {
+                        doing
+                    } else if !u.home_activity.is_empty()
                         && u.home_activity != "Resting at home"
                         && u.home_activity != "Heading to the front door"
                     {
@@ -1548,7 +1555,10 @@ pub fn sync_unit_sprites(
                             .map(|s| s.2)
                             .unwrap_or("")
                     };
-                    let task_kind = classify_indoor_task(activity_label);
+                    let task_kind = match classify_indoor_task(activity_label) {
+                        "chat" | "aim" if at_home.is_some() => "",
+                        kind => kind,
+                    };
                     indoor_task_anim(task_kind, elapsed, u.id)
                 } else {
                     (0.0, 0.0, Quat::IDENTITY, Vec3::ONE, false, None)
@@ -1653,7 +1663,7 @@ pub fn sync_unit_sprites(
                     vis.vis_wy + wave_bob + eff_dy + av_walk_dy,
                     target_wz,
                 );
-                tf.scale = Vec3::splat(root_scale);
+                tf.scale = Vec3::new(root_scale, root_scale, THIN);
             }
             if let Ok(mut tf) = tf_q.get_mut(vis.body) {
                 tf.rotation = eff_rot * av_walk_rot;
@@ -1665,6 +1675,8 @@ pub fn sync_unit_sprites(
             }
             let emo_key = if let Some(face) = drunk_face(u) {
                 face
+            } else if worldbox_core::village::at_home::asleep(world, u) {
+                "sleepy"
             } else if u.emotion.is_empty() {
                 "happy"
             } else {
@@ -1910,7 +1922,7 @@ pub fn sync_unit_sprites(
 
             let root = commands
                 .spawn((
-                    Transform::from_xyz(target_wx, target_wy, target_wz),
+                    Transform::from_xyz(target_wx, target_wy, target_wz).with_scale(Vec3::new(root_scale, root_scale, THIN)),
                     if root_visible {
                         Visibility::Visible
                     } else {
@@ -2109,7 +2121,7 @@ pub fn sync_unit_sprites(
                                 custom_size: Some(Vec2::new(pill_w, 9.5)),
                                 ..default()
                             },
-                            Transform::from_xyz(0.0, 12.5, 0.07),
+                            Transform::from_xyz(0.0, 12.5, NAME_LIFT / THIN),
                         ));
                         parent.spawn((
                             Text2d::new(u.name.clone()),
@@ -2118,7 +2130,7 @@ pub fn sync_unit_sprites(
                                 ..default()
                             },
                             TextColor(Color::srgb(0.99, 0.96, 0.86)),
-                            Transform::from_xyz(0.0, 12.7, 0.08).with_scale(Vec3::splat(0.45)),
+                            Transform::from_xyz(0.0, 12.7, (NAME_LIFT + 0.001) / THIN).with_scale(Vec3::splat(0.45)),
                         ));
                     }
                     let emo_key = if let Some(face) = drunk_face(u) {

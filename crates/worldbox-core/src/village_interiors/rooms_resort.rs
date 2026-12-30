@@ -344,9 +344,11 @@ pub(super) fn build_lodge(render_pixels: bool) -> HiResRoom {
             r.tint_rect_px(560 - dy, 52 + dy, 160 + dy * 2, 1, [255, 164, 74, ((150 - dy) * 64 / 150) as u8]);
         }
     }
-    for (a, b, k) in [((566.0, 72.0), (640.0, 58.0), 0), ((716.0, 74.0), (642.0, 60.0), 2), ((590.0, 96.0), (668.0, 92.0), 1)] {
-        ski(&mut r, a, b, SKIS[k]);
-    }
+    r.lying(|r| {
+        for (a, b, k) in [((566.0, 72.0), (640.0, 58.0), 0), ((716.0, 74.0), (642.0, 60.0), 2), ((590.0, 96.0), (668.0, 92.0), 1)] {
+            ski(r, a, b, SKIS[k]);
+        }
+    });
     board(&mut r, 240, "FRONT DESK", [58, 82, 118, 255], CREAM);
     burst(&mut r, 60, 6);
     icicles(&mut r, 2, 7);
@@ -417,8 +419,12 @@ pub(super) fn build_mug(render_pixels: bool) -> HiResRoom {
     nest(&mut r, 960.0, 610.0, 210.0, 98.0);
     frosted(&mut r, 960, 606, true, false);
     frosted(&mut r, 440, 560, false, true);
+    let barrels = [(612.0f32, 520.0f32), (730.0, 566.0), (1150.0, 480.0), (300.0, 660.0)];
+    for (x, y) in barrels {
+        r.stood_on(x - 18.0, x + 56.0, y + 24.0, 34.0);
+    }
     if r.render_pixels {
-        for (x, y) in [(612.0f32, 520.0f32), (730.0, 566.0), (1150.0, 480.0), (300.0, 660.0)] {
+        for (x, y) in barrels {
             limb(&mut r, &[(x, y), (x + 38.0, y + 8.0)], 19.0, 19.0, PINE);
             for t in [4.0f32, 32.0] {
                 stroke(&mut r, &[(x + t, y - 18.0), (x + t + 2.0, y + 20.0)], 2.2, 2.2, STEEL);
@@ -767,18 +773,26 @@ pub(super) fn build_mine(render_pixels: bool) -> HiResRoom {
     }
     rails_h(&mut r, 6, 74, 24);
     // Timbering, and lamps long out.
+    let timbers = [(200isize, 96isize, 150isize), (920, 96, 150), (560, 292, 160), (200, 512, 150), (930, 512, 150)];
+    for (x, y, w) in timbers {
+        for px in [x, x + w - 14] {
+            r.stood_on(px as f32, px as f32 + 16.0, y as f32 + 92.0, 14.0);
+        }
+    }
     if r.render_pixels {
-        for (x, y, w) in [(200isize, 96isize, 150isize), (920, 96, 150), (560, 292, 160), (200, 512, 150), (930, 512, 150)] {
+        for (x, y, w) in timbers {
             for px in [x, x + w - 14] {
                 r.rect_px(px, y, 16, 92, OUT);
                 r.rect_px(px + 2, y, 12, 90, PINE);
                 r.vline_px(px + 4, y, y + 88, shade(PINE, 26));
             }
-            r.rect_px(x - 12, y - 8, w + 24, 18, OUT);
-            r.rect_px(x - 10, y - 6, w + 20, 14, PINE);
-            r.hline_px(x - 10, x + w + 8, y - 5, shade(PINE, 30));
-            r.rect_px(x + w / 2 - 5, y + 10, 10, 14, OUT);
-            r.rect_px(x + w / 2 - 3, y + 13, 6, 8, [84, 96, 120, 255]);
+            r.hanging(|r| {
+                r.rect_px(x - 12, y - 8, w + 24, 18, OUT);
+                r.rect_px(x - 10, y - 6, w + 20, 14, PINE);
+                r.hline_px(x - 10, x + w + 8, y - 5, shade(PINE, 30));
+                r.rect_px(x + w / 2 - 5, y + 10, 10, 14, OUT);
+                r.rect_px(x + w / 2 - 3, y + 13, 6, 8, [84, 96, 120, 255]);
+            });
         }
     }
     // A cart, off its rails, and one still on them.

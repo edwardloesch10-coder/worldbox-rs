@@ -46,7 +46,7 @@ pub struct Resident {
     pub to: &'static [(&'static str, &'static str)],
 }
 
-pub const RESIDENTS: [Resident; 17] = [
+pub const RESIDENTS: [Resident; 20] = [
     Resident {
         name: "Rhonda",
         home: "Elementary School",
@@ -430,6 +430,66 @@ pub const RESIDENTS: [Resident; 17] = [
             (VISITOR, "Got something in the attic? I'll find it a good home, for fifteen percent."),
         ],
     },
+    Resident {
+        name: "Foreman Walt",
+        home: "Construction Company",
+        bio: "Built half the town, and will tell you which half. Sells open land and puts houses on it, all for gems, and has never once been late, by his own clock.",
+        personality: "Gruff, proud and exact. Measures everything twice, including the customers. Can't walk past a crooked shelf, and gets misty-eyed about a good dovetail joint.",
+        wakes: "06:00",
+        sleeps: "21:00",
+        lines: &[
+            "Measure twice, cut once. Then measure again, because the first two were wrong.",
+            "They're not making any more land. I checked.",
+            "That wall's out by a quarter inch. It's been bothering me since spring.",
+            "I built the Auction House. Abe paid me in installments, very quickly.",
+            "A house is just a lot of small jobs standing next to each other.",
+            "No, I won't build in the forest. I like my crew the number they are.",
+        ],
+        to: &[
+            (VISITOR, "Looking for a bit of land? I've got lots. That's a joke. I've got lots of lots."),
+            (VISITOR, "Gems for the ground, coins for the house. A minute to build. Hard hats are by the door."),
+        ],
+    },
+    Resident {
+        name: "Locker Lou",
+        home: "Stowaway Storage",
+        bio: "Minds the sixty lockers at Stowaway Storage, and knows which key's which by the jingle. Rents by the month. If the rent stops, Abe gets the lot.",
+        personality: "Cheerful, nosy and unbudgeable about rent. Never asks what's in a locker, but does guess out loud. Doesn't talk about number 12.",
+        wakes: "06:30",
+        sleeps: "22:00",
+        lines: &[
+            "People don't have too much stuff. They have too few lockers.",
+            "Number 12's been humming again. I've written it down.",
+            "I don't ask what's in there. I just notice if it's ticking.",
+            "Rent's due every thirty days. I've got a very loud calendar.",
+            "Somebody's paid ten months ahead for a locker with one spoon in it.",
+            "When a locker goes to Abe, I wave. It's only polite.",
+        ],
+        to: &[
+            (VISITOR, "Need somewhere to put all that? Small, medium or large, by the month."),
+            (VISITOR, "Keys are on the wall, prices are on the board, and number 12's not for rent."),
+        ],
+    },
+    Resident {
+        name: "Critter Kit",
+        home: "The Muddy Paw",
+        bio: "Runs The Muddy Paw, and finds homes for anything with legs, and one thing without. Takes gems, since the coins kept getting eaten by the goat.",
+        personality: "Gentle, scruffy and covered in hair, mostly not their own. Talks to animals first and people second. Can tell in one look who's going home with whom.",
+        wakes: "06:00",
+        sleeps: "21:30",
+        lines: &[
+            "Everybody's somebody's favourite. Even the slug. Especially the slug.",
+            "The raccoon's let itself out again. It left a note.",
+            "I don't sell animals. I introduce people, and gems change hands.",
+            "Whoever's been teaching the owl to say 'closed', stop it.",
+            "The dragonling sneezed on the hay. We don't have that hay any more.",
+            "If the goat's eaten your receipt, that counts as a receipt.",
+        ],
+        to: &[
+            (VISITOR, "Mind the tail. And that one. Come in, somebody here's been waiting for you."),
+            (VISITOR, "Prices are on the board, in gems. Don't make eye contact with the cat unless you mean it."),
+        ],
+    },
 ];
 
 /// Index of the resident with this name, if any.
@@ -518,7 +578,11 @@ pub fn steer(world: &mut World, unit_id: u32, idx: usize) -> Option<(usize, usiz
         super::bank::KEEPER => super::bank::mind_the_bank,
         super::car_lot::KEEPER => super::car_lot::mind_the_lot,
         super::grocer::KEEPER => super::grocer::mind_the_store,
+        super::cafe::KEEPER => super::cafe::mind_the_cafe,
         super::auction::KEEPER => super::auction::mind_the_house,
+        super::land::KEEPER => super::land::mind_the_office,
+        super::storage::KEEPER => super::storage::mind_the_lockers,
+        super::pets::KEEPER => super::pets::mind_the_animals,
         _ => return Some((hx, hy)),
     };
     if let Some(u) = world.units.iter_mut().find(|u| u.id == unit_id) {
@@ -764,6 +828,9 @@ mod tests {
             ("Banker Bill", "Pioneer Bank"),
             ("Grocer Gwen", "General Store"),
             ("Auctioneer Abe", "Auction House"),
+            ("Foreman Walt", "Construction Company"),
+            ("Locker Lou", "Stowaway Storage"),
+            ("Critter Kit", "The Muddy Paw"),
         ] {
             assert_eq!(in_place(place), [name]);
         }
@@ -783,7 +850,7 @@ mod tests {
             world.tick();
             for (i, &uid) in ids.iter().enumerate() {
                 let u = world.units.iter().find(|u| u.id == uid).unwrap();
-                if ["Larry", "Hillbilly Harry", "Banker Bill", "Grocer Gwen", "Auctioneer Abe"].contains(&RESIDENTS[i].name) {
+                if ["Larry", "Hillbilly Harry", "Banker Bill", "Grocer Gwen", "Lovely Linda", "Auctioneer Abe", "Foreman Walt", "Locker Lou", "Critter Kit"].contains(&RESIDENTS[i].name) {
                     continue; // They have a counter to stand behind.
                 }
                 let (hx, hy) = home_building(&world, i).unwrap();

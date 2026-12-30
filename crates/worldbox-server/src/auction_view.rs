@@ -4,7 +4,7 @@
 #![allow(dead_code)] // (each of the two uses its own share of it)
 
 use serde_json::{json, Value};
-use worldbox_core::village::{auction, bar};
+use worldbox_core::village::{auction, bar, land};
 use worldbox_core::{Unit, World};
 
 const BOARD_LINE: &str = "Here's what's up at the Auction House. Bid on something, or put something of mine up for as long as you like.";
@@ -30,11 +30,39 @@ pub fn board(world: &World, who: Option<&str>, now: i64) -> Value {
         "lots": lots.iter().map(|l| json!({
             "id": l.id, "name": l.item.name, "what": l.what(), "qty": l.item.qty, "category": l.item.category, "description": l.item.description,
             "rarity": l.item.rarity.as_str(), "rarity_label": l.item.rarity.label(), "icon": super::icons::icon_data_url(&l.item.art),
-            "seller": l.seller_name, "yours": me(&l.seller), "start": l.start, "top": l.top, "bids": l.bids, "bidder": l.bidder_name, "winning": l.bids > 0 && me(&l.bidder),
-            "next": l.next_bid(), "ends": l.ends, "left": auction::how_long(l.ends - now), "worth": auction::worth(&l.item),
+            "seller": l.seller_name, "yours": me(&l.seller), "start": l.start, "top": l.top, "gems": l.gems, "bids": l.bids, "bidder": l.bidder_name, "winning": l.bids > 0 && me(&l.bidder),
+            "next": l.next_bid(), "ends": l.ends, "left": auction::how_long(l.ends - now), "worth": auction::lot_worth(world, l),
+            "land": l.plot, "house": l.plot.and_then(|p| super::land_view::picture_on(world, p)),
         })).collect::<Vec<_>>(),
-        "sold": house.sales.iter().rev().take(10).map(|s| json!({ "what": s.what, "price": s.price, "seller": s.seller_name, "buyer": s.buyer_name })).collect::<Vec<_>>(),
+        "sold": house.sales.iter().rev().take(10).map(|s| json!({ "what": s.what, "price": s.price, "gems": s.gems, "seller": s.seller_name, "buyer": s.buyer_name })).collect::<Vec<_>>(),
     })
+}
+
+/// What's put before the words that say which land of theirs is to go up, so that it isn't looked for
+/// in their inventory.
+const LAND: &str = "land:";
+
+/// The land and houses of theirs that could go up.
+fn own_land<'a>(world: &'a World, who: &'a str) -> impl Iterator<Item = Value> + 'a {
+    world.land.held.iter().filter(move |h| !who.is_empty() && h.owner == who && !h.up).map(|h| {
+        json!({ "id": format!("{LAND}#{}", h.plot), "name": h.what(), "qty": 1, "rarity": "common", "icon": super::icons::icon_data_url(&h.deed().art), "worth": h.worth(), "gems": true, "land": h.plot, "house": super::land_view::picture_on(world, h.plot) })
+    })
+}
+
+/// Which land of theirs somebody means to put up, if it's land and nothing they're carrying.
+fn land_meant(world: &World, unit_id: u32, who: &str, item: &str) -> Option<String> {
+    if let Some(said) = item.strip_prefix(LAND) {
+        return Some(said.trim().to_string());
+    }
+    let u = world.units.iter().find(|u| u.id == unit_id)?;
+    let land = !item.trim().is_empty() && auction::carrying(u, item).is_none() && (is_land(item) || land::choose_own(world, who, item).is_ok());
+    land.then(|| item.to_string())
+}
+
+/// Whether these words are about land or a house.
+fn is_land(item: &str) -> bool {
+    let line = format!(" {} ", bar::plain(item));
+    land::plan_in(&line).is_some() || ["land", "lot", "plot", "house", "home", "property", "deed"].iter().any(|w| line.contains(&format!(" {w} ")))
 }
 
 /// How a character stands there: what they could put up, what they have up, and what they've bid on.
@@ -45,9 +73,9 @@ pub fn view(world: &World, u: &Unit, who: &str, now: i64) -> Value {
         "in_shop": auction::in_shop(world, u),
         "to_sell": u.custom_items.iter().map(|it| json!({
             "id": it.id, "name": it.name, "qty": it.qty, "rarity": it.rarity.as_str(), "icon": super::icons::icon_data_url(&it.art), "worth": auction::worth(it).map(|w| w / it.qty.max(1) as i64),
-        })).collect::<Vec<_>>(),
-        "selling": lots().filter(|l| l.seller == who).map(|l| json!({ "id": l.id, "what": l.what(), "start": l.start, "top": l.top, "bids": l.bids, "ends": l.ends, "left": auction::how_long(l.ends - now) })).collect::<Vec<_>>(),
-        "winning": lots().filter(|l| l.bids > 0 && l.bidder == who).map(|l| json!({ "id": l.id, "what": l.what(), "bid": l.top, "ends": l.ends, "left": auction::how_long(l.ends - now) })).collect::<Vec<_>>(),
+        })).chain(own_land(world, who)).collect::<Vec<_>>(),
+        "selling": lots().filter(|l| l.seller == who).map(|l| json!({ "id": l.id, "what": l.what(), "start": l.start, "top": l.top, "gems": l.gems, "bids": l.bids, "ends": l.ends, "left": auction::how_long(l.ends - now) })).collect::<Vec<_>>(),
+        "winning": lots().filter(|l| l.bids > 0 && l.bidder == who).map(|l| json!({ "id": l.id, "what": l.what(), "bid": l.top, "gems": l.gems, "ends": l.ends, "left": auction::how_long(l.ends - now) })).collect::<Vec<_>>(),
     })
 }
 
@@ -65,6 +93,9 @@ pub struct Ask {
     pub secs: i64,
     /// What to bid, if not the least that'll do.
     pub amount: Option<i64>,
+    /// Whether they said it's in gems (or in coins), if they said: it can only be what the thing's
+    /// bought with.
+    pub gems: Option<bool>,
 }
 
 fn whole(v: &Value) -> Option<i64> {
@@ -75,19 +106,25 @@ fn whole(v: &Value) -> Option<i64> {
 }
 
 impl Ask {
-    /// One out of what the page or an AI sends: `item`, `quantity`, `start` (coins), `secs` or
-    /// `duration` ("2 hours", "3 days"), and `amount` for a bid.
+    /// One out of what the page or an AI sends: `item`, `quantity`, `start`, `currency` ("coins", or
+    /// "gems" for land), `secs` or `duration` ("2 hours", "3 days"), and `amount` for a bid.
     pub fn from(what: &str, v: &Value) -> Result<Self, String> {
         let text = |keys: &[&str]| keys.iter().filter_map(|k| v.get(*k)).find(|v| !v.is_null()).map(|v| v.as_str().map_or_else(|| v.to_string(), |s| s.chars().take(120).collect())).unwrap_or_default();
         let n = |keys: &[&str]| keys.iter().filter_map(|k| v.get(*k)).find_map(whole);
-        let item = text(&["item", "lot", "name"]);
-        let mut ask = Ask { what: what.to_string(), item, ..Default::default() };
+        let mut item = text(&["item", "lot", "name"]);
+        let land = text(&["land", "house"]);
+        if what == "list" && !land.is_empty() {
+            item = format!("{LAND}{land}");
+        }
+        let said = bar::plain(&text(&["currency", "in", "sell_for"]));
+        let gems = v.get("gems").and_then(Value::as_bool).or_else(|| said.split(' ').find_map(money_word));
+        let mut ask = Ask { what: what.to_string(), item, gems, ..Default::default() };
         match what {
             "go" | "leave" | "cancel" => {}
             "bid" => {
                 ask.amount = n(&["amount", "bid", "coins"]);
                 if ask.amount.is_some_and(|a| a <= 0) {
-                    return Err("Say how many coins to bid.".to_string());
+                    return Err("Say how much to bid.".to_string());
                 }
             }
             "list" => {
@@ -113,18 +150,69 @@ impl Ask {
     }
 }
 
-/// Does it, with `gold` coins to spend. Returns what it cost and what happened.
-pub fn act(world: &mut World, unit_id: u32, who: &str, ask: &Ask, gold: i64, now: i64) -> Result<(i64, String), String> {
+/// Whether a word's for gems (`true`), or for coins (`false`).
+fn money_word(w: &str) -> Option<bool> {
+    match w {
+        "gem" | "gems" => Some(true),
+        "coin" | "coins" | "gold" => Some(false),
+        _ => None,
+    }
+}
+
+fn just(text: String) -> land::Deal {
+    land::Deal { text, ..Default::default() }
+}
+
+/// Which land of theirs this puts up for auction, if it's land (and not something they're carrying).
+pub fn puts_up_land(world: &World, unit_id: u32, who: &str, ask: &Ask) -> Option<u16> {
+    if ask.what != "list" {
+        return None;
+    }
+    let which = land_meant(world, unit_id, who, &ask.item)?;
+    land::choose_own(world, who, &which).ok().map(|h| h.plot)
+}
+
+/// What they're told if they'd put something up for the kind of money it isn't bought with: land and
+/// houses only go for gems, and everything else for coins.
+pub fn wrong_money(world: &World, unit_id: u32, who: &str, ask: &Ask) -> Option<String> {
+    let gems = ask.gems.filter(|_| ask.what == "list")?;
+    match (land_meant(world, unit_id, who, &ask.item).is_some(), gems) {
+        (true, false) => Some("Land and houses are bought with gems, so they can only be auctioned for gems.".to_string()),
+        (false, true) => Some("That was bought with coins, so it can only be auctioned for coins. Only land and houses go for gems.".to_string()),
+        _ => None,
+    }
+}
+
+/// Does it, with `purse` (coins and gems) to spend: what it cost of each, and what happened.
+pub fn act(world: &mut World, unit_id: u32, who: &str, ask: &Ask, purse: (i64, i64), now: i64) -> Result<land::Deal, String> {
     match ask.what.as_str() {
-        "go" => auction::go(world, unit_id, now).map(|t| (0, t)),
-        "leave" => auction::leave(world, unit_id, now).map(|t| (0, t)),
-        "bid" => auction::bid(world, unit_id, who, &ask.item, ask.amount, gold, now).map(|got| (got.cost, got.text)),
-        "cancel" => auction::cancel(world, unit_id, who, &ask.item, now).map(|t| (0, t)),
+        "go" => auction::go(world, unit_id, now).map(just),
+        "leave" => auction::leave(world, unit_id, now).map(just),
+        "bid" => {
+            // (Ten coins aren't ten gems.)
+            if let (Some(gems), Some(lot)) = (ask.gems, auction::find(world, &ask.item, |l| l.seller != who).map(|i| &world.auction.lots[i])) {
+                if lot.gems != gems {
+                    return Err(format!("The bidding on the {} is in {}, not {}.", lot.what(), if lot.gems { "gems" } else { "coins" }, if gems { "gems" } else { "coins" }));
+                }
+            }
+            auction::bid(world, unit_id, who, &ask.item, ask.amount, purse, now)
+        }
+        "cancel" => auction::cancel(world, unit_id, who, &ask.item, now).map(just),
         "list" => {
             if ask.secs == 0 {
                 return Err("Say how long it's to be up for: anything from 1 minute to 7 days.".to_string());
             }
+            if let Some(why) = wrong_money(world, unit_id, who, ask) {
+                return Err(why);
+            }
             let mut start = ask.start;
+            if let Some(which) = land_meant(world, unit_id, who, &ask.item) {
+                let own = land::choose_own(world, who, &which)?;
+                if start == 0 {
+                    start = (own.worth() / 2).max(auction::MIN_START);
+                }
+                return auction::list_land(world, unit_id, who, &which, start, ask.secs, now).map(just);
+            }
             if start == 0 {
                 // (Half of what it'd be in a shop.)
                 let it = world.units.iter().find(|u| u.id == unit_id).and_then(|u| auction::carrying(u, &ask.item).map(|i| u.custom_items[i].clone()));
@@ -135,7 +223,7 @@ pub fn act(world: &mut World, unit_id: u32, who: &str, ask: &Ask, gold: i64, now
                     })
                     .map_or(START, |w| (w / 2).max(auction::MIN_START));
             }
-            auction::list(world, unit_id, who, &ask.item, ask.qty, start, ask.secs, now).map(|t| (0, t))
+            auction::list(world, unit_id, who, &ask.item, ask.qty, start, ask.secs, now).map(just)
         }
         other => Err(format!("'{}' isn't something to do at the Auction House.", other)),
     }
@@ -230,9 +318,20 @@ pub fn time_in(said: &str) -> Option<(i64, String)> {
     (secs > 0).then(|| (secs, rest.join(" ")))
 }
 
-/// Takes a number of coins out of some words: one with "coins" after it, or after one of `after`.
+/// Takes a number of coins or gems out of some words: one with "coins" after it, or after one of
+/// `after`. And whether they said it was gems, if they said.
+fn price_in(words: &mut Vec<String>, after: &[&str]) -> (Option<i64>, Option<bool>) {
+    // ("Sell my lot for gems")
+    let gems = words.iter().find_map(|w| money_word(w));
+    let n = coins_in(words, after);
+    if n.is_none() {
+        words.retain(|w| money_word(w).is_none());
+    }
+    (n, gems)
+}
+
 fn coins_in(words: &mut Vec<String>, after: &[&str]) -> Option<i64> {
-    let is_coin = |w: &String| matches!(w.as_str(), "coin" | "coins" | "gold");
+    let is_coin = |w: &String| money_word(w).is_some();
     let at = (0..words.len())
         .find(|&i| number(&words[i]).is_some() && words.get(i + 1).is_some_and(is_coin))
         .or_else(|| (1..words.len()).find(|&i| number(&words[i]).is_some() && after.contains(&words[i - 1].as_str())))?;
@@ -281,7 +380,7 @@ pub fn hear(said: &str) -> Option<Heard> {
         if let Some((i, _)) = lot {
             w.drain(i..i + 2);
         }
-        let amount = coins_in(&mut w, &["bid", "to", "at", "of"]);
+        let (amount, gems) = price_in(&mut w, &["bid", "to", "at", "of"]);
         let item = match lot {
             Some((_, n)) => n.to_string(),
             None => {
@@ -290,12 +389,15 @@ pub fn hear(said: &str) -> Option<Heard> {
             }
         };
         let item = if matches!(item.as_str(), "it" | "them" | "one") { String::new() } else { item };
-        return Some(Heard::Do(Ask { item, amount, ..ask("bid") }));
+        return Some(Heard::Do(Ask { item, amount, gems, ..ask("bid") }));
     }
 
     let (secs, rest) = time_in(&line).unwrap_or((0, line.trim().to_string()));
+    // ("Sell my house for 500 coins": that's done here, and nowhere else.)
+    let mine = [" my ", " your ", " our "].iter().find_map(|w| line.find(w).map(|i| &line[i + w.len() - 1..]));
+    let home = has(&["sell", "selling"]) && !has(&["sell me"]) && mine.is_some_and(|l| is_land(&l.split_whitespace().take(3).collect::<Vec<_>>().join(" "))) && !asking;
     let starts_with_list = rest.trim_start_matches("please ").trim_start_matches("can you ").starts_with("list ") && secs > 0;
-    if !about && !starts_with_list {
+    if !about && !starts_with_list && !home {
         return None;
     }
     // Taking something back down
@@ -313,7 +415,8 @@ pub fn hear(said: &str) -> Option<Heard> {
             .filter(|&i| !(w[i] == "auction" && i > 0 && matches!(w[i - 1].as_str(), "the" | "an" | "to" | "at" | "for")));
         if let Some(v) = verb {
             w.drain(..=v);
-            let start = coins_in(&mut w, &["at", "for", "from", "of", "start", "bid"]).unwrap_or(0);
+            let (start, gems) = price_in(&mut w, &["at", "for", "from", "of", "start", "bid"]);
+            let start = start.unwrap_or(0);
             // ("3 apples", "all the apples")
             let from = w.iter().position(|x| !["off", "up", "the", "your", "my"].contains(&x.as_str())).unwrap_or(0);
             let mut qty = 1;
@@ -326,9 +429,13 @@ pub fn hear(said: &str) -> Option<Heard> {
                     w.remove(from);
                 }
             }
-            let item = thing_in(&w);
+            let mut item = thing_in(&w);
+            // ("lot 2 in Oak Savanna")
+            if let Some(spot) = land::area_in(&rest).filter(|_| is_land(&item)) {
+                item = format!("{item} in {}", if spot.is_town() { "town" } else { spot.name() });
+            }
             let item = if matches!(item.as_str(), "it" | "something" | "things" | "something of yours") { String::new() } else { item };
-            return Some(Heard::Do(Ask { item, qty, start, secs, ..ask("list") }));
+            return Some(Heard::Do(Ask { item, qty, start, secs, gems, ..ask("list") }));
         }
     }
     if has(&["leave the auctionhouse", "leave the auction", "out of the auctionhouse"]) {
@@ -346,13 +453,13 @@ pub fn hear(said: &str) -> Option<Heard> {
 
 /// Does what a line asks of the Auction House, if it's about that at all: what it cost and what
 /// came of it.
-pub fn answer(world: &mut World, unit_id: u32, who: &str, said: &str, gold: i64, now: i64) -> Option<(i64, String)> {
+pub fn answer(world: &mut World, unit_id: u32, who: &str, said: &str, purse: (i64, i64), now: i64) -> Option<land::Deal> {
     let heard = hear(said)?;
     world.units.iter().find(|u| u.id == unit_id)?;
     Some(match heard {
-        Heard::Board => (0, BOARD_LINE.to_string()),
-        Heard::Do(a) if a.what == "list" && a.item.is_empty() => (0, "What should I put up? Pick something of mine, what the bidding starts at, and how long it's up.".to_string()),
-        Heard::Do(ask) => act(world, unit_id, who, &ask, gold, now).unwrap_or_else(|why| (0, why)),
+        Heard::Board => just(BOARD_LINE.to_string()),
+        Heard::Do(a) if a.what == "list" && a.item.is_empty() => just("What should I put up? Pick something of mine, what the bidding starts at, and how long it's up.".to_string()),
+        Heard::Do(ask) => act(world, unit_id, who, &ask, purse, now).unwrap_or_else(just),
     })
 }
 
@@ -362,22 +469,26 @@ mod tests {
 
     #[test]
     fn plain_words_are_understood() {
-        let list = |item: &str, qty: u16, start: i64, secs: i64| Some(Heard::Do(Ask { what: "list".into(), item: item.into(), qty, start, secs, amount: None }));
-        let bid = |item: &str, amount: Option<i64>| Some(Heard::Do(Ask { what: "bid".into(), item: item.into(), amount, ..Default::default() }));
+        let priced = |item: &str, qty: u16, start: i64, secs: i64, gems: Option<bool>| Some(Heard::Do(Ask { what: "list".into(), item: item.into(), qty, start, secs, amount: None, gems }));
+        let list = |item: &str, qty: u16, start: i64, secs: i64| priced(item, qty, start, secs, None);
+        let coins = |item: &str, qty: u16, start: i64, secs: i64| priced(item, qty, start, secs, Some(false));
+        let gems = |item: &str, start: i64, secs: i64| priced(item, 1, start, secs, Some(true));
+        let offer = |item: &str, amount: Option<i64>, gems: Option<bool>| Some(Heard::Do(Ask { what: "bid".into(), item: item.into(), amount, gems, ..Default::default() }));
+        let bid = |item: &str, amount: Option<i64>| offer(item, amount, None);
         let other = |what: &str, item: &str| Some(Heard::Do(Ask { what: what.into(), item: item.into(), ..Default::default() }));
         for (said, want) in [
-            ("auction your lantern for 2 hours starting at 30 coins", list("lantern", 1, 30, 7200)),
+            ("auction your lantern for 2 hours starting at 30 coins", coins("lantern", 1, 30, 7200)),
             ("Auction off the brass lantern for a day", list("brass lantern", 1, 0, 86_400)),
             ("put the music box up for auction for 30 minutes at 50", list("music box", 1, 50, 1800)),
             ("put your hunting vest up for auction", list("hunting vest", 1, 0, 0)),
-            ("go to the auction house and put up 3 apples for an hour and a half starting at 5 coins", list("apples", 3, 5, 5400)),
-            ("sell the shotgun at the auction house for 100 coins for 3 days", list("shotgun", 1, 100, 259_200)),
-            ("list the revolver for 40 coins for 45 minutes", list("revolver", 1, 40, 2700)),
+            ("go to the auction house and put up 3 apples for an hour and a half starting at 5 coins", coins("apples", 3, 5, 5400)),
+            ("sell the shotgun at the auction house for 100 coins for 3 days", coins("shotgun", 1, 100, 259_200)),
+            ("list the revolver for 40 coins for 45 minutes", coins("revolver", 1, 40, 2700)),
             ("auction all the apples for half an hour", list("apples", 0, 0, 1800)),
             ("auction something", list("", 1, 0, 0)),
             ("bid 50 on the music box", bid("music box", Some(50))),
             ("bid on the lantern", bid("lantern", None)),
-            ("bid 1200 coins on lot 4", bid("4", Some(1200))),
+            ("bid 1200 coins on lot 4", offer("4", Some(1200), Some(false))),
             ("raise your bid on the globe to 80", bid("globe", Some(80))),
             ("go to the auction house and bid thirty for the clock", bid("clock", Some(30))),
             ("cancel the auction of the lantern", other("cancel", "lantern")),
@@ -387,6 +498,14 @@ mod tests {
             ("open the auction house", Some(Heard::Board)),
             ("how are the bids going", Some(Heard::Board)),
             ("auctions", Some(Heard::Board)),
+            ("auction my house for 2 hours starting at 500 coins", coins("house", 1, 500, 7200)),
+            ("put lot 2 in oak savanna up for auction for a day", list("lot 2 in Oak Savanna", 1, 0, 86_400)),
+            ("sell my land for 300 coins", coins("land", 1, 300, 0)),
+            ("sell your log cabin", list("log cabin", 1, 0, 0)),
+            ("auction my land for 6 gems for a day", gems("land", 6, 86_400)),
+            ("put lot 2 in oak savanna up for auction for 2 hours starting at 10 gems", gems("lot 2 in Oak Savanna", 10, 7200)),
+            ("sell my lot for gems", gems("lot", 0, 0)),
+            ("bid 12 gems on lot 4", offer("4", Some(12), Some(true))),
         ] {
             assert_eq!(hear(said), want, "{}", said);
         }
@@ -411,5 +530,8 @@ mod tests {
         assert_eq!(Ask::from("bid", &json!({ "item": "4", "amount": 9 })).unwrap().amount, Some(9));
         assert!(Ask::from("bid", &json!({ "item": "4", "amount": -9 })).is_err());
         assert!(Ask::from("steal", &json!({})).is_err());
+        let a = Ask::from("list", &json!({ "land": "#7", "start": 4, "currency": "gems", "secs": 60 })).unwrap();
+        assert_eq!((a.item.as_str(), a.gems), ("land:#7", Some(true)));
+        assert_eq!(Ask::from("bid", &json!({ "item": "4", "amount": 9, "currency": "coins" })).unwrap().gems, Some(false));
     }
 }

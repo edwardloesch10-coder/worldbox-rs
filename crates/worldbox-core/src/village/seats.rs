@@ -6,7 +6,8 @@
 //! (`AgentScheduler::sit`).
 
 use super::bar::{self, plain, ROOM};
-use super::{coast, ski_resort, summer_camp};
+use super::land::locked_to;
+use super::{coast, ghost_town, ski_resort, summer_camp};
 use crate::village_interiors::{village_interior_seats, RoomSeat};
 use crate::world::{PlaneGrid, TileKind, Unit, World, WORLD_H, WORLD_W};
 
@@ -23,7 +24,7 @@ pub struct Bench {
 
 /// Everything there is to sit on in a building.
 pub fn in_building(world: &World, at: (usize, usize)) -> &'static [RoomSeat] {
-    world.custom_house_at(at.0, at.1).filter(|c| c.has_detailed_rooms()).map_or(&[], |c| village_interior_seats(&c.name))
+    world.custom_house_at(at.0, at.1).filter(|c| c.has_detailed_rooms()).map_or(&[], |c| village_interior_seats(c.rooms()))
 }
 
 /// The seat somebody indoors is on, or on their way to.
@@ -89,6 +90,15 @@ pub fn benches(world: &World) -> Vec<Bench> {
             }
         }
     }
+    if ghost_town::is_ghost_town(world) {
+        for l in ghost_town::left_lying(world) {
+            match l.what {
+                ghost_town::Lying::Bench => put("bench", l.x, l.y),
+                ghost_town::Lying::Swings => put("swing", l.x, l.y),
+                _ => {}
+            }
+        }
+    }
     if let Some(which) = ski_resort::quarter_of(world) {
         for p in ski_resort::resort_props(which) {
             if matches!(p.thing, ski_resort::ResortThing::FallenChair) {
@@ -120,6 +130,7 @@ pub fn on(what: &str) -> &'static str {
         "librarian's chair" => "in the librarian's chair",
         "council chair" => "in a council chair",
         "hammock" => "in the hammock",
+        "bed" => "in bed",
         "seat in the stands" => "in the stands",
         "picnic table" => "at a picnic table",
         "log" => "on a log",
@@ -147,13 +158,15 @@ fn doing(what: &str) -> &'static str {
         "poker chair" => "Sitting at the poker table",
         "piano stool" => "Sitting at the piano",
         "hammock" => "Lying in the hammock",
+        "bed" => "Sleeping soundly",
         "seat in the stands" => "Sitting in the stands",
         _ => "Sitting down",
     }
 }
 
 /// What people call seats, and the seats it could mean (any whose name has one of these words).
-const CALLED: [(&[&str], &[&str]); 21] = [
+const CALLED: [(&[&str], &[&str]); 22] = [
+    (&["bed", "beds"], &["bed"]),
     (&["sofa", "couch", "settee", "loveseat", "sofas", "couches"], &["sofa"]),
     (&["armchair", "easy chair", "comfy chair", "arm chair"], &["armchair"]),
     (&["lawn chair", "garden chair", "deck chair"], &["lawn chair", "sun lounger"]),
@@ -194,7 +207,8 @@ fn kinds(want: &str) -> &'static [&'static str] {
 }
 
 fn fits(want: &[&str], what: &str) -> bool {
-    want.is_empty() || want.contains(&what)
+    // (Just "sit down" is never on somebody's bed.)
+    if want.is_empty() { what != "bed" } else { want.contains(&what) }
 }
 
 /// Where somebody's going to sit.
@@ -233,6 +247,9 @@ pub fn choose(world: &World, u: &Unit, want: &str, place: Option<(usize, usize)>
         }
     }
     if let Some(p) = place {
+        if locked_to(world, u, p) {
+            return Err("That house is locked.".to_string());
+        }
         return match free_in(world, p, want, u.id, (0.5, 0.9)) {
             Some(_) if u.inside_home != Some(p) => Ok(Choice::In(p)),
             _ => Err(format!("There's no free {named} there.")),
@@ -250,7 +267,7 @@ pub fn choose(world: &World, u: &Unit, want: &str, place: Option<(usize, usize)>
     let house = world
         .custom_structures
         .iter()
-        .filter(|c| !outside && Some((c.x, c.y)) != u.inside_home && free_in(world, (c.x, c.y), want, u.id, (0.5, 0.9)).is_some())
+        .filter(|c| !outside && Some((c.x, c.y)) != u.inside_home && !locked_to(world, u, (c.x, c.y)) && free_in(world, (c.x, c.y), want, u.id, (0.5, 0.9)).is_some())
         .map(|c| (gap(c.x as f32, c.y as f32) + if indoors { 0.0 } else { 20.0 }, Choice::In((c.x, c.y))))
         .min_by(|a, b| a.0.total_cmp(&b.0));
     bench.into_iter().chain(house).min_by(|a, b| a.0.total_cmp(&b.0)).map(|c| c.1).ok_or_else(|| match named {
@@ -486,7 +503,13 @@ mod tests {
         assert!(!run(&mut sched, &mut world, 30, |w| (unit(w, id).x, unit(w, id).y) != at), "wandered off");
         assert!(sched.out_of_doors().contains(&id));
         stand(&mut world, id, NOW).unwrap();
-        assert!(unit(&world, id).seat.is_none() && !run(&mut sched, &mut world, 30, |w| (unit(w, id).x, unit(w, id).y) != at), "wandered off");
+        // Up, and a step away from it: nobody stands on a bench. Then there they stay.
+        assert!(unit(&world, id).seat.is_none());
+        assert!(run(&mut sched, &mut world, 10, |w| !w.solid().at(unit(w, id).x, unit(w, id).y)), "stood on the bench");
+        run(&mut sched, &mut world, 2, |_| false);
+        let by = (unit(&world, id).x, unit(&world, id).y);
+        assert!((by.0 - at.0).hypot(by.1 - at.1) < 3.0, "{at:?} to {by:?}");
+        assert!(!run(&mut sched, &mut world, 30, |w| (unit(w, id).x, unit(w, id).y) != by), "wandered off");
     }
 
     #[test]

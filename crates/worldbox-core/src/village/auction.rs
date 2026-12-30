@@ -3,15 +3,21 @@
 //! the time's out it goes to whoever bid the most, and the house keeps [`FEE_PERCENT`] of the price.
 //! Bids are paid when they're made, and come back in full if somebody goes higher.
 //!
+//! Land and houses are sold here too ([`super::land`]): it's the deed that's up, and it changes hands
+//! when the gavel comes down.
+//!
 //! The townspeople bid too, on things they know the worth of, and put up a few things of their own.
+//!
+//! Everything goes for what it's bought with: things for coins, and land and houses for gems, never
+//! the other way about. (So gems aren't to be had for coins here either.)
 //!
 //! What's up is kept with the world. The coins are the caller's business, as at the bar
 //! ([`super::bar`]): a bid says what it costs, and what's owed to people (their share of a sale, a
 //! bid given back, something they've won) waits in [`House::dues`] until [`settle`] hands it over.
 //! People are known here by a [`tag`], not by their id: everyone watching the world can see it.
 
-use super::bar::{self, plain, Order, ROOM};
-use super::{gun_shop, grocer, residents::RESIDENTS};
+use super::bar::{self, plain, ROOM};
+use super::{gun_shop, grocer, land, residents::RESIDENTS};
 use crate::world::{item_name_matches, strip_rarity_prefix, CustomItem, Unit, World};
 
 /// The Auction House's name in the town plan.
@@ -72,11 +78,26 @@ pub struct Plan {
     pub limit: i64,
 }
 
+/// Something out of a storage locker whose rent wasn't paid ([`super::storage`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unclaimed {
+    /// Whose it was: they get what's left of the price after the fee and the rent.
+    pub who: String,
+    /// This much of the rent that's owed comes out of it.
+    pub owes: i64,
+    /// How many times it's been up and nobody wanted it.
+    pub goes: u8,
+}
+
 /// Something that's up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lot {
     pub id: u32,
     pub item: CustomItem,
+    /// Whose land it is that's up, if that's what it is: the thing's just the deed to show.
+    pub plot: Option<u16>,
+    /// Whether the bidding's in gems, as it is for land, and not in coins, as it is for all else.
+    pub gems: bool,
     /// Whose it is ([`tag`], nothing for one of the townspeople), and their name.
     pub seller: String,
     pub seller_name: String,
@@ -90,6 +111,8 @@ pub struct Lot {
     pub listed: i64,
     pub ends: i64,
     pub plan: Vec<Plan>,
+    /// If it's out of a locker. (The storage place is its seller, then, and not a townsperson.)
+    pub locker: Option<Unclaimed>,
 }
 
 impl Lot {
@@ -113,6 +136,7 @@ impl Lot {
 pub struct Due {
     pub who: String,
     pub coins: i64,
+    pub gems: i64,
     pub item: Option<CustomItem>,
     /// What to tell them (nothing if they've been told).
     pub note: String,
@@ -123,6 +147,7 @@ pub struct Due {
 pub struct Sale {
     pub what: String,
     pub price: i64,
+    pub gems: bool,
     pub seller_name: String,
     pub buyer_name: String,
     pub at: i64,
@@ -149,7 +174,17 @@ pub fn tag(character_id: &str) -> String {
     format!("{:016x}", run(0xcbf2_9ce4_8422_2325))
 }
 
-/// What the house keeps of a sale at this price: 15%, to the next whole coin.
+/// "30 coins", "1 gem"
+pub fn sum(n: i64, gems: bool) -> String {
+    format!("{n} {}{}", if gems { "gem" } else { "coin" }, if n == 1 { "" } else { "s" })
+}
+
+/// Something owed in coins or in gems, and nothing to say about it yet.
+fn owed(who: String, n: i64, gems: bool) -> Due {
+    Due { who, coins: if gems { 0 } else { n }, gems: if gems { n } else { 0 }, item: None, note: String::new() }
+}
+
+/// What the house keeps of a sale at this price: 15%, to the next whole coin or gem.
 pub fn fee(price: i64) -> i64 {
     (price * FEE_PERCENT + 99) / 100
 }
@@ -167,7 +202,7 @@ pub fn how_long(secs: i64) -> String {
 pub fn worth(it: &CustomItem) -> Option<i64> {
     let each = gun_shop::stock_of(it)
         .map(|i| gun_shop::STOCK[i].price)
-        .or_else(|| grocer::stock_of(&it.name).map(|i| grocer::STOCK[i].price))
+        .or_else(|| grocer::stock_of(&it.name).map(grocer::worth))
         .or_else(|| bar::MENU.iter().find(|d| d.name.eq_ignore_ascii_case(&it.name)).map(|d| d.price))
         .or_else(|| super::curios().iter().find(|c| item_name_matches(&it.name, c.name)).map(|c| c.worth))?;
     Some(each * it.qty.max(1) as i64)
@@ -177,6 +212,14 @@ pub fn worth(it: &CustomItem) -> Option<i64> {
 /// could be sold here for coins.
 pub fn has_a_price(name: &str) -> bool {
     grocer::stock_of(name).is_some() || bar::MENU.iter().any(|d| d.name.eq_ignore_ascii_case(name.trim())) || super::curios().iter().any(|c| item_name_matches(name, c.name))
+}
+
+/// What the townspeople reckon a lot's worth, in whatever it's being sold for.
+pub fn lot_worth(world: &World, l: &Lot) -> Option<i64> {
+    match l.plot {
+        Some(p) => world.land.holding(p).map(|h| h.worth()),
+        None => worth(&l.item),
+    }
 }
 
 /// Where the Auction House is in this world, if it has one.
@@ -254,8 +297,8 @@ fn call(world: &mut World, line: String) {
 fn give_back(house: &mut House, lot: usize, by: &str, price: i64) {
     let l = &house.lots[lot];
     if l.bids > 0 && !l.bidder.is_empty() {
-        let note = format!("{by} outbid you on the {} with {price} coins, so your {} came back.", l.what(), l.top);
-        house.dues.push(Due { who: l.bidder.clone(), coins: l.top, item: None, note });
+        let note = format!("{by} outbid you on the {} with {}, so your {} came back.", l.what(), sum(price, l.gems), l.top);
+        house.dues.push(Due { note, ..owed(l.bidder.clone(), l.top, l.gems) });
     }
 }
 
@@ -296,6 +339,7 @@ pub fn step(world: &mut World, now: i64) {
     if world.auction.lots.is_empty() && (now < world.auction.restock_at || shop_at(world).is_none()) {
         return;
     }
+    call_off_the_wrong_money(world);
     let house = &mut world.auction;
     for i in 0..house.lots.len() {
         let until = now.min(house.lots[i].ends - 1);
@@ -305,25 +349,51 @@ pub fn step(world: &mut World, now: i64) {
         }
     }
     let mut calls = Vec::new();
-    while let Some(i) = (0..house.lots.len()).filter(|&i| house.lots[i].ends <= now).min_by_key(|&i| house.lots[i].ends) {
-        let l = house.lots.remove(i);
+    while let Some(i) = (0..world.auction.lots.len()).filter(|&i| world.auction.lots[i].ends <= now).min_by_key(|&i| world.auction.lots[i].ends) {
+        let l = world.auction.lots.remove(i);
         let what = l.what();
+        if let Some(p) = l.plot {
+            world.land.put_up(p, false);
+        }
+        if let Some(from) = l.locker.clone().filter(|_| l.bids == 0) {
+            let goes = from.goes + 1;
+            if goes < LOCKER_GOES {
+                put_up_unclaimed(world, l.item, Unclaimed { goes, ..from }, now);
+            } else if !from.who.is_empty() {
+                let note = format!("Nobody wanted the {what} out of your old locker, so you can have it back.");
+                world.auction.dues.push(Due { who: from.who, coins: 0, gems: 0, item: Some(l.item), note });
+            }
+            continue;
+        }
+        let house = &mut world.auction;
         if l.bids == 0 {
-            if !l.seller.is_empty() {
-                house.dues.push(Due { who: l.seller, coins: 0, item: Some(l.item), note: format!("Nobody bid on the {what}, so it came back. There's no fee when nothing sells.") });
+            if let (Some(_), false) = (l.plot, l.seller.is_empty()) {
+                house.dues.push(Due { who: l.seller, coins: 0, gems: 0, item: None, note: format!("Nobody bid on {what}, so it's still yours. There's no fee when nothing sells.") });
+            } else if !l.seller.is_empty() {
+                house.dues.push(Due { who: l.seller, coins: 0, gems: 0, item: Some(l.item), note: format!("Nobody bid on the {what}, so it came back. There's no fee when nothing sells.") });
             }
             continue;
         }
         let (kept, paid) = (fee(l.top), l.top - fee(l.top));
         if !l.seller.is_empty() {
-            let note = format!("The {what} sold to {} for {} coins. The house kept its 15% ({kept}), and {paid} came to you.", l.bidder_name, l.top);
-            house.dues.push(Due { who: l.seller, coins: paid, item: None, note });
+            let note = format!("The {what} sold to {} for {}. The house kept its 15% ({kept}), and {paid} came to you.", l.bidder_name, sum(l.top, l.gems));
+            house.dues.push(Due { note, ..owed(l.seller, paid, l.gems) });
         }
-        if !l.bidder.is_empty() {
-            house.dues.push(Due { who: l.bidder, coins: 0, item: Some(l.item), note: format!("You won the {what} for {} coins!", l.top) });
+        if let Some(from) = l.locker.filter(|f| !f.who.is_empty()) {
+            let rent = from.owes.min(paid);
+            let note = format!("The {what} out of your old locker sold to {} for {}. Abe kept his 15% ({kept}), {rent} went on the rent you owed, and {} came to you.", l.bidder_name, sum(l.top, false), paid - rent);
+            house.dues.push(Due { note, ..owed(from.who, paid - rent, false) });
         }
-        calls.push(format!("Going, going, gone! Sold: the {what}, to {} for {} coins.", l.bidder_name, l.top));
-        house.sales.push(Sale { what, price: l.top, seller_name: l.seller_name, buyer_name: l.bidder_name, at: l.ends });
+        if let Some(p) = l.plot {
+            world.land.hand_over(p, &l.bidder, &l.bidder_name);
+            if !l.bidder.is_empty() {
+                house.dues.push(Due { who: l.bidder, coins: 0, gems: 0, item: None, note: format!("You won {what} for {}! The deed's in your name.", sum(l.top, l.gems)) });
+            }
+        } else if !l.bidder.is_empty() {
+            house.dues.push(Due { who: l.bidder, coins: 0, gems: 0, item: Some(l.item), note: format!("You won the {what} for {}!", sum(l.top, l.gems)) });
+        }
+        calls.push(format!("Going, going, gone! Sold: the {what}, to {} for {}.", l.bidder_name, sum(l.top, l.gems)));
+        house.sales.push(Sale { what, price: l.top, gems: l.gems, seller_name: l.seller_name, buyer_name: l.bidder_name, at: l.ends });
         let extra = house.sales.len().saturating_sub(MAX_SALES);
         house.sales.drain(..extra);
     }
@@ -333,14 +403,46 @@ pub fn step(world: &mut World, now: i64) {
     if now >= world.auction.restock_at && shop_at(world).is_some() {
         // (Nobody catches up on what they'd have put up while the world was shut.)
         world.auction.restock_at = now + RESTOCK_SECS;
-        if world.auction.lots.iter().filter(|l| l.seller.is_empty()).count() < TOWN_LOTS {
+        if world.auction.lots.iter().filter(|l| l.seller.is_empty() && l.locker.is_none()).count() < TOWN_LOTS {
             put_up_something(world, now);
+        }
+    }
+}
+
+/// Takes down any land that was put up for coins, from when that could be done: whoever's bid gets it
+/// all back, and it can go up again for gems.
+fn call_off_the_wrong_money(world: &mut World) {
+    while let Some(i) = world.auction.lots.iter().position(|l| l.plot.is_some() && !l.gems) {
+        let l = world.auction.lots.remove(i);
+        let what = l.what();
+        if l.bids > 0 && !l.bidder.is_empty() {
+            let note = format!("{what} came down from auction, because land only goes for gems now. Your {} came back.", l.top);
+            world.auction.dues.push(Due { note, ..owed(l.bidder, l.top, false) });
+        }
+        if !l.seller.is_empty() {
+            let note = format!("{what} came down from auction, because land only goes for gems now. It's still yours, and there's no fee.");
+            world.auction.dues.push(Due { note, ..owed(l.seller, 0, false) });
+        }
+        if let Some(p) = l.plot {
+            world.land.put_up(p, false);
         }
     }
 }
 
 /// One of the townspeople puts up something of theirs.
 fn put_up_something(world: &mut World, now: i64) {
+    // (Now and then it's land one of them bought.)
+    let theirs: Vec<u16> = world.land.held.iter().filter(|h| h.owner.is_empty() && !land::up_for_auction(world, h.plot)).map(|h| h.plot).collect();
+    if !theirs.is_empty() && world.rng.range_usize(100) < 30 {
+        let code = theirs[world.rng.range_usize(theirs.len())];
+        let Some(h) = world.land.holding(code).cloned() else { return };
+        let secs = [60 * 60, 120 * 60, 240 * 60][world.rng.range_usize(3)];
+        let start = (h.worth() * (40 + world.rng.range_usize(25) as i64) / 100).max(MIN_START);
+        let plan = plans(world, h.worth(), &h.owner_name, now, secs, (70, 104));
+        world.land.put_up(code, true);
+        add(world, h.deed(), Some(code), true, String::new(), h.owner_name, start, secs, plan, now);
+        return;
+    }
     let r = world.rng.range_usize(100);
     let item = if r < 60 {
         let all = super::curios();
@@ -355,9 +457,9 @@ fn put_up_something(world: &mut World, now: i64) {
         }
         gun_shop::item(i)
     } else {
-        let i = world.rng.range_usize(grocer::STOCK.len());
+        let i = world.rng.range_usize(grocer::GROCERIES);
         let f = &grocer::STOCK[i];
-        blank(f.name, "food", &format!("+{} health. {}", f.heals, f.note), grocer::food_art(i).to_string(), "tool", 2 + world.rng.range_usize(5) as u16)
+        blank(f.name, "food", &grocer::about(i), grocer::food_art(i).to_string(), "tool", 2 + world.rng.range_usize(5) as u16)
     };
     if world.auction.lots.iter().any(|l| l.item.name == item.name) {
         return;
@@ -369,10 +471,10 @@ fn put_up_something(world: &mut World, now: i64) {
     let start = (worth * (35 + world.rng.range_usize(25) as i64) / 100).max(MIN_START);
     // (They go for about what they're worth, so there's no living to be made selling them on.)
     let plan = plans(world, worth, seller, now, secs, (70, 104));
-    add(world, item, String::new(), seller.to_string(), start, secs, plan, now);
+    add(world, item, None, false, String::new(), seller.to_string(), start, secs, plan, now);
 }
 
-fn blank(name: &str, category: &str, description: &str, art: String, hold: &str, qty: u16) -> CustomItem {
+pub(super) fn blank(name: &str, category: &str, description: &str, art: String, hold: &str, qty: u16) -> CustomItem {
     CustomItem {
         id: 0,
         name: name.to_string(),
@@ -389,15 +491,66 @@ fn blank(name: &str, category: &str, description: &str, art: String, hold: &str,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn add(world: &mut World, item: CustomItem, seller: String, seller_name: String, start: i64, secs: i64, plan: Vec<Plan>, now: i64) -> u32 {
-    let house = &mut world.auction;
-    house.next_id = house.next_id.wrapping_add(1).max(1);
-    let id = house.next_id;
-    let lot = Lot { id, item, seller, seller_name, start, top: 0, bidder: String::new(), bidder_name: String::new(), bids: 0, listed: now, ends: now + secs, plan };
-    let line = format!("New lot: the {}, from {}. Bidding starts at {} coins, and it's up for {}.", lot.what(), lot.seller_name, start, how_long(secs));
-    house.lots.push(lot);
+fn add(world: &mut World, item: CustomItem, plot: Option<u16>, gems: bool, seller: String, seller_name: String, start: i64, secs: i64, plan: Vec<Plan>, now: i64) -> u32 {
+    let id = next_id(&mut world.auction);
+    let lot = Lot { id, item, plot, gems, seller, seller_name, start, top: 0, bidder: String::new(), bidder_name: String::new(), bids: 0, listed: now, ends: now + secs, plan, locker: None };
+    let the = if plot.is_some() { "" } else { "the " };
+    let line = format!("New lot: {the}{}, from {}. Bidding starts at {}, and it's up for {}.", lot.what(), lot.seller_name, sum(start, gems), how_long(secs));
+    world.auction.lots.push(lot);
     call(world, line);
     id
+}
+
+fn next_id(house: &mut House) -> u32 {
+    house.next_id = house.next_id.wrapping_add(1).max(1);
+    house.next_id
+}
+
+/// How long something out of a locker is up for, and how many goes it gets, each at half the price
+/// of the last, before whoever had it can have it back.
+pub const LOCKER_SECS: i64 = 2 * 3600;
+pub const LOCKER_GOES: u8 = 3;
+/// What the bidding starts at for something out of a locker that nobody knows the worth of.
+const LOCKER_START: i64 = 10;
+
+fn put_up_unclaimed(world: &mut World, item: CustomItem, locker: Unclaimed, now: i64) {
+    let start = (worth(&item).map_or(LOCKER_START, |w| w / 2) >> locker.goes).max(MIN_START);
+    let plan = worth(&item).map_or(Vec::new(), |w| plans(world, w, "", now, LOCKER_SECS, (55, 108)));
+    let id = next_id(&mut world.auction);
+    let lot = Lot {
+        id,
+        item,
+        plot: None,
+        gems: false,
+        seller: String::new(),
+        seller_name: super::storage::SHOP.to_string(),
+        start,
+        top: 0,
+        bidder: String::new(),
+        bidder_name: String::new(),
+        bids: 0,
+        listed: now,
+        ends: now + LOCKER_SECS,
+        plan,
+        locker: Some(locker),
+    };
+    world.auction.lots.push(lot);
+}
+
+/// Puts up everything that was in a locker of `who`'s, with `owes` in rent to come out of what it
+/// makes. (There's always room for it.)
+pub(super) fn clear_a_locker(world: &mut World, who: &str, things: Vec<CustomItem>, owes: i64, now: i64) {
+    let n = things.len() as i64;
+    if n == 0 {
+        return;
+    }
+    let what = if n == 1 { format!("the {}", super::at_home::of(&things[0].name, things[0].qty)) } else { format!("{n} things") };
+    for (i, item) in things.into_iter().enumerate() {
+        // (A share of the rent to each of them, to the coin.)
+        let owes = owes / n + i64::from((i as i64) < owes % n);
+        put_up_unclaimed(world, item, Unclaimed { who: who.to_string(), owes, goes: 0 }, now);
+    }
+    call(world, format!("Nobody paid the rent on a storage locker, so it's all to go: {what}, up for {}!", how_long(LOCKER_SECS)));
 }
 
 // ── What people do there ────────────────────────────────────────────────────────────────────
@@ -439,7 +592,8 @@ fn fits(name: &str, text: &str) -> usize {
     if hits * 2 > want.len() { hits * 10 + usize::from(hits == want.len()) * 5 } else { 0 }
 }
 
-fn best<'a>(names: impl Iterator<Item = &'a str>, text: &str) -> Option<usize> {
+/// Which of these names some words mean, if any.
+pub(super) fn best<'a>(names: impl Iterator<Item = &'a str>, text: &str) -> Option<usize> {
     let all: Vec<usize> = names.map(|n| fits(n, text)).collect();
     let top = all.iter().copied().max().filter(|&m| m > 0)?;
     all.iter().position(|&f| f == top)
@@ -499,38 +653,60 @@ pub fn list(world: &mut World, unit_id: u32, who: &str, text: &str, qty: u16, st
     if qty > has {
         return Err(format!("{name} only has {has} of the {}.", u.custom_items[at].name));
     }
-    let mut item = u.custom_items[at].clone();
-    item.qty = qty;
-    if qty < has {
-        u.custom_items[at].qty -= qty;
-    } else {
-        // (It's put down, or taken off.)
-        let id = u.custom_items.remove(at).id;
-        if u.held_item_id == Some(id) {
-            u.held_item_id = None;
-        }
-        for w in &mut u.worn {
-            if *w == id {
-                *w = 0;
-            }
-        }
-    }
+    let item = take_from(u, at, qty);
     let plan = match worth(&item) {
         Some(w) => plans(world, w, "", now, secs, (55, 108)),
         None => Vec::new(),
     };
     let priced = !plan.is_empty();
-    let id = add(world, item, who.to_string(), name.clone(), start, secs, plan, now);
+    let id = add(world, item, None, false, who.to_string(), name.clone(), start, secs, plan, now);
     let what = world.auction.lots.iter().find(|l| l.id == id).map(Lot::what).unwrap_or_default();
     let others = if priced { "" } else { " It's one of a kind, so the townspeople don't know what to bid: it's up to other players." };
     Ok(format!("{name} put the {what} up for auction for {}, starting at {start} coins. When it sells, the house keeps 15% and the rest is {name}'s.{others}", how_long(secs)))
 }
 
-/// Bids on a lot with the bidder's `gold`: `amount`, or the least that'll do. The order's cost is
-/// what they pay now (all of it back if they're outbid; just the difference if they're topping
-/// their own bid).
+/// Puts land of theirs up for auction, with whatever house is on it, as [`list`] does a thing. It
+/// stays theirs until it sells. It was bought with gems, so it goes for gems.
+pub fn list_land(world: &mut World, unit_id: u32, who: &str, text: &str, start: i64, secs: i64, now: i64) -> Result<String, String> {
+    let ui = bar::awake(world, unit_id, now)?;
+    if shop_at(world).is_none() {
+        return Err("There's no Auction House in this world.".to_string());
+    }
+    step(world, now);
+    let name = world.units[ui].name.clone();
+    let h = land::choose_own(world, who, text)?.clone();
+    if land::up_for_auction(world, h.plot) {
+        return Err(format!("{} is up for auction already.", h.what()));
+    }
+    if !(MIN_START..=MAX_BID).contains(&start) {
+        return Err(format!("Bidding has to start at {} or more.", sum(MIN_START, true)));
+    }
+    if !(MIN_SECS..=MAX_SECS).contains(&secs) {
+        return Err("Land can be up for anything from 1 minute to 7 days.".to_string());
+    }
+    if world.auction.lots.iter().filter(|l| l.seller == who).count() >= MAX_EACH {
+        return Err(format!("{name} has {MAX_EACH} things up already. One of those has to go first."));
+    }
+    if world.auction.lots.len() >= MAX_LOTS {
+        return Err("Abe has no room for any more lots just now.".to_string());
+    }
+    go(world, unit_id, now)?;
+    let plan = plans(world, h.worth(), "", now, secs, (55, 108));
+    world.land.put_up(h.plot, true);
+    add(world, h.deed(), Some(h.plot), true, who.to_string(), name.clone(), start, secs, plan, now);
+    let with = match (&h.home, h.garage) {
+        (Some(_), 0) => " The house goes with the land, furniture and all.",
+        (Some(_), _) => " The house goes with the land, furniture and all, but not the cars: when it sells, they go back to the Car Dealership.",
+        _ => "",
+    };
+    Ok(format!("{name} put {} up for auction for {}, starting at {}. When it sells, the house keeps 15% and the rest is {name}'s.{with}", h.what(), how_long(secs), sum(start, true)))
+}
+
+/// Bids on a lot out of what the bidder has, in whichever it's being sold for: `amount`, or the least
+/// that'll do. What it costs is what they pay now (all of it back if they're outbid; just the
+/// difference if they're topping their own bid).
 #[allow(clippy::too_many_arguments)]
-pub fn bid(world: &mut World, unit_id: u32, who: &str, text: &str, amount: Option<i64>, gold: i64, now: i64) -> Result<Order, String> {
+pub fn bid(world: &mut World, unit_id: u32, who: &str, text: &str, amount: Option<i64>, (gold, gems): (i64, i64), now: i64) -> Result<land::Deal, String> {
     let ui = bar::awake(world, unit_id, now)?;
     if shop_at(world).is_none() {
         return Err("There's no Auction House in this world.".to_string());
@@ -546,23 +722,24 @@ pub fn bid(world: &mut World, unit_id: u32, who: &str, text: &str, amount: Optio
         t => format!("There's no '{t}' up for auction. It may have gone already."),
     })?;
     let l = &world.auction.lots[at];
-    let (what, next, mine) = (l.what(), l.next_bid(), l.bids > 0 && l.bidder == who);
+    let (what, next, mine, in_gems) = (l.what(), l.next_bid(), l.bids > 0 && l.bidder == who, l.gems);
+    let gold = if in_gems { gems } else { gold };
     if l.seller == who {
         return Err(format!("The {what} is {name}'s own. Nobody can bid on their own lot."));
     }
     if mine && amount.is_none() {
-        return Err(format!("{name} has the top bid on the {what} already, at {} coins.", l.top));
+        return Err(format!("{name} has the top bid on the {what} already, at {}.", sum(l.top, in_gems)));
     }
     let amount = amount.unwrap_or(next);
     if amount < next {
-        return Err(format!("The bidding on the {what} is at {}: the next bid has to be {next} coins or more.", if l.bids == 0 { "its start".to_string() } else { format!("{} coins", l.top) }));
+        return Err(format!("The bidding on the {what} is at {}: the next bid has to be {} or more.", if l.bids == 0 { "its start".to_string() } else { sum(l.top, in_gems) }, sum(next, in_gems)));
     }
     if amount > MAX_BID {
-        return Err("That's more coins than there are.".to_string());
+        return Err("That's more than there is.".to_string());
     }
     let cost = amount - if mine { l.top } else { 0 };
     if cost > gold {
-        return Err(format!("That takes {cost} coins, and {name} has {gold}."));
+        return Err(format!("That takes {}, and {name} has {gold}.", sum(cost, in_gems)));
     }
     let left = how_long(l.ends - now);
     go(world, unit_id, now)?;
@@ -571,8 +748,9 @@ pub fn bid(world: &mut World, unit_id: u32, who: &str, text: &str, amount: Optio
     }
     let l = &mut world.auction.lots[at];
     (l.top, l.bidder, l.bidder_name, l.bids) = (amount, who.to_string(), name.clone(), l.bids.saturating_add(1));
-    call(world, format!("I have {amount} coins from {name} for the {what}. Do I hear {}?", world.auction.lots[at].next_bid()));
-    Ok(Order { cost, text: format!("{name} bid {amount} coins on the {what}. It's the top bid, with {left} to go. If somebody goes higher, the coins come straight back.") })
+    call(world, format!("I have {} from {name} for the {what}. Do I hear {}?", sum(amount, in_gems), world.auction.lots[at].next_bid()));
+    let text = format!("{name} bid {} on the {what}. It's the top bid, with {left} to go. If somebody goes higher, the {} come straight back.", sum(amount, in_gems), if in_gems { "gems" } else { "coins" });
+    Ok(if in_gems { land::Deal { text, gems: cost, coins: 0 } } else { land::Deal { text, coins: cost, gems: 0 } })
 }
 
 /// Takes something of theirs back down, if nobody's bid on it yet.
@@ -585,13 +763,39 @@ pub fn cancel(world: &mut World, unit_id: u32, who: &str, text: &str, now: i64) 
     let at = at.ok_or_else(|| if mine.is_empty() { format!("{name} has nothing up for auction.") } else { "Say which of their lots to take down.".to_string() })?;
     let l = &world.auction.lots[at];
     if l.bids > 0 {
-        return Err(format!("Somebody's bid {} on the {}, so it has to run its course now.", l.top, l.what()));
+        return Err(format!("Somebody's bid {} on the {}, so it has to run its course now.", sum(l.top, l.gems), l.what()));
+    }
+    if let Some(p) = l.plot {
+        let l = world.auction.lots.remove(at);
+        world.land.put_up(p, false);
+        return Ok(format!("{name} took {} back down. It's still theirs, and there's no fee.", l.what()));
     }
     if !receive(world, ui, world.auction.lots[at].item.clone()) {
         return Err(format!("{name} has no room in the inventory for the {}.", world.auction.lots[at].what()));
     }
     let l = world.auction.lots.remove(at);
     Ok(format!("{name} took the {} back down. It's in the inventory, and there's no fee.", l.what()))
+}
+
+/// Takes `qty` (0 for all) of what's in this place in somebody's inventory out of it: it's put down,
+/// or taken off, if that's the last of it.
+pub(super) fn take_from(u: &mut Unit, at: usize, qty: u16) -> CustomItem {
+    let mut item = u.custom_items[at].clone();
+    if qty > 0 && qty < item.qty {
+        item.qty = qty;
+        u.custom_items[at].qty -= qty;
+        return item;
+    }
+    let id = u.custom_items.remove(at).id;
+    if u.held_item_id == Some(id) {
+        u.held_item_id = None;
+    }
+    for w in &mut u.worn {
+        if *w == id {
+            *w = 0;
+        }
+    }
+    item
 }
 
 /// Puts something in somebody's inventory as it is; `false` if there's no room for it.
@@ -615,13 +819,14 @@ pub fn receive(world: &mut World, ui: usize, item: CustomItem) -> bool {
 
 /// Whether the house has anything for this person (and could hand it over, if `here` is their unit).
 pub fn owes(world: &World, who: &str, here: Option<u32>) -> bool {
-    world.auction.dues.iter().any(|d| d.who == who && (d.coins > 0 || !d.note.is_empty() || here.is_some() && d.item.is_some()))
+    world.auction.dues.iter().any(|d| d.who == who && (d.coins > 0 || d.gems > 0 || !d.note.is_empty() || here.is_some() && d.item.is_some()))
 }
 
 /// What came to somebody from the house.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Paid {
     pub coins: i64,
+    pub gems: i64,
     pub notes: Vec<String>,
 }
 
@@ -637,6 +842,7 @@ pub fn settle(world: &mut World, who: &str, here: Option<u32>) -> Paid {
             continue;
         }
         paid.coins += std::mem::take(&mut d.coins);
+        paid.gems += std::mem::take(&mut d.gems);
         let mut note = std::mem::take(&mut d.note);
         if let Some(item) = d.item.take() {
             let what = item.name.clone();
@@ -717,17 +923,17 @@ mod tests {
         assert_eq!((has(&world, ann, "Moon Kite"), unit(&world, ann).held_item_id), (0, None));
         assert!(in_shop(&world, unit(&world, ann)));
         // Bidding
-        assert!(bid(&mut world, ann, "A", "kite", None, 900, NOW).unwrap_err().contains("own lot"));
-        assert!(bid(&mut world, bob, "B", "kite", Some(39), 900, NOW).unwrap_err().contains("40 coins or more"));
-        assert!(bid(&mut world, bob, "B", "kite", Some(80), 79, NOW).unwrap_err().contains("takes 80 coins"));
-        assert_eq!(bid(&mut world, bob, "B", "kite", None, 900, NOW).unwrap().cost, 40);
-        assert!(bid(&mut world, bob, "B", "kite", None, 900, NOW).unwrap_err().contains("top bid"));
-        assert_eq!(bid(&mut world, bob, "B", "kite", Some(100), 860, NOW).unwrap().cost, 60, "just the difference");
+        assert!(bid(&mut world, ann, "A", "kite", None, (900, 0), NOW).unwrap_err().contains("own lot"));
+        assert!(bid(&mut world, bob, "B", "kite", Some(39), (900, 0), NOW).unwrap_err().contains("40 coins or more"));
+        assert!(bid(&mut world, bob, "B", "kite", Some(80), (79, 0), NOW).unwrap_err().contains("takes 80 coins"));
+        assert_eq!(bid(&mut world, bob, "B", "kite", None, (900, 0), NOW).unwrap().coins, 40);
+        assert!(bid(&mut world, bob, "B", "kite", None, (900, 0), NOW).unwrap_err().contains("top bid"));
+        assert_eq!(bid(&mut world, bob, "B", "kite", Some(100), (860, 0), NOW).unwrap().coins, 60, "just the difference");
         assert!(world.auction.dues.is_empty());
         assert!(cancel(&mut world, ann, "A", "kite", NOW).unwrap_err().contains("run its course"));
         // Somebody goes higher, and the first gets it all back
         craft(&mut world, bob, "Something Else");
-        assert_eq!(bid(&mut world, bob, "C", "kite", Some(200), 860, NOW).unwrap().cost, 200);
+        assert_eq!(bid(&mut world, bob, "C", "kite", Some(200), (860, 0), NOW).unwrap().coins, 200);
         let back = settle(&mut world, "B", None);
         assert_eq!((back.coins, back.notes.len()), (100, 1), "{back:?}");
         // A second before the end it's still up, and then it isn't
@@ -800,7 +1006,7 @@ mod tests {
             world.tick();
             most = most.max(world.auction.lots.len());
             for l in &world.auction.lots {
-                assert!(l.seller.is_empty() && l.start >= MIN_START && l.ends > NOW + i * 120 && worth(&l.item).unwrap() >= l.start);
+                assert!(l.seller.is_empty() && l.start >= MIN_START && l.ends > NOW + i * 120 && lot_worth(&world, l).unwrap() >= l.start);
             }
         }
         assert_eq!(most, TOWN_LOTS);
@@ -810,9 +1016,9 @@ mod tests {
         let now = NOW + 60 * 120;
         let here = shop_at(&world).unwrap();
         world.enter_home(ann, here.0, here.1);
-        bid(&mut world, ann, "A", &l.id.to_string(), None, 100_000, now).unwrap();
+        bid(&mut world, ann, "A", &l.id.to_string(), None, (100_000, 0), now).unwrap();
         // Kept with the world, down to the last coin owed
-        world.auction.dues.push(Due { who: "Z".into(), coins: 9, item: Some(l.item.clone()), note: "Hello".into() });
+        world.auction.dues.push(Due { who: "Z".into(), coins: 9, gems: 4, item: Some(l.item.clone()), note: "Hello".into() });
         let back = World::from_snapshot_bytes(&world.to_snapshot_bytes()).unwrap();
         assert_eq!(back.auction, world.auction);
         let mut other = town().0;

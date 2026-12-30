@@ -20,6 +20,11 @@ export function wb_open_world_creator() {
     window.__wbOpenWorldCreator();
   }
 }
+export function wb_world_chat(messages) {
+  if (typeof window === 'undefined') return;
+  window.__wbWorldChat = messages;
+  if (typeof window.__wbWorldChatNew === 'function') window.__wbWorldChatNew();
+}
 export function wb_pop_pinch_zoom() {
   if (typeof window === 'undefined' || !Array.isArray(window.__wbPinchQueue) || window.__wbPinchQueue.length === 0) {
     return "";
@@ -30,6 +35,8 @@ export function wb_pop_pinch_zoom() {
 extern "C" {
     fn wb_pop_world_theme() -> String;
     pub fn wb_open_world_creator();
+    /// Gives the page what's in the World Chat (JSON).
+    pub fn wb_world_chat(messages: &str);
     pub fn wb_pop_pinch_zoom() -> String;
 }
 
@@ -40,6 +47,8 @@ fn wb_pop_world_theme() -> String {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_world_creator() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_world_chat(_messages: &str) {}
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_pop_pinch_zoom() -> String {
@@ -333,16 +342,19 @@ pub fn position_floating_bubble(
     // Above their name, however many lines it runs to, so it never hides whoever's talking.
     let tall = drawn.size().y * drawn.inverse_scale_factor();
     let top_px = (vp.y - 42.0 - tall).clamp(62.0, (window.height() - 165.0).max(62.0));
-    let min_left = if sandbox.show_chat && top_px < 310.0 {
-        360.0
+    // (Clear of the page's chat window, in the corner. On a phone that's the whole width.)
+    let min_left = if window.width() >= 640.0 && top_px < 510.0 {
+        424.0
     } else {
         12.0
     };
     let inspector_open = sandbox.show_inspector
         && (sandbox.selected_unit.is_some()
+            || sandbox.selected_home.is_some()
             || sandbox.selected_kingdom.is_some()
             || sandbox.selected_tile.is_some());
-    let right_margin = if inspector_open && top_px < 460.0 {
+    // (On a phone the inspector's along the bottom.)
+    let right_margin = if inspector_open && top_px < 460.0 && window.width() >= 640.0 {
         565.0
     } else {
         270.0

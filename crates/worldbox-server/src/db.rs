@@ -130,7 +130,12 @@ pub enum Board {
     Map,
     Cars,
     Grocer,
+    Cafe,
     Auction,
+    Land,
+    Home,
+    Storage,
+    Pets,
 }
 
 fn menus_shown() -> &'static std::sync::Mutex<HashMap<(Uuid, Board), DateTime<Utc>>> {

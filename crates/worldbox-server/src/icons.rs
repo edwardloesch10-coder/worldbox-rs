@@ -13,7 +13,7 @@ pub const WOOD: &str = ART_WOOD;
 pub const STONE: &str = ART_STONE;
 pub const BOAT: &str = ART_BOAT;
 
-/// Same mapping as the game's inspector (worldbox-game ui.rs `item_kind_art`).
+/// The picture for each of the plain things people carry (the notebook's, and the inspector's).
 pub fn item_kind_art(kind: ItemKind) -> &'static str {
     match kind {
         ItemKind::WoodenSword | ItemKind::StoneSword | ItemKind::IronSword | ItemKind::DiamondSword => {

@@ -6,7 +6,9 @@ mod coast;
 mod coast_life;
 mod critters;
 mod dragons;
+mod ghost;
 mod input;
+mod inspect;
 mod local;
 mod lots;
 mod camp;
@@ -18,9 +20,11 @@ mod ski;
 mod nephilim;
 mod night;
 mod persist;
+mod pets;
 mod pixel_art;
 mod quest;
 mod render;
+mod smoke;
 mod sprites;
 mod ui;
 
@@ -96,16 +100,12 @@ pub struct SandboxRes {
     pub seed_counter: u64,
     pub paint_cooldown: f32,
     pub show_top_bar: bool,
+    /// The page is showing the World Chat (and so what's being said is shown over their heads).
     pub show_chat: bool,
     pub show_inspector: bool,
     pub show_dock: bool,
-    pub pointer_over_chat: bool,
-    /// The press or tap going on now started on the inspector, so it's not for the map behind it.
-    pub press_on_inspector: bool,
     /// The inspector was open until this very click, which was off it.
     pub inspector_clicked_off: bool,
-    pub chat_minimized: bool,
-    pub chat_enlarged: bool,
     pub pan_mode: bool,
     pub zoom_scale: f32,
     pub pending_camera_focus: bool,
@@ -161,11 +161,7 @@ impl Default for SandboxRes {
             show_chat: true,
             show_inspector: false,
             show_dock: false,
-            pointer_over_chat: false,
-            press_on_inspector: false,
             inspector_clicked_off: false,
-            chat_minimized: false,
-            chat_enlarged: false,
             pan_mode: false,
             zoom_scale: 0.58,
             pending_camera_focus: true,
@@ -203,10 +199,13 @@ fn main() {
         )
         .init_resource::<SandboxRes>()
         .init_resource::<coast::CoastScene>()
-        .init_resource::<barroom::Counters>()
         .init_resource::<cars::Cars>()
+        .init_resource::<pets::Pets>()
+        .init_resource::<smoke::Smoke>()
         .init_resource::<lots::Lots>()
+        .init_resource::<lots::Signs>()
         .init_resource::<summer_camp::SummerScene>()
+        .init_resource::<ghost::GhostScene>()
         .init_resource::<chat::ChatRes>()
         .init_resource::<night::NightSky>()
         .init_resource::<persist::PersistRes>()
@@ -220,7 +219,6 @@ fn main() {
         .init_resource::<ambient::DustTracker>()
         .init_resource::<ambient::BuildingAmbiencePool>()
         .init_resource::<ambient::IndoorAmbiencePool>()
-        .init_resource::<ui::InventoryUiRes>()
         .init_resource::<input::TouchInputState>()
         .add_systems(
             Startup,
@@ -247,7 +245,6 @@ fn main() {
                 (
                     input::sync_touch_input,
                     ui::handle_ui_buttons,
-                    ui::scroll_world_chat,
                     chat::poll_world_theme,
                     persist::poll_authoritative_frame,
                     persist::poll_world_restore,
@@ -274,7 +271,7 @@ fn main() {
                     buildings::sync_expanded_interior,
                     ambient::sync_indoor_ambience,
                     buildings::sync_world_items,
-                    (sprites::sync_unit_sprites, cars::sync_cars).chain(),
+                    (sprites::sync_unit_sprites, cars::sync_cars, pets::sync_pets, smoke::sync_smoke, buildings::show_padlocks).chain(),
                     ambient::animate_world_ambience,
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,
@@ -283,7 +280,8 @@ fn main() {
                     (
                         nephilim::sync_crater,
                         camp::sync_camp,
-                        (barroom::sync_counters, lots::sync_lots).chain(),
+                        lots::sync_lots,
+                        lots::sync_signs,
                         casino::sync_casino,
                         ski::sync_ski,
                         ski::paint_mountain,
@@ -291,6 +289,7 @@ fn main() {
                         coast::paint_coast,
                         summer_camp::sync_summer,
                         summer_camp::paint_summer,
+                        ghost::sync_ghost,
                     )
                         .chain(),
                     (
@@ -301,6 +300,7 @@ fn main() {
                         coast::move_the_sea,
                         coast_life::live_on_the_coast,
                         summer_camp::stir_the_camp,
+                        ghost::stir_ghost,
                         night::fall_of_night,
                     )
                         .chain(),
@@ -311,9 +311,8 @@ fn main() {
                 (
                     chat::position_floating_bubble,
                     ui::sync_hud,
-                    ui::build_world_chat,
-                    ui::layout_world_chat,
-                    ui::sync_minecraft_inventory,
+                    ui::send_world_chat,
+                    inspect::sync_inspector,
                     ui::sync_zoom_label,
                 )
                     .chain(),

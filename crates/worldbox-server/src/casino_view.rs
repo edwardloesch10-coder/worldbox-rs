@@ -8,7 +8,7 @@ use worldbox_core::village::bar;
 use worldbox_core::village::casino::{self, Game, Hand, Purse, Round, Table, Tally, HOUSES};
 use worldbox_core::{Unit, World};
 
-use super::{auction_view, bank_view, bar_view, grocer_view, shop_view};
+use super::{auction_view, bank_view, bar_view, grocer_view, land_view, pet_view, shop_view, storage_view};
 
 fn cards(v: &Value) -> Vec<u8> {
     v.as_array().into_iter().flatten().filter_map(|c| c.as_u64().filter(|&c| c < 52).map(|c| c as u8)).collect()
@@ -367,6 +367,15 @@ pub fn wants(said: &str) -> Option<bool> {
 
 /// Whether a line asks for something only the town has: Larry, Harry or Bill.
 pub fn in_town_only(said: &str) -> bool {
+    if let Some(l) = storage_view::hear(said, true) {
+        return matches!(l, storage_view::Heard::Do(_));
+    }
+    if let Some(p) = pet_view::hear(said, &[]) {
+        return matches!(p, pet_view::Heard::Do(a) if a.needs_shop());
+    }
+    if let Some(l) = land_view::hear(said, &[]) {
+        return matches!(l, land_view::Heard::Do(a) if a.needs_shop());
+    }
     if let Some(a) = auction_view::hear(said) {
         return matches!(a, auction_view::Heard::Do(_)) && !a.shows();
     }

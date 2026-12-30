@@ -1,13 +1,10 @@
-//! The Loggers Bar and the town's shops as they're drawn: the counter goes over whoever's behind it,
-//! so Larry, Harry, Bill, Dave, Gwen and Abe stand behind theirs and not on them, and the menu or board
-//! on it can be opened by clicking or tapping it, as can the casinos' machines and tables. Also how
+//! The Loggers Bar and the town's shops: the menu or board on a counter can be opened by clicking or tapping it, as can the casinos' machines and tables. Also how
 //! a drink goes down: a sip at a time until the glass is empty, and then it's gone.
 
-use bevy::prelude::*;
-use worldbox_core::village::{auction, bank, bar, car_lot, casino, grocer, gun_shop};
+use worldbox_core::village::{at_home, auction, bank, bar, cafe, car_lot, casino, grocer, gun_shop, land, pets, storage};
 use worldbox_core::{Unit, World};
 
-use crate::buildings::{active_expanded_home, INTERIOR_ROOM_H, INTERIOR_ROOM_W};
+use crate::buildings::active_expanded_home;
 use crate::SandboxRes;
 
 #[cfg(target_arch = "wasm32")]
@@ -24,11 +21,33 @@ export function wb_open_bank() {
 export function wb_open_cars() {
   if (typeof window !== 'undefined' && typeof window.__wbOpenCars === 'function') window.__wbOpenCars();
 }
+export function wb_open_cafe() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenGrocer === 'function') window.__wbOpenGrocer(true);
+}
 export function wb_open_grocer() {
   if (typeof window !== 'undefined' && typeof window.__wbOpenGrocer === 'function') window.__wbOpenGrocer();
 }
 export function wb_open_auction() {
   if (typeof window !== 'undefined' && typeof window.__wbOpenAuction === 'function') window.__wbOpenAuction();
+}
+export function wb_open_storage() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenStorage === 'function') window.__wbOpenStorage();
+}
+export function wb_open_pets() {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenPets === 'function') window.__wbOpenPets();
+}
+export function wb_open_land(code) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenLand === 'function') window.__wbOpenLand(code);
+}
+export function wb_open_home(what, house) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenHome === 'function') window.__wbOpenHome(what, house);
+}
+export function wb_played_name() {
+  const who = typeof window !== 'undefined' && typeof window.__wbTraveller === 'function' ? window.__wbTraveller() : null;
+  return (who && who.name) || '';
+}
+export function wb_toast(text) {
+  if (typeof window !== 'undefined' && typeof window.__wbToast === 'function') window.__wbToast(text);
 }
 export function wb_open_casino(game) {
   if (typeof window !== 'undefined' && typeof window.__wbOpenCasino === 'function') window.__wbOpenCasino(game);
@@ -45,8 +64,21 @@ extern "C" {
     pub fn wb_open_cars();
     /// And Gwen's price list.
     pub fn wb_open_grocer();
+    pub fn wb_open_cafe();
     /// And what's up at the Auction House.
     pub fn wb_open_auction();
+    /// And the lockers there are to rent, and what's in their own.
+    pub fn wb_open_storage();
+    /// And the animals Kit's finding homes for.
+    pub fn wb_open_pets();
+    /// And Foreman Walt's, at a lot of land (by its code; -1 for all of it).
+    pub fn wb_open_land(code: i32);
+    /// And what somebody clicked on in a house people built: the safe, the chest or the furniture.
+    pub fn wb_open_home(what: &str, house: &str);
+    /// The name of the character that's being played as, or nothing.
+    pub fn wb_played_name() -> String;
+    /// Puts a line up on the screen for a moment.
+    pub fn wb_toast(text: &str);
     /// And the casinos' board, at a game (by its key; "" for the cage).
     pub fn wb_open_casino(game: &str);
 }
@@ -61,18 +93,25 @@ pub fn wb_open_cars() {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_grocer() {}
 #[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_cafe() {}
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_auction() {}
 #[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_storage() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_pets() {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_land(_code: i32) {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_home(_what: &str, _house: &str) {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_played_name() -> String {
+    String::new()
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_toast(_text: &str) {}
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_casino(_game: &str) {}
-
-/// In front of those behind the counter, and behind those in front of it (who are at 21 and up).
-const COUNTER_Z: f32 = 20.95;
-/// How far back to draw those behind it.
-pub const BEHIND: f32 = -0.5;
-
-/// The counters, once they've been put up: the bar's, the gun shop's, the bank's, the car dealer's, the grocer's and the auctioneer's.
-#[derive(Resource, Default)]
-pub struct Counters([Option<Entity>; 6]);
 
 /// Whether it's the bar that's open, with this building's room filling the window.
 pub fn bar_is_open(sandbox: &SandboxRes) -> bool {
@@ -99,9 +138,46 @@ pub fn grocer_is_open(sandbox: &SandboxRes) -> bool {
     active_expanded_home(sandbox).is_some_and(|home| grocer::shop_at(&sandbox.world) == Some(home))
 }
 
+/// And of the café.
+pub fn cafe_is_open(sandbox: &SandboxRes) -> bool {
+    active_expanded_home(sandbox).is_some_and(|home| cafe::shop_at(&sandbox.world) == Some(home))
+}
+
 /// And of the Auction House.
 pub fn auction_is_open(sandbox: &SandboxRes) -> bool {
     active_expanded_home(sandbox).is_some_and(|home| auction::shop_at(&sandbox.world) == Some(home))
+}
+
+/// And of the storage place.
+pub fn storage_is_open(sandbox: &SandboxRes) -> bool {
+    active_expanded_home(sandbox).is_some_and(|home| storage::shop_at(&sandbox.world) == Some(home))
+}
+
+/// And of the pet shop.
+pub fn pets_are_open(sandbox: &SandboxRes) -> bool {
+    active_expanded_home(sandbox).is_some_and(|home| pets::shop_at(&sandbox.world) == Some(home))
+}
+
+/// And of the Construction Company.
+pub fn land_is_open(sandbox: &SandboxRes) -> bool {
+    active_expanded_home(sandbox).is_some_and(|home| land::shop_at(&sandbox.world) == Some(home))
+}
+
+/// What there is at this spot in the house that's open, if somebody had it built: what it is, and
+/// what the house is called.
+pub fn home_thing_at(sandbox: &SandboxRes, room_x: f32, room_y: f32) -> Option<(&'static str, String)> {
+    let home = active_expanded_home(sandbox)?;
+    let thing = at_home::thing_near(&sandbox.world, home, room_x, room_y)?;
+    Some((thing.what, sandbox.world.custom_house_at(home.0, home.1)?.name.clone()))
+}
+
+/// Whose the house at this tile is, if it's locked to whoever's looking: there's no seeing in from
+/// outside unless it's theirs, or they're in there.
+pub fn locked_to_view(world: &World, at: (usize, usize), played: &str) -> Option<String> {
+    let h = land::house_at(world, at).filter(|h| h.locked)?;
+    let them = world.units.iter().find(|u| !played.is_empty() && u.own_mind && u.name == played);
+    let theirs = them.map_or(!played.is_empty() && h.owner_name == played, |u| h.is_of(u) || u.inside_home == Some(at));
+    (!theirs).then(|| h.owner_name.clone())
 }
 
 /// What there is to play at this spot in the casino that's open: a game's key, or "" for the cage.
@@ -109,16 +185,6 @@ pub fn casino_game_at(sandbox: &SandboxRes, room_x: f32, room_y: f32) -> Option<
     let (hx, hy) = active_expanded_home(sandbox)?;
     let house = sandbox.world.custom_structures.iter().find(|c| (c.x, c.y) == (hx, hy))?;
     casino::game_at(&house.name, room_x, room_y).map(|g| g.map_or("", |g| g.key()))
-}
-
-/// Whether somebody this far down the room they're in is behind a shop's counter.
-pub fn is_behind_counter(world: &World, u: &Unit, room_y: f32) -> bool {
-    (room_y < bar::COUNTER_BACK && bar::in_bar(world, u))
-        || (room_y < gun_shop::COUNTER_BACK && gun_shop::in_shop(world, u))
-        || (room_y < bank::COUNTER_BACK && bank::in_bank(world, u))
-        || (car_lot::behind(u.home_room_x, room_y) && car_lot::in_shop(world, u))
-        || (grocer::behind(u.home_room_x, room_y) && grocer::in_shop(world, u))
-        || (auction::behind(u.home_room_x, room_y) && auction::in_shop(world, u))
 }
 
 /// Where to look to see the counter, if they're in a shop with one (or their table, in a casino).
@@ -133,51 +199,19 @@ pub fn counter_in_view(world: &World, u: &Unit) -> Option<(f32, f32)> {
         Some(car_lot::COUNTER)
     } else if grocer::in_shop(world, u) {
         Some(grocer::COUNTER)
+    } else if cafe::in_shop(world, u) {
+        Some(cafe::COUNTER)
     } else if auction::in_shop(world, u) {
         Some(auction::COUNTER)
+    } else if land::in_shop(world, u) {
+        Some(land::COUNTER)
+    } else if storage::in_shop(world, u) {
+        Some(storage::COUNTER)
+    } else if pets::in_shop(world, u) {
+        Some(pets::COUNTER)
     } else {
         casino::in_view(world, u)
     }
-}
-
-/// Puts the front of a counter up while its room is open.
-pub fn sync_counters(
-    mut commands: Commands,
-    sandbox: Res<SandboxRes>,
-    mut images: ResMut<Assets<Image>>,
-    mut counters: ResMut<Counters>,
-    mut vis: Query<&mut Visibility>,
-) {
-    let shops = [
-        (bar_is_open(&sandbox), worldbox_core::bar_front as fn() -> _),
-        (shop_is_open(&sandbox), worldbox_core::gun_front as fn() -> _),
-        (bank_is_open(&sandbox), worldbox_core::bank_front as fn() -> _),
-        (cars_are_open(&sandbox), worldbox_core::car_front as fn() -> _),
-        (grocer_is_open(&sandbox), worldbox_core::grocer_front as fn() -> _),
-        (auction_is_open(&sandbox), worldbox_core::auction_front as fn() -> _),
-    ];
-    for (slot, (open, front)) in counters.0.iter_mut().zip(shops) { match *slot {
-        None if open => {
-            let ((x, y), (w, h), px) = front();
-            // World units to a pixel of the room's picture
-            let k = Vec2::new(INTERIOR_ROOM_W / worldbox_core::INTERIOR_W as f32, INTERIOR_ROOM_H / worldbox_core::INTERIOR_H as f32);
-            let size = Vec2::new(w as f32, h as f32) * k;
-            let corner = Vec2::new(x as f32 * k.x - INTERIOR_ROOM_W / 2.0, INTERIOR_ROOM_H / 2.0 - y as f32 * k.y);
-            let e = commands
-                .spawn((
-                    Sprite { image: crate::sprites::make_rgba_image(&mut images, w, h, px), custom_size: Some(size), ..default() },
-                    Transform::from_xyz(corner.x + size.x / 2.0, corner.y - size.y / 2.0, COUNTER_Z),
-                ))
-                .id();
-            *slot = Some(e);
-        }
-        Some(e) => {
-            if let Ok(mut v) = vis.get_mut(e) {
-                v.set_if_neq(if open { Visibility::Visible } else { Visibility::Hidden });
-            }
-        }
-        None => {}
-    } }
 }
 
 /// How long each sip takes, how long the empty glass is held, and how long it takes to go.

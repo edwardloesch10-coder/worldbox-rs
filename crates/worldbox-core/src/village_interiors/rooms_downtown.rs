@@ -1,7 +1,7 @@
 //! The Gun Shop, five rooms at `80x50` tiles (`1280x800` px), and the counter of the Loggers Bar
 //! (the rest of the bar, and the other shops, are in `town_shops`).
 
-use super::canvas::{shade, FloorStyle, HiResRoom, RoomPalette, INTERIOR_W};
+use super::canvas::{shade, FloorStyle, HiResRoom, RoomPalette};
 use super::furniture::*;
 use crate::world::CellState;
 
@@ -40,17 +40,6 @@ fn menu_board(r: &mut HiResRoom) {
         r.hline_px(x + 7, x + 22 + (i as isize * 5) % 7, ly, col);
         r.hline_px(x + w - 12, x + w - 8, ly, [250, 246, 226, 255]);
     }
-}
-
-/// Just the front of the bar (counter, taps, till and menu) with nothing round it, to be drawn
-/// over whoever's behind it: where it goes in the room's picture, its size, and its pixels.
-pub fn bar_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    let (x0, y0, w, h) = (5 * 16, 112, 24 * 16, 9 * 16 + 30 - 112);
-    let mut r = HiResRoom::new(true);
-    r.px.fill([0; 4]);
-    bar_counter(&mut r, [228, 178, 66, 255]);
-    let px = (y0..y0 + h).flat_map(|y| r.px[y * INTERIOR_W + x0..y * INTERIOR_W + x0 + w].to_vec()).collect();
-    ((x0, y0), (w, h), px)
 }
 
 pub(super) const GUN_SHOP_SPOTS: [(f32, f32, &str); 5] = [
@@ -280,17 +269,6 @@ fn price_board(r: &mut HiResRoom) {
         r.hline_px(x + 7, x + 7 + len, ly, [255, 226, 190, 255]);
         r.hline_px(x + w - 13, x + w - 8, ly, [255, 246, 222, 255]);
     }
-}
-
-/// Just the front of the gun counter and what's on it, to be drawn over Harry (`bar_front`).
-pub fn gun_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    let (tx, ty, tw) = crate::village::gun_shop::COUNTER_TILES;
-    let (x0, y0, w, h) = (tx as usize * 16, 112, tw as usize * 16, ty as usize * 16 + 33 - 112);
-    let mut r = HiResRoom::new(true);
-    r.px.fill([0; 4]);
-    gun_counter(&mut r);
-    let px = (y0..y0 + h).flat_map(|y| r.px[y * INTERIOR_W + x0..y * INTERIOR_W + x0 + w].to_vec()).collect();
-    ((x0, y0), (w, h), px)
 }
 
 /// A floor rack with rifles stood up in it, `tw` tiles long.

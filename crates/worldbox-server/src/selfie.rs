@@ -251,6 +251,11 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
         TileKind::Forest => [88, 92, 56],
         TileKind::Road => [74, 74, 78],
         TileKind::Path => [184, 160, 118],
+        TileKind::Sidewalk => [196, 192, 182],
+        TileKind::Crosswalk => [150, 150, 150],
+        TileKind::Hedge | TileKind::StreetTree => [62, 112, 54],
+        TileKind::Fountain => [120, 170, 190],
+        TileKind::MarketStall => [206, 92, 74],
         TileKind::Scarecrow => [186, 152, 74],
         TileKind::FlowerBed => [172, 92, 110],
         TileKind::Wildflowers => [146, 166, 82],
@@ -307,7 +312,7 @@ fn tile_color(t: TileKind, gx: usize, gy: usize) -> [u8; 4] {
 }
 
 /// Builds a crisp 24x32 expressive character sprite (2x pixel density) with facial expression!
-fn build_unit_24x32(u: &Unit) -> Vec<[u8; 4]> {
+fn build_unit_24x32(world: &World, u: &Unit) -> Vec<[u8; 4]> {
     const W: usize = 24;
     const H: usize = 32;
     let mut px = vec![[0u8; 4]; W * H];
@@ -324,30 +329,31 @@ fn build_unit_24x32(u: &Unit) -> Vec<[u8; 4]> {
         }
     }
 
-    let v_idx = (u.id as usize) % 6;
+    // (Picked as the game picks them, `sprites.rs`, so somebody's picture is in their own colors.)
+    let v_idx = ((world.seed.wrapping_mul(31) ^ (u.id as u64).wrapping_mul(17)) as usize) % 6;
     let skins: [[u8; 4]; 6] = [
         [244, 208, 174, 255],
-        [232, 186, 148, 255],
-        [204, 152, 114, 255],
-        [152, 102, 70, 255],
-        [250, 218, 192, 255],
-        [220, 174, 134, 255],
+        [224, 178, 138, 255],
+        [248, 218, 192, 255],
+        [212, 166, 126, 255],
+        [148, 98, 66, 255],
+        [236, 192, 156, 255],
     ];
     let hairs: [[u8; 4]; 6] = [
-        [118, 76, 46, 255],
-        [44, 38, 42, 255],
-        [214, 172, 74, 255],
-        [168, 72, 42, 255],
-        [72, 52, 40, 255],
-        [188, 148, 92, 255],
+        [106, 68, 42, 255],
+        [36, 36, 44, 255],
+        [214, 174, 86, 255],
+        [86, 52, 34, 255],
+        [30, 26, 28, 255],
+        [156, 74, 44, 255],
     ];
     let shirts: [[u8; 4]; 6] = [
-        [68, 148, 224, 255],
-        [214, 78, 72, 255],
-        [72, 178, 108, 255],
-        [156, 94, 214, 255],
-        [232, 168, 56, 255],
-        [66, 176, 182, 255],
+        [74, 134, 204, 255],
+        [92, 162, 108, 255],
+        [208, 104, 78, 255],
+        [218, 174, 72, 255],
+        [114, 128, 152, 255],
+        [174, 74, 96, 255],
     ];
     let skin = match u.race {
         Race::Human => skins[v_idx],
@@ -373,7 +379,15 @@ fn build_unit_24x32(u: &Unit) -> Vec<[u8; 4]> {
         shirt[2].saturating_sub(34),
         255,
     ];
-    let pants = [54, 58, 74, 255];
+    let trousers: [[u8; 4]; 6] = [
+        [62, 92, 138, 255],
+        [56, 60, 68, 255],
+        [52, 68, 108, 255],
+        [68, 102, 148, 255],
+        [156, 134, 96, 255],
+        [76, 84, 98, 255],
+    ];
+    let pants = if u.race == Race::Human { trousers[v_idx] } else { [54, 58, 74, 255] };
     let boot = [76, 52, 34, 255];
 
     // Boots & legs
@@ -687,7 +701,7 @@ fn render_selfie(
         if let Some(cs) = world.custom_house_at(hx, hy) {
             canvas.fill_rect(0, 0, IMG_W as i32, VIEW_H as i32, [14, 12, 18, 255]);
             let (rx0, ry0, rw, rh) = if cs.has_detailed_rooms() {
-                if let Some((iw, ih, px, _)) = worldbox_core::render_village_interior(&cs.name) {
+                if let Some((iw, ih, px, _)) = worldbox_core::render_village_interior(cs.rooms()) {
                     let dw = IMG_W as i32;
                     let dh = (IMG_W * ih / iw.max(1)).min(VIEW_H) as i32;
                     let dy = (VIEW_H as i32 - dh) / 2;
@@ -772,12 +786,12 @@ fn render_selfie(
                         canvas.blit_nearest(&art.pixels, art.width, art.height, sx - w_px / 2, sy - h_px * 3 / 4, w_px, h_px, VIEW_H as i32);
                         (w_px, h_px)
                     } else {
-                        let u_px = build_unit_24x32(u);
+                        let u_px = build_unit_24x32(world, u);
                         canvas.blit_nearest(&u_px, 24, 32, sx - 15, sy - 30, 30, 40, VIEW_H as i32);
                         (30, 40)
                     }
                 } else {
-                    let u_px = build_unit_24x32(u);
+                    let u_px = build_unit_24x32(world, u);
                     canvas.blit_nearest(&u_px, 24, 32, sx - 15, sy - 30, 30, 40, VIEW_H as i32);
                     (30, 40)
                 };
@@ -1099,7 +1113,7 @@ fn render_selfie(
                 );
                 (w_px, h_px)
             } else {
-                let u_px = build_unit_24x32(u);
+                let u_px = build_unit_24x32(world, u);
                 canvas.blit_nearest(
                     &u_px,
                     24,
@@ -1113,7 +1127,7 @@ fn render_selfie(
                 (base_uw, base_uh)
             }
         } else {
-            let u_px = build_unit_24x32(u);
+            let u_px = build_unit_24x32(world, u);
             canvas.blit_nearest(
                 &u_px,
                 24,

@@ -164,17 +164,6 @@ fn bank_counter(r: &mut HiResRoom) {
     r.hline_px(x + 24, x + w - 12, y + 25, [206, 226, 208, 255]);
 }
 
-/// Just the front of the bank's counter and what's on it, to be drawn over Bill (`bar_front`).
-pub fn bank_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    let (tx, ty, tw) = crate::village::bank::COUNTER_TILES;
-    let (x0, y0, w, h) = (tx as usize * 16, 102, tw as usize * 16, ty as usize * 16 + 34 - 102);
-    let mut r = HiResRoom::new(true);
-    r.px.fill([0; 4]);
-    bank_counter(&mut r);
-    let px = (y0..y0 + h).flat_map(|y| r.px[y * super::INTERIOR_W + x0..y * super::INTERIOR_W + x0 + w].to_vec()).collect();
-    ((x0, y0), (w, h), px)
-}
-
 /// A high table to write at standing up, with pens on chains and slips: six tiles.
 fn writing_stand(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 6, 2, CellState::Occupied);
@@ -580,7 +569,7 @@ fn checkers(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx + 2, ty, 2, 2, CellState::Occupied);
 }
 
-/// Gwen's counter, and what she keeps on it: sweets in jars, the scales, her price list and the till.
+/// Gwen's counter, and what she keeps on it: sweets in jars, a rack of cigarettes, the scales, her price list and the till.
 fn store_counter(r: &mut HiResRoom) {
     use crate::village::grocer::{COUNTER_TILES, PRICE_BOARD, TILL};
     let (tx, ty, tw) = COUNTER_TILES;
@@ -590,7 +579,7 @@ fn store_counter(r: &mut HiResRoom) {
         return;
     }
     cash_register(r, TILL, ty);
-    for (k, c) in [RED, GOLD, PINK, [110, 180, 210, 255], LEAF].into_iter().enumerate() {
+    for (k, c) in [RED, GOLD, PINK, [110, 180, 210, 255]].into_iter().enumerate() {
         let x = 25 * 16 + 8 + k as isize * 16;
         r.rect_px(x, 148, 13, 17, OUT);
         r.rect_px(x + 1, 151, 11, 13, [222, 238, 240, 255]);
@@ -598,6 +587,16 @@ fn store_counter(r: &mut HiResRoom) {
             r.rect_px(x + 2 + (s * 4) % 8, 155 + (s * 3) % 8, 3, 2, shade(c, (s as i16 % 3) * 20 - 10));
         }
         r.rect_px(x, 147, 13, 4, RED);
+    }
+    // (The packs, two shelves of them)
+    let px = 29 * 16 + 10;
+    r.rect_px(px, 143, 22, 22, OUT);
+    r.rect_px(px + 1, 144, 20, 20, OAK);
+    for k in 0..6isize {
+        let (x, y) = (px + 3 + k % 3 * 6, 146 + k / 3 * 9);
+        r.rect_px(x, y, 5, 7, [168, 52, 39, 255]);
+        r.rect_px(x, y, 5, 2, CREAM);
+        r.rect_px(x + 1, y + 4, 3, 2, [243, 226, 184, 255]);
     }
     let sx = 31 * 16 + 6;
     r.rect_px(sx, 158, 26, 6, STEEL);
@@ -616,21 +615,6 @@ fn store_counter(r: &mut HiResRoom) {
         r.rect_px(x + 7, ly, [18, 22, 14][k as usize], 2, [206, 226, 190, 255]);
         r.rect_px(x + w - 14, ly, 7, 2, GOLD);
     }
-}
-
-/// Just the front of the counter and what's on it, to be drawn over Gwen (`bar_front`).
-pub fn grocer_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    front_of(crate::village::grocer::COUNTER_TILES, store_counter)
-}
-
-/// A counter with nothing round it: where it goes in the room's picture, its size and its pixels.
-fn front_of((tx, ty, tw): (isize, isize, isize), draw: fn(&mut HiResRoom)) -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    let (x0, y0, w, h) = (tx as usize * 16, ty as usize * 16 - 34, tw as usize * 16, 34 + 38);
-    let mut r = HiResRoom::new(true);
-    r.px.fill([0; 4]);
-    draw(&mut r);
-    let px = (y0..y0 + h).flat_map(|y| r.px[y * super::INTERIOR_W + x0..y * super::INTERIOR_W + x0 + w].to_vec()).collect();
-    ((x0, y0), (w, h), px)
 }
 
 pub(super) fn build_general_store(render: bool) -> HiResRoom {
@@ -908,6 +892,9 @@ pub(super) fn build_loggers_bar(render: bool) -> HiResRoom {
     r.mark_tiles(1, 25, 24, 3, CellState::Occupied);
     music_stage(&mut r, 2, 28, 22, 6);
     sign(&mut r, 13 * 16, 25 * 16 + 14, "LIVE TONIGHT", 2, [40, 28, 40, 255], amber, [255, 226, 130, 255]);
+    for (x0, x1, foot, deep) in [(128.0, 164.0, 484.0, 20.0), (240.0, 276.0, 484.0, 20.0), (178.0, 194.0, 506.0, 16.0), (212.0, 224.0, 526.0, 10.0)] {
+        r.stood_on(x0, x1, foot, deep);
+    }
     if render {
         // Hay bales on it, a mic, a banjo and a washboard
         for x in [8isize, 15] {
@@ -1160,7 +1147,7 @@ fn park(r: &mut HiResRoom, which: usize, x: isize, y: isize) {
         return;
     }
     let art = crate::village::car_art::picture(&STOCK[which], View::Side, IN_THE_ROOM, false);
-    r.ellipse_px((x + 78) as f32, (y + art.height as isize - 5) as f32, 74.0, 6.0, [60, 64, 76, 255]);
+    r.ellipse_px((x + art.width as isize / 2) as f32, (y + art.height as isize - 3) as f32, art.width as f32 * 0.47, 4.0, [60, 64, 76, 255]);
     for (i, p) in art.pixels.iter().enumerate().filter(|(_, p)| p[3] > 0) {
         r.set_px(x + (i % art.width) as isize, y + (i / art.width) as isize, *p);
     }
@@ -1204,17 +1191,6 @@ fn car_counter(r: &mut HiResRoom) {
     }
 }
 
-/// Just the front of the counter and what's on it, to be drawn over Dave (`bar_front`).
-pub fn car_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    let (tx, ty, tw) = COUNTER_TILES;
-    let (x0, y0, w, h) = (tx as usize * 16, 194, tw as usize * 16, ty as usize * 16 + 38 - 194);
-    let mut r = HiResRoom::new(true);
-    r.px.fill([0; 4]);
-    car_counter(&mut r);
-    let px = (y0..y0 + h).flat_map(|y| r.px[y * super::INTERIOR_W + x0..y * super::INTERIOR_W + x0 + w].to_vec()).collect();
-    ((x0, y0), (w, h), px)
-}
-
 pub(super) fn build_car_dealership(render: bool) -> HiResRoom {
     let blue = [36, 78, 150, 255];
     let pal = walls([236, 238, 242, 255], blue, [232, 64, 52, 255], RED);
@@ -1244,11 +1220,11 @@ pub(super) fn build_car_dealership(render: bool) -> HiResRoom {
     neon(&mut r, 640, 2, "DAVES CARS", [255, 90, 76, 255]);
     pennants(&mut r, 18 * 16, 62 * 16, 46, &[RED, WHITE, BLUE, GOLD]);
     for (k, (i, x, y)) in ON_SHOW.into_iter().enumerate() {
-        r.mark_tiles(x, y + 1, 10, 4, CellState::Occupied);
-        spotlit(&mut r, x * 16 + 80, y * 16 + 62, 104.0, 40.0, if k % 2 == 0 { GOLD } else { STEEL }, [226, 232, 242, 255]);
-        park(&mut r, i, x * 16 + 2, y * 16 - 12);
+        r.mark_tiles(x + 1, y + 2, 8, 3, CellState::Occupied);
+        spotlit(&mut r, x * 16 + 80, y * 16 + 60, 78.0, 30.0, if k % 2 == 0 { GOLD } else { STEEL }, [226, 232, 242, 255]);
+        park(&mut r, i, x * 16 + 28, y * 16 + 6);
         if render {
-            sign(&mut r, x * 16 + 80, y * 16 + 88, &STOCK[i].price.to_string(), 2, [250, 226, 90, 255], RED, [180, 34, 34, 255]);
+            sign(&mut r, x * 16 + 80, y * 16 + 79, &STOCK[i].price.to_string(), 2, [250, 226, 90, 255], RED, [180, 34, 34, 255]);
         }
     }
     // Four-time best seller of the North Region
@@ -1307,11 +1283,13 @@ pub(super) fn build_car_dealership(render: bool) -> HiResRoom {
         let (x, y, w, h) = ((x * 16.0) as isize, (y * 16.0) as isize, (BAY.0 * 16.0) as isize, (BAY.1 * 16.0) as isize);
         r.mark_tiles((x + 8) / 16, y / 16 + 1, 10, 3, CellState::Occupied);
         if render {
-            r.rect_px(x, y, w, h, [112, 114, 120, 255]);
-            for (lx, ly, lw, lh) in [(x, y, 3, h), (x + w - 3, y, 3, h), (x, y, w, 3)] {
-                r.rect_px(lx, ly, lw, lh, [240, 196, 60, 255]);
-            }
-            words(&mut r, x + w / 2, y + h / 2 - 5, &(n + 1).to_string(), 2, [146, 148, 154, 255]);
+            r.lying(|r| {
+                r.rect_px(x, y, w, h, [112, 114, 120, 255]);
+                for (lx, ly, lw, lh) in [(x, y, 3, h), (x + w - 3, y, 3, h), (x, y, w, 3)] {
+                    r.rect_px(lx, ly, lw, lh, [240, 196, 60, 255]);
+                }
+                words(r, x + w / 2, y + h / 2 - 5, &(n + 1).to_string(), 2, [146, 148, 154, 255]);
+            });
         }
     }
 
@@ -1326,25 +1304,25 @@ pub(super) fn build_car_dealership(render: bool) -> HiResRoom {
             r.ellipse_px(cx as f32, cy as f32, rx, 9.0, [74, 72, 78, 255]);
         }
     }
-    r.mark_tiles(49, 33, 12, 2, CellState::Occupied);
+    r.mark_tiles(50, 33, 10, 2, CellState::Occupied);
     if render {
-        for x in [49 * 16isize, 60 * 16] {
+        for x in [880 - 72isize, 880 + 58] {
             r.rect_px(x, 30 * 16, 14, 80, OUT);
             r.rect_px(x + 2, 30 * 16 + 1, 10, 78, [230, 178, 44, 255]);
             r.vline_px(x + 4, 30 * 16 + 2, 35 * 16 - 4, [255, 220, 120, 255]);
         }
-        r.rect_px(49 * 16, 33 * 16 + 4, 190, 7, OUT);
-        r.rect_px(49 * 16 + 1, 33 * 16 + 5, 188, 5, [230, 178, 44, 255]);
+        r.rect_px(880 - 72, 33 * 16 + 4, 144, 7, OUT);
+        r.rect_px(880 - 71, 33 * 16 + 5, 142, 5, [230, 178, 44, 255]);
     }
-    r.mark_tiles(50, 30, 10, 4, CellState::Occupied);
-    park(&mut r, 2, 50 * 16 + 2, 28 * 16 + 14);
-    r.mark_tiles(66, 32, 10, 4, CellState::Occupied);
-    park(&mut r, 0, 66 * 16 + 2, 31 * 16 - 8);
+    r.mark_tiles(51, 31, 8, 3, CellState::Occupied);
+    park(&mut r, 2, 880 - 52, 480);
+    r.mark_tiles(68, 33, 6, 3, CellState::Occupied);
+    park(&mut r, 0, 1136 - 52, 518);
     if render {
         // Its bonnet's off and there's nothing in there
-        r.rect_px(66 * 16 + 114, 32 * 16 + 20, 34, 14, OUT);
-        r.rect_px(66 * 16 + 116, 32 * 16 + 22, 30, 11, [34, 30, 34, 255]);
-        words(&mut r, 66 * 16 + 131, 32 * 16 + 25, "GONE", 1, [250, 226, 90, 255]);
+        r.rect_px(1158, 546, 24, 10, OUT);
+        r.rect_px(1159, 547, 22, 8, [34, 30, 34, 255]);
+        words(&mut r, 1170, 548, "GONE", 1, [250, 226, 90, 255]);
     }
     tool_wall(&mut r, 48 * 16, 26 * 16 + 1, 96, 40);
     hoist(&mut r, 72, 40);
@@ -1416,11 +1394,6 @@ fn rostrum(r: &mut HiResRoom) {
         r.rect_px(x + 7, ly, [26, 20, 29][k as usize], 2, [190, 214, 206, 255]);
         r.rect_px(x + w - 16, ly, 9, 2, [255, 226, 130, 255]);
     }
-}
-
-/// Just the front of the rostrum and what's on it, to be drawn over Abe (`bar_front`).
-pub fn auction_front() -> ((usize, usize), (usize, usize), Vec<[u8; 4]>) {
-    front_of(crate::village::auction::COUNTER_TILES, rostrum)
 }
 
 /// A stand draped in cloth, for something that's up to be shown on: the middle of its top in tiles.

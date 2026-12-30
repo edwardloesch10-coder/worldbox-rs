@@ -3,10 +3,10 @@
 #![allow(dead_code)] // (each of the two uses its own share of it)
 
 use worldbox_core::village::travel::{self, Go, Mark};
-use worldbox_core::village::{bank, casino, Spot};
+use worldbox_core::village::{at_home, bank, casino, land, Spot};
 use worldbox_core::World;
 
-use super::{auction_view, bank_view, bar_view, car_view, casino_view, grocer_view, shop_view, travel_view};
+use super::{auction_view, bank_view, bar_view, car_view, casino_view, grocer_view, home_view, land_view, pet_view, shop_view, storage_view, travel_view};
 
 /// What somebody has to spend, and how they stand with those who keep a note of it.
 pub struct Till {
@@ -14,6 +14,8 @@ pub struct Till {
     pub gems: i64,
     pub account: bank::Account,
     pub table: casino::Table,
+    /// What they've put away in their houses.
+    pub home: Vec<at_home::Kept>,
 }
 
 /// Where Lucky Bend is.
@@ -29,8 +31,16 @@ pub enum Errand {
     Grocer(grocer_view::Ask),
     Bank(bank_view::Ask),
     Auction(auction_view::Ask),
+    /// A locker, off Lou.
+    Storage(storage_view::Ask),
     Car(car_view::Ask),
     Casino(casino_view::Ask),
+    /// Land and houses, off Walt.
+    Land(land_view::Ask),
+    /// A pet, off Kit, or something with one of theirs.
+    Pet(pet_view::Ask),
+    /// Their safe, their chest, or the furniture of the house they're in (or their own, gone to first).
+    Home(home_view::Ask),
     /// Whatever a line typed to them asks of the shops, the bank or the bar.
     Said(String),
     /// Sit down there, on this kind of seat.
@@ -48,8 +58,13 @@ impl Errand {
             Errand::Bar(a) => town(c::needs_bar(&a.what)),
             Errand::Shop(a) => town(c::needs_shop(&a.what)),
             Errand::Grocer(a) => town(a.needs_shop()),
-            Errand::Bank(_) | Errand::Auction(_) | Errand::Drive(..) => Some(Spot::TOWN),
+            Errand::Bank(_) | Errand::Auction(_) | Errand::Storage(_) | Errand::Drive(..) => Some(Spot::TOWN),
             Errand::Car(a) => town(a.needs_shop()),
+            Errand::Land(a) => town(a.needs_shop()),
+            Errand::Pet(a) => town(a.needs_shop()),
+            // (The key works from anywhere.)
+            Errand::Home(a) if a.is_key() => None,
+            Errand::Home(a) => a.lot.and_then(land::plot).map(|p| p.spot),
             Errand::Casino(c::Ask::BuyGems) | Errand::Sit(_) => None,
             Errand::Casino(_) => Some(lucky_bend()),
             Errand::Said(said) => town(c::in_town_only(said)),
@@ -65,7 +80,13 @@ impl Errand {
             Errand::Shop(ask) => shop_view::act(world, unit_id, ask, gold, now),
             Errand::Grocer(ask) => grocer_view::act(world, unit_id, ask, gold, now),
             Errand::Bank(ask) => bank_view::act(world, unit_id, &mut till.account, ask, gold, now),
-            Errand::Auction(ask) => auction_view::act(world, unit_id, who, ask, gold, now),
+            Errand::Auction(ask) => {
+                empty_first(world, unit_id, who, ask, &till.home)?;
+                let deal = auction_view::act(world, unit_id, who, ask, (gold, till.gems), now)?;
+                till.gems -= deal.gems;
+                Ok((deal.coins, deal.text))
+            }
+            Errand::Storage(ask) => storage_view::act(world, unit_id, who, ask, gold, now),
             Errand::Car(ask) => car_view::act(world, unit_id, ask, gold, now),
             Errand::Casino(ask) => {
                 let mut purse = casino::Purse { coins: gold, gems: till.gems };
@@ -73,9 +94,40 @@ impl Errand {
                 till.gems = purse.gems;
                 Ok((gold - purse.coins, text))
             }
+            Errand::Land(ask) => {
+                let deal = land_view::act(world, unit_id, who, ask, till.gems, now)?;
+                till.gems -= deal.gems;
+                Ok((deal.coins, deal.text))
+            }
+            Errand::Pet(ask) => {
+                let deal = pet_view::act(world, unit_id, ask, till.gems, now)?;
+                till.gems -= deal.gems;
+                Ok((deal.coins, deal.text))
+            }
+            Errand::Home(ask) => {
+                let deal = home_view::act(world, unit_id, who, &mut till.home, ask, gold, till.gems, now)?;
+                till.gems -= deal.gems;
+                Ok((deal.coins, deal.text))
+            }
             Errand::Said(said) => {
-                if let Some(done) = auction_view::answer(world, unit_id, who, said, gold, now) {
+                // (Whose "storage" is the chest at home has been seen to by now.)
+                if let Some(done) = storage_view::answer(world, unit_id, who, said, true, gold, now) {
                     return Ok(done);
+                }
+                if let Some(deal) = pet_view::answer(world, unit_id, said, till.gems, now) {
+                    till.gems -= deal.gems;
+                    return Ok((deal.coins, deal.text));
+                }
+                if let Some(deal) = land_view::answer(world, unit_id, who, said, till.gems, now) {
+                    till.gems -= deal.gems;
+                    return Ok((deal.coins, deal.text));
+                }
+                if let Some(auction_view::Heard::Do(ask)) = auction_view::hear(said) {
+                    empty_first(world, unit_id, who, &ask, &till.home)?;
+                }
+                if let Some(deal) = auction_view::answer(world, unit_id, who, said, (gold, till.gems), now) {
+                    till.gems -= deal.gems;
+                    return Ok((deal.coins, deal.text));
                 }
                 if let Some(done) = grocer_view::answer(world, unit_id, said, gold, now) {
                     return Ok(done);
@@ -105,14 +157,30 @@ impl Errand {
             Errand::Shop(shop_view::Ask { what, .. }) | Errand::Grocer(grocer_view::Ask { what, .. }) if what == "go" => "",
             Errand::Bank(bank_view::Ask { what, .. }) | Errand::Auction(auction_view::Ask { what, .. }) | Errand::Car(car_view::Ask { what, .. }) if what == "go" => "",
             Errand::Casino(casino_view::Ask::Go(_)) => "",
+            Errand::Land(land_view::Ask { what, .. }) | Errand::Storage(storage_view::Ask { what, .. }) if what == "go" => "",
+            Errand::Pet(pet_view::Ask { what, .. }) if what == "go" => "",
             Errand::Said(said) if only_going(said) => "",
             _ => " They'll do that once they're there.",
         }
     }
 }
 
+/// A house isn't put up for auction with its owner's things still in it.
+fn empty_first(world: &World, unit_id: u32, who: &str, ask: &auction_view::Ask, home: &[at_home::Kept]) -> Result<(), String> {
+    auction_view::puts_up_land(world, unit_id, who, ask).map_or(Ok(()), |lot| at_home::must_be_empty(world, home, lot))
+}
+
 /// Whether a line's only about going to one of the shops, with nothing to do there.
 fn only_going(said: &str) -> bool {
+    if let Some(storage_view::Heard::Do(a)) = storage_view::hear(said, true) {
+        return a.what == "go";
+    }
+    if let Some(pet_view::Heard::Do(a)) = pet_view::hear(said, &[]) {
+        return a.what == "go";
+    }
+    if let Some(land_view::Heard::Do(a)) = land_view::hear(said, &[]) {
+        return a.what == "go";
+    }
     let what = match (auction_view::hear(said), grocer_view::hear(said), bank_view::hear(said), car_view::hear(said), shop_view::hear(said), bar_view::hear(said)) {
         (Some(auction_view::Heard::Do(a)), ..) => a.what,
         (_, Some(grocer_view::Heard::Do(a)), ..) => a.what,
@@ -150,6 +218,7 @@ impl Goal {
             Go::To(spot, Mark::All) => (*spot, Goal::All),
             Go::To(spot, Mark::At(x, y)) => (*spot, Goal::At(*x, *y)),
             Go::To(spot, Mark::Inside(b)) => (*spot, Goal::In(b.to_string())),
+            Go::House(spot, b) => (*spot, Goal::In(b.clone())),
             Go::Outside | Go::Explore | Go::Stop => return Err("Say where: a place on the map, or a building.".to_string()),
         })
     }
@@ -157,6 +226,8 @@ impl Goal {
     /// What it's called: "the Mess Hall", or nothing if it's just the place.
     pub fn called(&self, to: Spot) -> String {
         match self {
+            // (A house somebody's built goes by its name alone: "Raven Hall".)
+            Goal::In(b) if worldbox_core::village_interior_plane(b).is_none() => b.clone(),
             Goal::In(b) => travel::the(b),
             Goal::At(x, y) => travel::called(to, Mark::At(*x, *y)),
             Goal::Home | Goal::All => String::new(),
@@ -175,8 +246,8 @@ impl Goal {
     /// Said when they've been put there.
     pub fn teleported(&self, name: &str, to: Spot) -> String {
         match self {
-            Goal::Home => format!("{name} teleported home."),
-            _ => format!("{name} teleported to {}.", self.bound_for(to)),
+            Goal::Home => format!("{name} fast travelled home."),
+            _ => format!("{name} fast travelled to {}.", self.bound_for(to)),
         }
     }
 
@@ -217,7 +288,7 @@ mod tests {
 
     #[test]
     fn nothing_more_is_said_when_going_there_is_all_they_were_asked() {
-        for said in ["go to the general store", "go to the bank", "go to the gun shop", "go to the bar"] {
+        for said in ["go to the general store", "go to the bank", "go to the gun shop", "go to the bar", "go to the storage place", "go to the pet store"] {
             assert_eq!(Errand::Said(said.to_string()).note(), "", "{said}");
         }
         assert!(!Errand::Said("buy a loggers lager".to_string()).note().is_empty());

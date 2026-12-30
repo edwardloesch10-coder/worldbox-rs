@@ -1,11 +1,13 @@
 //! Cars as they're drawn: whoever's out driving is shown as their car, with their name over it, and
-//! the ones people keep at the Car Dealership stand in its bays while the showroom's open.
+//! the ones people keep stand in their bays at the Car Dealership, or in the garage at home, while
+//! that's what's open.
 
 use std::collections::HashMap;
 
 use bevy::prelude::*;
 use worldbox_core::village::car_art::{self, View};
 use worldbox_core::village::car_lot::{self, BAY, BAYS, IN_THE_ROOM, STOCK};
+use worldbox_core::village::land;
 
 use crate::buildings::{active_expanded_home, INTERIOR_ROOM_H, INTERIOR_ROOM_W};
 use crate::sprites::{make_rgba_image, UnitVisualPool};
@@ -13,7 +15,7 @@ use crate::SandboxRes;
 
 /// How long a car is out on the map, in world units (somebody on foot is 12.6 tall), and how many
 /// pixels its picture is.
-const ON_THE_ROAD: f32 = 27.0;
+const ON_THE_ROAD: f32 = 40.0;
 const PIXELS: usize = 81;
 /// How far under the middle of somebody their feet are.
 const FEET: f32 = 6.3;
@@ -30,12 +32,26 @@ struct OnTheRoad {
     heading: Vec2,
 }
 
+/// A car in its bay: whose it is (at home there's no need to say), which car, and the bay.
+type Kept = (String, usize, (f32, f32));
+
+/// The cars standing in whatever room's open.
+fn standing(sandbox: &SandboxRes) -> Vec<Kept> {
+    let world = &sandbox.world;
+    if crate::barroom::cars_are_open(sandbox) {
+        return car_lot::in_the_bays(world).into_iter().zip(BAYS).map(|((whose, i), bay)| (whose, i, bay)).collect();
+    }
+    let house = active_expanded_home(sandbox).and_then(|at| land::house_at(world, at));
+    let Some((h, home)) = house.and_then(|h| Some((h, h.home.as_ref()?))) else { return Vec::new() };
+    h.cars().into_iter().zip(home.plan().garage).map(|(i, bay)| (String::new(), i, *bay)).collect()
+}
+
 #[derive(Resource, Default)]
 pub struct Cars {
     pictures: HashMap<(usize, View), Handle<Image>>,
     out: HashMap<u32, OnTheRoad>,
     /// What's standing in the bays, and what of it is drawn.
-    kept: Vec<(String, usize)>,
+    kept: Vec<Kept>,
     parked: Vec<Entity>,
 }
 
@@ -55,14 +71,14 @@ fn seen(heading: Vec2, was: (View, bool)) -> (View, bool) {
     }
 }
 
-pub fn label(parent: &mut ChildBuilder, name: &str, y: f32) {
+pub fn label(parent: &mut ChildBuilder, name: &str, y: f32, lift: f32) {
     let wide = (name.chars().count().clamp(2, 16) as f32 * 4.4 + 6.0).max(20.0);
-    parent.spawn((Sprite { color: Color::srgba(0.11, 0.12, 0.15, 0.82), custom_size: Some(Vec2::new(wide, 9.5)), ..default() }, Transform::from_xyz(0.0, y, 0.07)));
+    parent.spawn((Sprite { color: Color::srgba(0.11, 0.12, 0.15, 0.82), custom_size: Some(Vec2::new(wide, 9.5)), ..default() }, Transform::from_xyz(0.0, y, lift)));
     parent.spawn((
         Text2d::new(name.to_string()),
         TextFont { font_size: 15.0, ..default() },
         TextColor(Color::srgb(0.99, 0.96, 0.86)),
-        Transform::from_xyz(0.0, y + 0.2, 0.08).with_scale(Vec3::splat(0.45)),
+        Transform::from_xyz(0.0, y + 0.2, lift + 0.01).with_scale(Vec3::splat(0.45)),
     ));
 }
 
@@ -98,7 +114,7 @@ pub fn sync_cars(
                 .spawn((Transform::from_xyz(at.x, at.y, 2.3), Visibility::Hidden))
                 .with_children(|p| {
                     shell = p.spawn(Sprite::default()).id();
-                    label(p, &u.name, 15.5);
+                    label(p, &u.name, 20.0, crate::render::NAME_LIFT);
                 })
                 .id();
             OnTheRoad { root, shell, name: u.name.clone(), looks: (usize::MAX, View::Side, false), was: at, heading: Vec2::ZERO }
@@ -126,11 +142,11 @@ pub fn sync_cars(
         let going = car.heading.length() > 0.05;
         let jolt = if going { (time.elapsed_secs() * 21.0 + u.id as f32).sin() * 0.22 } else { 0.0 };
         if let Ok(mut tf) = tf_q.get_mut(car.root) {
-            // (Drawn over anybody on foot who's no nearer than it is.)
-            tf.translation = Vec3::new(at.x, at.y, 2.02 + (0.5 - at.y / crate::render::WORLD_SPRITE_H) * 0.5);
+            let foot = (0.5 - (at.y - 2.0) / crate::render::WORLD_SPRITE_H) * worldbox_core::WORLD_H as f32;
+            tf.translation = Vec3::new(at.x, at.y, crate::render::depth(foot + 0.1));
         }
         if let Ok(mut tf) = tf_q.get_mut(car.shell) {
-            tf.translation = Vec3::new(0.0, size.y / 2.0 - FEET + jolt, 0.05);
+            tf.translation = Vec3::new(0.0, size.y / 2.0 - FEET + jolt, 0.0);
         }
         if let Ok(mut v) = vis_q.get_mut(car.root) {
             v.set_if_neq(if indoors || car.looks.0 == usize::MAX { Visibility::Hidden } else { Visibility::Visible });
@@ -144,8 +160,8 @@ pub fn sync_cars(
         stays
     });
 
-    // The bays, in the showroom
-    let kept = if crate::barroom::cars_are_open(&sandbox) { car_lot::in_the_bays(&sandbox.world) } else { Vec::new() };
+    // The bays, in the showroom or a garage
+    let kept = standing(&sandbox);
     if kept == cars.kept {
         return;
     }
@@ -154,15 +170,16 @@ pub fn sync_cars(
     }
     let (w, h) = car_art::size(View::Side, IN_THE_ROOM);
     let k = INTERIOR_ROOM_W / worldbox_core::INTERIOR_W as f32;
-    for ((whose, i), (x, y)) in kept.iter().zip(BAYS) {
+    for (whose, i, (x, y)) in &kept {
         let p = car_art::picture(&STOCK[*i], View::Side, IN_THE_ROOM, false);
         let image = make_rgba_image(&mut images, p.width, p.height, p.pixels);
         // The middle of the bay, in the room; the car stands on the front of it.
         let (mx, bottom) = ((x + BAY.0 / 2.0) * 16.0 * k - INTERIOR_ROOM_W / 2.0, INTERIOR_ROOM_H / 2.0 - (y + BAY.1 - 0.3) * 16.0 * k);
         let tall = h as f32 * k;
         let car = commands
-            .spawn((Sprite { image, custom_size: Some(Vec2::new(w as f32 * k, tall)), ..default() }, Transform::from_xyz(mx, bottom + tall / 2.0, 20.6 + y * 0.004)))
-            .with_children(|p| label(p, whose, -tall / 2.0 + 4.0))
+            // (Nose to the door.)
+            .spawn((Sprite { image, flip_x: whose.is_empty() && *x < 40.0, custom_size: Some(Vec2::new(w as f32 * k, tall)), ..default() }, Transform::from_xyz(mx, bottom + tall / 2.0, crate::buildings::room_depth(y.floor() + 1.0))))
+            .with_children(|p| if !whose.is_empty() { label(p, whose, -tall / 2.0 + 4.0, 0.07) })
             .id();
         cars.parked.push(car);
     }

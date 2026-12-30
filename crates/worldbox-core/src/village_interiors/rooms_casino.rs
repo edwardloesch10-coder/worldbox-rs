@@ -125,20 +125,22 @@ pub(super) fn neon(r: &mut HiResRoom, cx: isize, y: isize, s: &str, col: Rgba) {
 
 /// A chandelier's light on the floor, and the thing itself hanging over it.
 pub(super) fn chandelier(r: &mut HiResRoom, tx: isize, ty: isize) {
-    let (cx, cy) = (tx * 16 + 8, ty * 16);
-    glow(r, cx, cy + 34, 88, 52, [255, 222, 140, 255], 0.28);
-    if !r.render_pixels {
-        return;
-    }
-    r.vline_px(cx, cy - 28, cy - 12, GOLD_DK);
-    for (half, y) in [(22isize, 0isize), (13, -8)] {
-        r.rect_px(cx - half - 1, cy + y - 1, half * 2 + 3, 5, OUT);
-        r.rect_px(cx - half, cy + y, half * 2 + 1, 3, GOLD);
-        for x in (cx - half..=cx + half).step_by(if half > 20 { 11 } else { 13 }) {
-            r.rect_px(x - 1, cy + y - 5, 3, 5, BULB);
-            r.rect_px(x - 1, cy + y + 4, 2, 4, [196, 232, 250, 255]);
+    r.hanging(|r| {
+        let (cx, cy) = (tx * 16 + 8, ty * 16);
+        glow(r, cx, cy + 34, 88, 52, [255, 222, 140, 255], 0.28);
+        if !r.render_pixels {
+            return;
         }
-    }
+        r.vline_px(cx, cy - 28, cy - 12, GOLD_DK);
+        for (half, y) in [(22isize, 0isize), (13, -8)] {
+            r.rect_px(cx - half - 1, cy + y - 1, half * 2 + 3, 5, OUT);
+            r.rect_px(cx - half, cy + y, half * 2 + 1, 3, GOLD);
+            for x in (cx - half..=cx + half).step_by(if half > 20 { 11 } else { 13 }) {
+                r.rect_px(x - 1, cy + y - 5, 3, 5, BULB);
+                r.rect_px(x - 1, cy + y + 4, 2, 4, [196, 232, 250, 255]);
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -598,28 +600,30 @@ pub(super) fn flower_arch(r: &mut HiResRoom, tx: isize, ty: isize) {
 
 /// A swimming pool with a stone lip, lane shadows and light on the water.
 pub(super) fn pool(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, th: isize) {
-    r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
-    if !r.render_pixels {
-        return;
-    }
-    let (x, y, w, h) = (tx * 16, ty * 16, tw * 16, th * 16);
-    r.round_rect_px(x, y, w, h, 18, OUT);
-    r.round_rect_px(x + 2, y + 2, w - 4, h - 4, 17, [236, 228, 212, 255]);
-    r.round_rect_px(x + 8, y + 8, w - 16, h - 16, 14, [22, 104, 150, 255]);
-    r.round_rect_px(x + 10, y + 14, w - 20, h - 24, 12, [64, 186, 220, 255]);
-    for i in 0..(tw * th * 2) as usize {
-        let k = tile_hash(i, 77);
-        let (px, py) = (x + 18 + (k % (w - 48) as usize) as isize, y + 20 + ((k >> 9) % (h - 42) as usize) as isize);
-        r.rect_px(px, py, 10, 2, [150, 230, 246, 255]);
-        r.rect_px(px + 7, py + 2, 8, 2, [120, 216, 238, 255]);
-    }
-    // A rubber ring, gone adrift.
-    let (cx, cy) = ((x + w * 2 / 3) as f32, (y + h / 2) as f32);
-    r.ellipse_px(cx, cy, 15.0, 12.0, OUT);
-    r.ellipse_px(cx, cy, 13.0, 10.0, PINK);
-    r.ellipse_px(cx - 3.0, cy - 4.0, 5.0, 2.0, WHITE);
-    r.ellipse_px(cx, cy, 6.0, 4.5, OUT);
-    r.ellipse_px(cx, cy + 0.5, 4.5, 3.2, [64, 186, 220, 255]);
+    r.lying(|r| {
+        r.mark_tiles(tx, ty, tw, th, CellState::Occupied);
+        if !r.render_pixels {
+            return;
+        }
+        let (x, y, w, h) = (tx * 16, ty * 16, tw * 16, th * 16);
+        r.round_rect_px(x, y, w, h, 18, OUT);
+        r.round_rect_px(x + 2, y + 2, w - 4, h - 4, 17, [236, 228, 212, 255]);
+        r.round_rect_px(x + 8, y + 8, w - 16, h - 16, 14, [22, 104, 150, 255]);
+        r.round_rect_px(x + 10, y + 14, w - 20, h - 24, 12, [64, 186, 220, 255]);
+        for i in 0..(tw * th * 2) as usize {
+            let k = tile_hash(i, 77);
+            let (px, py) = (x + 18 + (k % (w - 48) as usize) as isize, y + 20 + ((k >> 9) % (h - 42) as usize) as isize);
+            r.rect_px(px, py, 10, 2, [150, 230, 246, 255]);
+            r.rect_px(px + 7, py + 2, 8, 2, [120, 216, 238, 255]);
+        }
+        // A rubber ring, gone adrift.
+        let (cx, cy) = ((x + w * 2 / 3) as f32, (y + h / 2) as f32);
+        r.ellipse_px(cx, cy, 15.0, 12.0, OUT);
+        r.ellipse_px(cx, cy, 13.0, 10.0, PINK);
+        r.ellipse_px(cx - 3.0, cy - 4.0, 5.0, 2.0, WHITE);
+        r.ellipse_px(cx, cy, 6.0, 4.5, OUT);
+        r.ellipse_px(cx, cy + 0.5, 4.5, 3.2, [64, 186, 220, 255]);
+    });
 }
 
 pub(super) fn lounger(r: &mut HiResRoom, tx: isize, ty: isize, towel: Rgba) {
@@ -722,7 +726,7 @@ fn pledges(r: &mut HiResRoom, tx: isize, ty: isize, tw: isize, seed: usize) {
 }
 
 /// A safe with a dial, two tiles square.
-fn safe(r: &mut HiResRoom, tx: isize, ty: isize) {
+pub(super) fn safe(r: &mut HiResRoom, tx: isize, ty: isize) {
     r.mark_tiles(tx, ty, 2, 2, CellState::Occupied);
     let (x, y) = (tx * 16, ty * 16 - 6);
     r.round_rect_px(x + 1, y, 30, 38, 3, OUT);

@@ -6,7 +6,9 @@ use crate::agent::{
     resolve_action_target, ActionTarget, AgentAction, AgentActionKind, RoutineBlock,
 };
 use crate::rng::Rng;
-use crate::village::auction::{Due, House, Lot, Plan, Sale};
+use crate::village::auction::{Due, House, Lot, Plan, Sale, Unclaimed};
+use crate::village::storage::{Locker, Storage};
+use crate::village::land::{Holding, Home, Land};
 use crate::world::{
     BlastEffect, BuildingKind, ChatMessage, CustomItem, CustomStructure, Dragon, DragonScale,
     DragonState, InteractionEvent, Inventory, ItemKind, ItemRarity, Kingdom, Race, TileKind,
@@ -16,7 +18,7 @@ use crate::world::{
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
 const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
-const SNAPSHOT_VERSION: u8 = 20;
+const SNAPSHOT_VERSION: u8 = 27;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -220,6 +222,17 @@ impl World {
             w.u8(u.driving);
             // v20: whether they're somebody's own
             w.u8(u.own_mind as u8);
+            // v22: and whose
+            w.str(&u.who);
+            // v26: their pets, and the one that's with them
+            w.u8(u.pets.len() as u8);
+            for p in &u.pets {
+                w.u8(p.breed);
+                w.str(&p.name);
+            }
+            w.u8(u.pet_out);
+            // v27: what they're smoking
+            w.u64(u.smoke_until as u64);
         }
 
         // Dragons
@@ -383,6 +396,9 @@ impl World {
 
         // v20: the Auction House
         write_house(&mut w, &self.auction);
+        w.u8(self.land.here);
+        write_land(&mut w, &self.land);
+        write_storage(&mut w, &self.storage, &self.auction);
 
         let raw = w.into_bytes();
         let compressed = lzss_compress(&raw);
@@ -707,6 +723,15 @@ impl World {
             }
             let (cars, driving) = if ver >= 19 { (r.u16()?, r.u8()?) } else { (0, 0) };
             let own_mind = ver >= 20 && r.u8()? != 0;
+            let who = if ver >= 22 { r.str()? } else { String::new() };
+            let mut pets = Vec::new();
+            if ver >= 26 {
+                for _ in 0..r.u8()? {
+                    pets.push(crate::village::pets::Pet { breed: r.u8()?, name: r.str()? });
+                }
+            }
+            let pet_out = if ver >= 26 { r.u8()? } else { 0 };
+            let smoke_until = if ver >= 27 { r.u64()? as i64 } else { 0 };
 
             units.push(Unit {
                 id,
@@ -742,11 +767,14 @@ impl World {
                 chill_mode,
                 agent_controlled,
                 own_mind,
+                who,
                 custom_items,
                 held_item_id,
                 worn,
                 cars,
                 driving,
+                pets,
+                pet_out,
                 active_anim,
                 emotion,
                 avatar_art,
@@ -757,6 +785,7 @@ impl World {
                 drink_at,
                 out_until,
                 last_drink,
+                smoke_until,
             });
         }
 
@@ -1025,9 +1054,20 @@ impl World {
             Vec::new()
         };
 
-        let auction = if ver >= 20 { read_house(&mut r)? } else { Default::default() };
+        let mut auction = if ver >= 20 { read_house(&mut r, ver >= 21)? } else { Default::default() };
+        let land = if ver >= 21 {
+            let here = r.u8()?;
+            let mut l = read_land(&mut r)?;
+            l.here = here;
+            l
+        } else {
+            Default::default()
+        };
+
+        let storage = if ver >= 24 { read_storage(&mut r, &mut auction)? } else { Default::default() };
 
         let mut world = Self {
+            solid: Default::default(),
             width,
             height,
             seed,
@@ -1057,11 +1097,28 @@ impl World {
             next_kingdom_id,
             next_custom_id,
             auction,
+            land,
+            storage,
             rng: Rng::from_state(rng_state),
         };
         world.sanitize_overlapping_buildings();
         if ver < 20 {
             crate::village::add_auction_house(&mut world);
+        }
+        if ver < 21 {
+            crate::village::add_construction_company(&mut world);
+        }
+        if ver < 23 {
+            crate::village::streets::lay_out_afresh(&mut world);
+        }
+        if ver < 24 {
+            crate::village::add_storage(&mut world);
+        }
+        if ver < 25 {
+            crate::village::hang_new_doors(&mut world);
+        }
+        if ver < 26 {
+            crate::village::add_pet_shop(&mut world);
         }
         Ok((world, sim_speed))
     }
@@ -1918,6 +1975,11 @@ fn read_item(r: &mut BinReader) -> Result<CustomItem, String> {
 }
 
 /// The Auction House: what's up, what it owes and what it's sold.
+/// In front of a lot's number at the Auction House, and of a price there: it's in gems. (There's room
+/// for it there, and anything from before land went for gems reads as being in coins.)
+const IN_GEMS: u16 = 0x8000;
+const PRICE_IN_GEMS: u64 = 1 << 63;
+
 fn write_house(w: &mut BinWriter, h: &House) {
     w.u32(h.next_id);
     w.u64(h.restock_at as u64);
@@ -1932,6 +1994,7 @@ fn write_house(w: &mut BinWriter, h: &House) {
             w.u64(n as u64);
         }
         w.u16(l.bids);
+        w.u16(l.plot.map_or(0, |p| p + 1) | if l.gems { IN_GEMS } else { 0 });
         w.u8(l.plan.len().min(u8::MAX as usize) as u8);
         for p in l.plan.iter().take(u8::MAX as usize) {
             w.u64(p.at as u64);
@@ -1944,7 +2007,10 @@ fn write_house(w: &mut BinWriter, h: &House) {
         w.str(&d.who);
         w.u64(d.coins as u64);
         w.str(&d.note);
-        w.u8(d.item.is_some() as u8);
+        w.u8(d.item.is_some() as u8 | if d.gems > 0 { 2 } else { 0 });
+        if d.gems > 0 {
+            w.u64(d.gems as u64);
+        }
         if let Some(it) = &d.item {
             write_item(w, it);
         }
@@ -1954,44 +2020,151 @@ fn write_house(w: &mut BinWriter, h: &House) {
         for t in [&s.what, &s.seller_name, &s.buyer_name] {
             w.str(t);
         }
-        w.u64(s.price as u64);
+        w.u64(s.price as u64 | if s.gems { PRICE_IN_GEMS } else { 0 });
         w.u64(s.at as u64);
     }
 }
 
-fn read_house(r: &mut BinReader) -> Result<House, String> {
+/// (`deeds`: whether it's from since there was land to auction.)
+fn read_house(r: &mut BinReader, deeds: bool) -> Result<House, String> {
     let mut h = House { next_id: r.u32()?, restock_at: r.u64()? as i64, ..Default::default() };
     for _ in 0..r.u16()? {
         let (id, item) = (r.u32()?, read_item(r)?);
         let (seller, seller_name, bidder, bidder_name) = (r.str()?, r.str()?, r.str()?, r.str()?);
         let (start, top, listed, ends) = (r.u64()? as i64, r.u64()? as i64, r.u64()? as i64, r.u64()? as i64);
         let bids = r.u16()?;
+        let deed = if deeds { r.u16()? } else { 0 };
+        let (plot, gems) = ((deed & !IN_GEMS).checked_sub(1), deed & IN_GEMS != 0);
         let plan = (0..r.u8()?).map(|_| Ok(Plan { at: r.u64()? as i64, who: r.u8()?, limit: r.u64()? as i64 })).collect::<Result<_, String>>()?;
-        h.lots.push(Lot { id, item, seller, seller_name, start, top, bidder, bidder_name, bids, listed, ends, plan });
+        h.lots.push(Lot { id, item, plot, gems, seller, seller_name, start, top, bidder, bidder_name, bids, listed, ends, plan, locker: None });
     }
     for _ in 0..r.u16()? {
         let (who, coins, note) = (r.str()?, r.u64()? as i64, r.str()?);
-        let item = if r.u8()? != 0 { Some(read_item(r)?) } else { None };
-        h.dues.push(Due { who, coins, item, note });
+        let with = r.u8()?;
+        let gems = if with & 2 != 0 { r.u64()? as i64 } else { 0 };
+        let item = if with & 1 != 0 { Some(read_item(r)?) } else { None };
+        h.dues.push(Due { who, coins, gems, item, note });
     }
     for _ in 0..r.u8()? {
         let (what, seller_name, buyer_name) = (r.str()?, r.str()?, r.str()?);
-        h.sales.push(Sale { what, seller_name, buyer_name, price: r.u64()? as i64, at: r.u64()? as i64 });
+        let price = r.u64()?;
+        h.sales.push(Sale { what, seller_name, buyer_name, price: (price & !PRICE_IN_GEMS) as i64, gems: price & PRICE_IN_GEMS != 0, at: r.u64()? as i64 });
     }
     Ok(h)
 }
 
+/// Who owns what land, and what's on it.
+fn write_land(w: &mut BinWriter, l: &Land) {
+    w.u32(l.rev);
+    w.u16(l.held.len() as u16);
+    for h in &l.held {
+        w.u16(h.plot);
+        w.str(&h.owner);
+        w.str(&h.owner_name);
+        // (Whether it's up for auction, whether it's locked, and whether there's anything in the garage.)
+        w.u8(h.up as u8 | (h.locked as u8) << 1 | ((h.garage != 0) as u8) << 2);
+        if h.garage != 0 {
+            w.u16(h.garage);
+        }
+        w.u8(h.home.is_some() as u8);
+        if let Some(b) = &h.home {
+            for n in [b.plan, b.wall, b.roof] {
+                w.u8(n);
+            }
+            w.str(&b.name);
+            w.u64(b.ready as u64);
+        }
+    }
+    w.u16(l.shut.len() as u16);
+    for &p in &l.shut {
+        w.u16(p);
+    }
+}
+
+fn read_land(r: &mut BinReader) -> Result<Land, String> {
+    let mut l = Land::default();
+    l.rev = r.u32()?;
+    for _ in 0..r.u16()? {
+        let (plot, owner, owner_name, how) = (r.u16()?, r.str()?, r.str()?, r.u8()?);
+        let garage = if how & 4 != 0 { r.u16()? } else { 0 };
+        let home = if r.u8()? != 0 { Some(Home { plan: r.u8()?, wall: r.u8()?, roof: r.u8()?, name: r.str()?, ready: r.u64()? as i64 }) } else { None };
+        l.held.push(Holding { plot, owner, owner_name, home, up: how & 1 != 0, locked: how & 2 != 0, garage });
+    }
+    l.shut = (0..r.u16()?).map(|_| r.u16()).collect::<Result<_, _>>()?;
+    Ok(l)
+}
+
+/// The storage lockers, and which of the lots at the Auction House are out of one.
+fn write_storage(w: &mut BinWriter, s: &Storage, house: &House) {
+    w.u64(s.seen as u64);
+    w.u16(s.lockers.len() as u16);
+    for l in &s.lockers {
+        for n in [l.no, l.size, l.told as u8] {
+            w.u8(n);
+        }
+        w.str(&l.who);
+        w.u64(l.until as u64);
+        w.u16(l.things.len() as u16);
+        l.things.iter().for_each(|it| write_item(w, it));
+    }
+    w.u16(s.notes.len() as u16);
+    for (who, text) in &s.notes {
+        w.str(who);
+        w.str(text);
+    }
+    let out: Vec<(u32, &Unclaimed)> = house.lots.iter().filter_map(|l| Some((l.id, l.locker.as_ref()?))).collect();
+    w.u16(out.len() as u16);
+    for (id, u) in out {
+        w.u32(id);
+        w.str(&u.who);
+        w.u64(u.owes as u64);
+        w.u8(u.goes);
+    }
+}
+
+fn read_storage(r: &mut BinReader, house: &mut House) -> Result<Storage, String> {
+    let mut s = Storage { seen: r.u64()? as i64, ..Default::default() };
+    for _ in 0..r.u16()? {
+        let (no, size, told, who, until) = (r.u8()?, r.u8()?, r.u8()? != 0, r.str()?, r.u64()? as i64);
+        let things = (0..r.u16()?).map(|_| read_item(r)).collect::<Result<_, _>>()?;
+        s.lockers.push(Locker { no, who, size, until, told, things });
+    }
+    for _ in 0..r.u16()? {
+        s.notes.push((r.str()?, r.str()?));
+    }
+    for _ in 0..r.u16()? {
+        let (id, from) = (r.u32()?, Unclaimed { who: r.str()?, owes: r.u64()? as i64, goes: r.u8()? });
+        if let Some(l) = house.lots.iter_mut().find(|l| l.id == id) {
+            l.locker = Some(from);
+        }
+    }
+    Ok(s)
+}
+
 impl World {
-    /// Just the Auction House out of a world, to keep apart from the rest of it.
+    /// Just the Auction House, the storage lockers, and who owns what land, out of a world, to keep apart from the rest of it.
     pub fn auction_bytes(&self) -> Vec<u8> {
         let mut w = BinWriter::new();
         write_house(&mut w, &self.auction);
+        write_land(&mut w, &self.land);
+        write_storage(&mut w, &self.storage, &self.auction);
         w.into_bytes()
     }
 
     /// Puts back what [`Self::auction_bytes`] took down.
     pub fn set_auction_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.auction = read_house(&mut BinReader::new(bytes))?;
+        // (One from before there was land for sale has none of that on the end.)
+        let mut r = BinReader::new(bytes);
+        let (mut auction, land) = match read_house(&mut r, true).and_then(|h| Ok((h, read_land(&mut r)?))) {
+            Ok((h, l)) => (h, Some(l)),
+            Err(_) => (read_house(&mut BinReader::new(bytes), false)?, None),
+        };
+        // (Nor one from before there were lockers any of those.)
+        self.storage = if land.is_some() && r.left() > 0 { read_storage(&mut r, &mut auction)? } else { Default::default() };
+        self.auction = auction;
+        if let Some(l) = land {
+            self.land.take_from(&l);
+        }
         Ok(())
     }
 }
@@ -2081,6 +2254,9 @@ struct BinReader<'a> {
 impl<'a> BinReader<'a> {
     fn new(buf: &'a [u8]) -> Self {
         Self { buf, pos: 0 }
+    }
+    fn left(&self) -> usize {
+        self.buf.len() - self.pos
     }
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         if self.pos + n > self.buf.len() {
@@ -2205,6 +2381,8 @@ fn tile_from_u8(v: u8) -> TileKind {
         39 => TileKind::CraterFloor,
         40 => TileKind::Abyss,
         41 => TileKind::Snow,
+        42 => TileKind::Sidewalk,
+        43 => TileKind::Crosswalk,
         v => TileKind::DECOR
             .iter()
             .copied()

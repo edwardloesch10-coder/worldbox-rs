@@ -32,22 +32,24 @@ pub(super) fn ornate_rug(
     let y0 = ty * 16 + 2;
     let w = tw * 16 - 4;
     let h = th * 16 - 4;
-    r.tint_rect_px(x0 + 2, y0 + 2, w, h, [16, 10, 8, 42]);
-    r.rect_px(x0, y0, w, h, outer);
-    r.stroke_rect_px(x0 + 3, y0 + 3, w - 6, h - 6, border);
-    r.rect_px(x0 + 7, y0 + 7, w - 14, h - 14, inner);
-    if w >= 48 && h >= 32 {
-        r.stroke_rect_px(x0 + 11, y0 + 11, w - 22, h - 22, border);
-        // Subtle diamond motif in center
-        let cx = x0 + w / 2;
-        let cy = y0 + h / 2;
-        r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.16).min(24.0), (h as f32 * 0.22).min(18.0), shade(outer, 12));
-        r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.09).min(14.0), (h as f32 * 0.13).min(10.0), border);
-    }
-    for py in (y0 + 2..y0 + h - 2).step_by(4) {
-        r.rect_px(x0 - 3, py, 3, 2, fringe);
-        r.rect_px(x0 + w, py, 3, 2, fringe);
-    }
+    r.lying(|r| {
+        r.tint_rect_px(x0 + 2, y0 + 2, w, h, [16, 10, 8, 42]);
+        r.rect_px(x0, y0, w, h, outer);
+        r.stroke_rect_px(x0 + 3, y0 + 3, w - 6, h - 6, border);
+        r.rect_px(x0 + 7, y0 + 7, w - 14, h - 14, inner);
+        if w >= 48 && h >= 32 {
+            r.stroke_rect_px(x0 + 11, y0 + 11, w - 22, h - 22, border);
+            // Subtle diamond motif in center
+            let cx = x0 + w / 2;
+            let cy = y0 + h / 2;
+            r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.16).min(24.0), (h as f32 * 0.22).min(18.0), shade(outer, 12));
+            r.ellipse_px(cx as f32, cy as f32, (w as f32 * 0.09).min(14.0), (h as f32 * 0.13).min(10.0), border);
+        }
+        for py in (y0 + 2..y0 + h - 2).step_by(4) {
+            r.rect_px(x0 - 3, py, 3, 2, fringe);
+            r.rect_px(x0 + w, py, 3, 2, fringe);
+        }
+    });
 }
 
 pub(super) fn runner_carpet(
@@ -66,8 +68,10 @@ pub(super) fn runner_carpet(
     let y0 = ty * 16 + 2;
     let w = tw * 16 - 4;
     let h = th * 16 - 4;
-    r.rect_px(x0, y0, w, h, main);
-    r.stroke_rect_px(x0 + 2, y0 + 2, w - 4, h - 4, trim);
+    r.lying(|r| {
+        r.rect_px(x0, y0, w, h, main);
+        r.stroke_rect_px(x0 + 2, y0 + 2, w - 4, h - 4, trim);
+    });
 }
 
 // ============================================================================

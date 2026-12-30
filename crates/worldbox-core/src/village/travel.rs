@@ -7,8 +7,9 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 
 use super::ways::{crossing, highway_row, links, Edge, Spot};
+use super::solid::Cell;
 use super::{bar, bank, car_lot, casino, casino_town, coast, crater, deep_woods, gun_shop, logging_town, ski_resort, summer_camp};
-use crate::world::{custom_structure_tile_rect, TileKind, World, WORLD_H, WORLD_W};
+use crate::world::{TileKind, World, WORLD_H, WORLD_W};
 
 /// Is this world open country, where people walk about out of doors? (In town, and on the strip at
 /// Lucky Bend, everybody's kept inside the buildings.)
@@ -147,7 +148,7 @@ pub enum Mark {
 }
 
 /// What people call the things to be found in the areas: (what it's called, the area, what it is).
-const MARKS: [(&[&str], &str, Mark); 48] = [
+const MARKS: [(&[&str], &str, Mark); 61] = [
     (&["nephilim forest", "nephilim woods", "deep woods"], "summit-pass", Mark::All),
     (&["crater", "giant crater"], "dry-gulch", Mark::All),
     (&["logging town", "logging camp", "abandoned logging town", "lumber town"], "walnut-grove", Mark::All),
@@ -160,6 +161,19 @@ const MARKS: [(&[&str], &str, Mark); 48] = [
     (&["bunkhouse no 2", "bunkhouse 2", "bunkhouse two"], "walnut-grove", Mark::Inside("Bunkhouse No. 2")),
     (&["cookhouse"], "walnut-grove", Mark::Inside("Cookhouse")),
     (&["engine shed"], "walnut-grove", Mark::Inside("Engine Shed")),
+    (&["ghost town", "deserted town", "abandoned town", "granite falls town"], "granite-falls", Mark::All),
+    (&["waterfall", "falls", "overlook"], "granite-falls", Mark::At(111, 49)),
+    (&["sheriffs office", "sheriff", "jail"], "granite-falls", Mark::Inside("Sheriff's Office")),
+    (&["falls mercantile", "mercantile"], "granite-falls", Mark::Inside("Falls Mercantile")),
+    (&["bijou cinema", "bijou", "cinema", "movie theater", "picture house"], "granite-falls", Mark::Inside("Bijou Cinema")),
+    (&["silver spoon diner", "silver spoon", "diner"], "granite-falls", Mark::Inside("Silver Spoon Diner")),
+    (&["falls courthouse", "courthouse"], "granite-falls", Mark::Inside("Falls Courthouse")),
+    (&["pine rest motel", "pine rest", "motel"], "granite-falls", Mark::Inside("Pine Rest Motel")),
+    (&["last drop gas", "last drop", "gas station"], "granite-falls", Mark::Inside("Last Drop Gas")),
+    (&["number 9 quarry street", "number 9", "number nine"], "granite-falls", Mark::Inside("Number 9 Quarry Street")),
+    (&["number 12 quarry street", "number 12", "number twelve"], "granite-falls", Mark::Inside("Number 12 Quarry Street")),
+    (&["church of the falls", "falls church"], "granite-falls", Mark::Inside("Church of the Falls")),
+    (&["falls schoolhouse", "schoolhouse"], "granite-falls", Mark::Inside("Falls Schoolhouse")),
     (&["cold crown", "ski resort", "ski slopes", "ski mountain", "slopes"], "deer-creek", Mark::All),
     (&["cold crown lodge", "ski lodge"], "deer-creek", Mark::Inside("Cold Crown Lodge")),
     (&["frosted mug"], "deer-creek", Mark::Inside("Frosted Mug")),
@@ -246,6 +260,8 @@ pub enum Go {
     To(Spot, Mark),
     /// A building in town, by its name.
     InTown(String),
+    /// A house somebody's had built, by its name, and where that is.
+    House(Spot, String),
     /// Out by the road or trail on that side.
     Way(Edge),
     /// Back to town.
@@ -258,34 +274,14 @@ pub enum Go {
     Stop,
 }
 
-/// Where a line typed to a character asks for it to be put, all at once ("teleport to the beach",
-/// "teleport Rowan to the bar"). It's only ever done for the person who plays them, and only when
-/// they say so in so many words.
-pub fn teleport(said: &str) -> Option<String> {
-    let line = format!(" {} ", bar::plain(said));
-    if ["dont", "do not", "never", "stop", "cant", "cannot", "why", "how", "without", "not", "did", "didnt", "no"].iter().any(|w| line.contains(&format!(" {w} "))) {
-        return None;
-    }
-    let rest = [" teleport ", " warp "].iter().find_map(|w| line.split_once(w)).map(|l| l.1.trim().to_string())?;
-    let rest = match rest.split_once("to ").filter(|r| r.0.is_empty() || r.0.ends_with(' ')) {
-        Some((_, to)) => to.to_string(),
-        None => rest,
-    };
-    let mut to = rest.as_str();
-    loop {
-        let was = to.len();
-        for w in ["me", "them", "him", "her", "us", "it", "yourself", "back", "over", "straight", "right", "into", "inside", "in", "to", "the"] {
-            to = to.strip_prefix(&format!("{w} ")).unwrap_or(to);
-        }
-        for w in ["please", "now", "right now", "for me", "again", "instead", "right away"] {
-            to = to.strip_suffix(&format!(" {w}")).unwrap_or(to);
-        }
-        if to.len() == was {
-            break;
-        }
-    }
-    let to = if to == "back" { "home" } else { to };
-    (!to.is_empty() && !["me", "please", "now", "them", "yourself"].contains(&to)).then(|| to.to_string())
+/// Is a line typed to a character asking to be put somewhere all at once ("teleport to the beach",
+/// "fast travel to Frost Hollow")? That's done by clicking the place on the map, and only there:
+/// told anything else, they go on foot or in a car.
+pub fn wants_fast_travel(said: &str) -> bool {
+    let line = format!(" {} ", bar::plain(&said.replace('-', " ")));
+    let has = |w: &&str| line.contains(&format!(" {w} "));
+    let not = ["dont", "do not", "never", "stop", "cant", "cannot", "why", "without", "not", "did", "didnt", "no"];
+    !not.iter().any(has) && ["teleport", "warp", "fast travel"].iter().any(has)
 }
 
 /// Which side a word means.
@@ -416,14 +412,14 @@ pub fn arrived(name: &str, to: Spot, what: &str, car: Option<&str>) -> String {
 pub fn called(to: Spot, mark: Mark) -> String {
     match mark {
         Mark::Inside(b) => the(b),
-        Mark::At(..) => MARKS.iter().find(|m| Some(m.1) == to.slug() && m.2 == mark).map(|m| format!("the {}", m.0[0])).unwrap_or_default(),
+        Mark::At(..) => MARKS.iter().find(|m| Some(m.1) == to.slug() && m.2 == mark).map(|m| format!("the {}", m.0[0])).or_else(|| super::land::sign_at(to, mark)).unwrap_or_default(),
         Mark::All => String::new(),
     }
 }
 
 /// A building's name as it's said in a sentence.
 pub fn the(place: &str) -> String {
-    if place.starts_with("The ") || place.contains("'s ") {
+    if place.starts_with("The ") || place.contains("'s ") || place == super::storage::SHOP || place == super::cafe::SHOP || place == super::pets::SHOP {
         place.to_string()
     } else {
         format!("the {place}")
@@ -436,9 +432,11 @@ fn going(t: TileKind) -> Option<u32> {
         return None;
     }
     Some(match t {
-        TileKind::Path | TileKind::Road => 10,
+        t if t.is_paved() => 10,
         TileKind::Forest => 40,
         TileKind::Hills => 24,
+        // (Round the flower beds, sooner than over them.)
+        TileKind::FlowerBed => 60,
         _ => 15,
     })
 }
@@ -447,7 +445,9 @@ fn going(t: TileKind) -> Option<u32> {
 fn going_by_car(t: TileKind, rough: bool) -> Option<u32> {
     let on_foot = going(t)?;
     Some(match t {
-        TileKind::Path | TileKind::Road => 10,
+        // (Up on the sidewalk only if it has to.)
+        TileKind::Sidewalk => 22,
+        t if t.is_paved() => 10,
         _ if rough => on_foot,
         TileKind::Forest => 160,
         TileKind::Hills => 90,
@@ -474,36 +474,54 @@ impl By {
     }
 }
 
-/// How hard the going is on each tile, with the buildings in the way.
+/// How hard the going is on each tile, with whatever's standing there in the way.
 fn ground(world: &World, by: By) -> Vec<Option<u32>> {
+    let solid = world.solid();
     let mut cost: Vec<Option<u32>> = world
         .tiles
         .iter()
-        .map(|&t| match by {
-            By::Foot => going(t),
-            By::Car { rough } => going_by_car(t, rough),
+        .enumerate()
+        .map(|(i, &t)| {
+            let hard = match by {
+                By::Foot => going(t),
+                By::Car { rough } => going_by_car(t, rough),
+            }?;
+            match solid.cell(i % WORLD_W, i / WORLD_W) {
+                Cell::Open => Some(hard),
+                // (Not round the back of a building if there's another way.)
+                Cell::Behind => Some(hard * 3),
+                Cell::Solid => None,
+            }
         })
         .collect();
-    for s in &world.custom_structures {
-        if let Some((x0, y0, x1, y1)) = custom_structure_tile_rect(s.x, s.y, s.footprint) {
-            for y in y0..=y1 {
-                cost[y * WORLD_W + x0..=y * WORLD_W + x1].fill(None);
+    // A car's wider than a tile: it gives things room if there is any.
+    if let By::Car { .. } = by {
+        for y in 1..WORLD_H - 1 {
+            for x in 1..WORLD_W - 1 {
+                if let Some(c) = cost[y * WORLD_W + x].as_mut() {
+                    if [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)].iter().any(|&(x, y)| solid.on(x, y)) {
+                        *c += 25;
+                    }
+                }
             }
         }
     }
     cost
 }
 
-/// The nearest tile somebody can stand on, out of the water and not in a building.
+/// The nearest tile somebody can stand on: out of the water, and with nothing standing on it already.
 pub fn footing(world: &World, (x, y): (usize, usize)) -> (usize, usize) {
-    let cost = ground(world, By::Foot);
+    let solid = world.solid();
     let far = |i: usize| (i % WORLD_W).abs_diff(x).pow(2) + (i / WORLD_W).abs_diff(y).pow(2);
-    let dry = |i: &usize| cost[*i].is_some() && (2..WORLD_W - 2).contains(&(i % WORLD_W)) && (2..WORLD_H - 2).contains(&(i / WORLD_W));
-    (0..cost.len()).filter(dry).min_by_key(|&i| far(i)).map_or((x, y), |i| (i % WORLD_W, i / WORLD_W))
+    let free = |i: &usize| {
+        let (x, y) = (i % WORLD_W, i / WORLD_W);
+        world.tiles[*i].is_land_walkable() && solid.cell(x, y) == Cell::Open && (2..WORLD_W - 2).contains(&x) && (2..WORLD_H - 2).contains(&y)
+    };
+    (0..world.tiles.len()).filter(free).min_by_key(|&i| far(i)).map_or((x, y), |i| (i % WORLD_W, i / WORLD_W))
 }
 
-/// A way on foot from one tile to another, by the paths where there are any and round water, cliffs
-/// and buildings; if there's no getting there, to the nearest there is to it. The tiles in order,
+/// A way on foot from one tile to another, by the paths where there are any and round water, cliffs,
+/// buildings, trees and anything else that's in the way; if there's no getting there, to the nearest there is to it. The tiles in order,
 /// without the first.
 pub fn path(world: &World, from: (usize, usize), to: (usize, usize)) -> Vec<(usize, usize)> {
     path_by(world, from, to, By::Foot)
@@ -708,7 +726,7 @@ mod tests {
     /// first: they aren't put in it, and nothing's changed hands.
     #[test]
     fn nothing_is_done_in_a_shop_till_they_are_in_it() {
-        use super::super::{auction, grocer};
+        use super::super::{auction, grocer, storage};
         let now = 1_700_000_000;
         let mut world = World::generate_for_world_id("norcal-town", 7);
         let id = world.spawn_unit(crate::Race::Human, 120.0, 76.0, crate::Traits(0)).unwrap();
@@ -733,35 +751,35 @@ mod tests {
             (bar::BAR, bar::sit(&mut world, id, None, now).unwrap_err()),
             (bank::BANK, bank::open(&mut world, id, &mut acct, now).unwrap_err()),
             (auction::SHOP, auction::list(&mut world, id, "me", "Trail Knife", 1, 5, 600, now).unwrap_err()),
+            (storage::SHOP, storage::rent(&mut world, id, "me", 0, 500, now).unwrap_err()),
         ];
         for (shop, why) in whys {
             assert_eq!(wanted_at(&why), Some(shop), "{why}");
         }
         if !lot.is_empty() {
-            assert_eq!(wanted_at(&auction::bid(&mut world, id, "me", &lot, None, 100_000, now).unwrap_err()), Some(auction::SHOP));
+            assert_eq!(wanted_at(&auction::bid(&mut world, id, "me", &lot, None, (100_000, 0), now).unwrap_err()), Some(auction::SHOP));
         }
         assert_eq!(format!("{:?}", world.units[ui]), before);
         assert_eq!(world.auction, lots);
+        assert!(world.storage.lockers.is_empty());
         assert_eq!(acct, bank::Account::default());
     }
 
     #[test]
-    fn only_saying_so_teleports_anybody() {
+    fn asking_for_fast_travel_is_heard_for_what_it_is() {
         for (said, want) in [
-            ("teleport to the beach", Some("beach")),
-            ("Teleport Rowan to the Gun Shop please", Some("gun shop")),
-            ("can you teleport me to Frost Hollow now?", Some("frost hollow")),
-            ("teleport home", Some("home")),
-            ("teleport back", Some("home")),
-            ("teleport into the bank", Some("bank")),
-            ("warp to the lighthouse", Some("lighthouse")),
-            ("don't teleport to the beach", None),
-            ("can you teleport?", None),
-            ("why did you teleport to the bar", None),
-            ("go to the beach", None),
-            ("walk to the bar without teleporting", None),
+            ("teleport to the beach", true),
+            ("Teleport Rowan to the Gun Shop please", true),
+            ("fast travel to Frost Hollow", true),
+            ("fast-travel home", true),
+            ("warp to the lighthouse", true),
+            ("don't teleport to the beach", false),
+            ("why did you teleport to the bar", false),
+            ("go to the beach", false),
+            ("travel to the beach, fast", false),
+            ("walk to the bar without teleporting", false),
         ] {
-            assert_eq!(teleport(said).as_deref(), want, "{said}");
+            assert_eq!(wants_fast_travel(said), want, "{said}");
         }
         assert_eq!(hear("stop walking", Spot::TOWN, &[]), Some(Go::Stop));
         assert_eq!(hear("Stay here please", Spot::TOWN, &[]), Some(Go::Stop));
