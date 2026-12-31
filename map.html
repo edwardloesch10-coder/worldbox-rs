@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>window.__wbServerFree = true;</script>
+<head>
+  <script>window.__wbServerFree = true;</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Map</title>
@@ -319,6 +320,8 @@
               say(oneWay);
               return;
             }
+            // (Playing as somebody, only where they are can be looked at.)
+            if (id !== here && !(mine && mine.world === id) && host && typeof host.__wbStayTogether === "function" && host.__wbStayTogether(isTown ? "town" : spot.name)) return;
             if (!isTown) localStorage.setItem(`wb_way_home:${id}`, town);
             if (host && typeof host.__wbGoToWorld === "function") {
               host.__wbGoToWorld(id, isTown ? town : `${spot.name} (${town})`);

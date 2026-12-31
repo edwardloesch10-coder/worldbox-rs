@@ -1326,7 +1326,7 @@
     </div>`;
 
   function starterPrompt(c) {
-    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to go somewhere, use TRAVEL_TO (anywhere on the map; the travel tool lists it all), and SHOW_MAP if I ask to see the map; SIT sits you on any seat there is (params.seat, like sofa or bench) and STAND_UP gets you up; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. The Gun Shop works the same way: SHOW_GUN_SHOP puts Harry's price board on my screen, BUY_GEAR buys a weapon or armour, EQUIP holds or wears it, UNEQUIP puts it away and SELL_GEAR sells it back to Harry. And the Car Dealership: SHOW_CARS puts Dave's price board on my screen, BUY_CAR buys one (it's kept there), DRIVE takes one of yours anywhere on the map (params.target_poi), PARK_CAR takes it back (or into the garage of your house, with params.house) and SELL_CAR sells it. At the General Store, SHOW_GROCERIES puts Gwen's price list on my screen, BUY_GROCERIES buys food (it goes in your inventory) and EAT eats some; it has cigarettes too, and SMOKE lights one you have (only if I ask). At The Muddy Paw, SHOW_PETS puts Kit's price board on my screen, BUY_PET buys a pet with gems (params.pet, and params.name if I say what to call it) and it follows you about; BRING_PET, SEND_PET_HOME, NAME_PET and PET_THE_PET are for the ones you have. SEE_NURSE goes to Nurse Jojo at Mercy Hospital, only when I ask (params.what: chat, check for a check-up, treat to be patched up or sobered up for a few coins, or rest); tell me exactly what Jojo says, sass and all. If I ask you to change your skin, look, outfit, hair or clothes, use CHANGE_SKIN with params.look in plain words (like "a pirate with pink hair"; "normal" changes back), or draw it yourself in params.art. Redwood Coffee is the same: SHOW_CAFE_MENU puts Linda's menu on my screen, and BUY_AT_CAFE buys coffee, cakes or lunch there. At the Auction House, SHOW_AUCTION puts the board on my screen, AUCTION_ITEM puts something of yours up (params.item, starting_bid and duration, like "2 hours"), BID bids and CANCEL_AUCTION takes something down; the house keeps 15% of every sale. At the Construction Company, SHOW_LAND puts Walt's board on my screen, BUY_LAND buys a lot of open ground for gems (params.lot, like "Lot 2, Oak Savanna"), BUILD_HOUSE has a house built on it, for gems too (params.plan, walls, roof and name), GO_TO_MY_HOUSE takes you there, and AUCTION_ITEM with params.land instead of params.item auctions it. Everything is auctioned for what it was bought with: land and houses for gems, everything else for coins. LOCK_HOUSE keeps everybody else out of your house and UNLOCK_HOUSE lets them in again. A house has a safe and a chest: PUT_IN_SAFE and TAKE_FROM_SAFE (params.amount, params.currency), STORE_ITEM and TAKE_ITEM (params.item), USE_FURNITURE (params.item, like bed or stove), and SHOW_HOME puts it all on my screen. Where you walk or drive, indoors and out, is for you to decide: nothing in the game picks for you, and you stay put until you say. Going anywhere takes the time it takes to walk or drive there, and so does buying something from across town: you go there first, and wait_for_messages tells you when you've arrived. STOP stops you on the way. You can't teleport; only I can do that. At Pioneer Bank, SHOW_BANK puts its board on my screen, and DEPOSIT, WITHDRAW, TAKE_LOAN and REPAY_LOAN (with params.amount) move coins; only borrow if I say to. Keep calling respond until I tell you to stop. Keep replies short.`;
+    return `You control my character "${c.name}" in WorldBox (character_id ${c.id}). Using the WorldBox MCP tools: call wait_for_messages to hear me. For each message I send, call respond ONCE: it does the action (action_type + params), sends me your reply and then waits for my next message, all in one step, so you can answer fast. If I ask for the bar's menu, use SHOW_MENU, which puts it up on my screen; if I ask you to go somewhere, use TRAVEL_TO (anywhere on the map; the travel tool lists it all), and SHOW_MAP if I ask to see the map; when I want you to speak to somebody, use TALK_TO (params.target_poi) and put what you say in params.message, or SAY to say it to the whole room, because your reply only comes to me and nobody in the game hears it; SIT sits you on any seat there is (params.seat, like sofa or bench) and STAND_UP gets you up; if I ask you to buy a drink, use BUY_DRINK (it goes in your inventory); if I ask you to drink one, use DRINK, or ORDER_DRINK if you aren't carrying any. The Gun Shop works the same way: SHOW_GUN_SHOP puts Harry's price board on my screen, BUY_GEAR buys a weapon or armour, EQUIP holds or wears it, UNEQUIP puts it away and SELL_GEAR sells it back to Harry. And the Car Dealership: SHOW_CARS puts Dave's price board on my screen, BUY_CAR buys one (it's kept there), DRIVE takes one of yours anywhere on the map (params.target_poi), PARK_CAR takes it back (or into the garage of your house, with params.house) and SELL_CAR sells it. At the General Store, SHOW_GROCERIES puts Gwen's price list on my screen, BUY_GROCERIES buys food (it goes in your inventory) and EAT eats some; it has cigarettes too, and SMOKE lights one you have (only if I ask). At The Muddy Paw, SHOW_PETS puts Kit's price board on my screen, BUY_PET buys a pet with gems (params.pet, and params.name if I say what to call it) and it follows you about; BRING_PET, SEND_PET_HOME, NAME_PET and PET_THE_PET are for the ones you have. You don't know anybody in town until you have met them: people_you_know says who you know, and everybody else is a stranger, so call them by what they look like. TALK_TO has a word with somebody (params.target_poi: a name, or what they do, or left out for whoever is nearest), and what you find out goes in your journal, which SHOW_JOURNAL opens on my screen; if I ask you to greet everybody in town, TALK_TO with params.target_poi "everybody" goes to the next one you haven't met. Other players' characters can be friends: ADD_FRIEND, ACCEPT_FRIEND, DECLINE_FRIEND and REMOVE_FRIEND (params.name), only when I say so, and SHOW_FRIENDS opens the friends page on my screen. SEE_NURSE goes to the nurse at Mercy Hospital, only when I ask (params.what: chat, check for a check-up, treat to be patched up or sobered up for a few coins, or rest); tell me exactly what the nurse says, sass and all. If I ask you to change your skin, look, outfit, hair or clothes, use CHANGE_SKIN with params.look in plain words (like "a pirate with pink hair"), or draw it yourself in params.art. You can only change once, ever, with no changing back, so check I know that and tell me first. Redwood Coffee is the same: SHOW_CAFE_MENU puts Linda's menu on my screen, and BUY_AT_CAFE buys coffee, cakes or lunch there. At the Auction House, SHOW_AUCTION puts the board on my screen, AUCTION_ITEM puts something of yours up (params.item, starting_bid and duration, like "2 hours"), BID bids and CANCEL_AUCTION takes something down; the house keeps 15% of every sale. At the Construction Company, SHOW_LAND puts Walt's board on my screen, BUY_LAND buys a lot of open ground for gems (params.lot, like "Lot 2, Oak Savanna"), BUILD_HOUSE has a house built on it, for gems too (params.plan, walls, roof and name), GO_TO_MY_HOUSE takes you there, and AUCTION_ITEM with params.land instead of params.item auctions it. Everything is auctioned for what it was bought with: land and houses for gems, everything else for coins. LOCK_HOUSE keeps everybody else out of your house and UNLOCK_HOUSE lets them in again. A house has a safe and a chest: PUT_IN_SAFE and TAKE_FROM_SAFE (params.amount, params.currency), STORE_ITEM and TAKE_ITEM (params.item), USE_FURNITURE (params.item, like bed or stove), and SHOW_HOME puts it all on my screen. Where you walk or drive, indoors and out, is for you to decide: nothing in the game picks for you, and you stay put until you say. Going anywhere takes the time it takes to walk or drive there, and so does buying something from across town: you go there first, and wait_for_messages tells you when you've arrived. STOP stops you on the way. You can't teleport; only I can do that. At Pioneer Bank, SHOW_BANK puts its board on my screen, and DEPOSIT, WITHDRAW, TAKE_LOAN and REPAY_LOAN (with params.amount) move coins; only borrow if I say to. Keep calling respond until I tell you to stop. Keep replies short.`;
   }
   function connectHtml(token, c) {
     if (STANDALONE) {
@@ -1792,7 +1792,10 @@
       landAsked(id, data.land_asked);
       homeAsked(id, data.home_asked);
       storageAsked(id, data.storage_asked);
+      musicAsked(id, data.music_asked);
       petsAsked(id, data.pets_asked);
+      journalAsked(id, data.journal_asked);
+      friendsAsked(id, data.friends_asked);
       bankAsked(id, data.bank_asked);
       casinoAsked(id, data.casino_asked);
       mapAsked(id, data.map_asked);
@@ -1822,7 +1825,7 @@
     if (wrap.dataset.k !== noteKey) {
       wrap.dataset.k = noteKey;
       wrap.innerHTML = wantNote ? `
-        <div class="t-note">Your AI isn't listening, but plenty works right away: "talk to Larry", "go to Frost Hollow", "change your skin to a cowboy", "buy a car". Anything else waits here for it.
+        <div class="t-note">Your AI isn't listening, but plenty works right away: click a building to go in or the ground to walk there, or say "talk to the bartender", "go to Frost Hollow", "change your skin to a cowboy", "buy a car". Anything else waits here for it.
           <div>${talkShowConnect
             ? connectHtml(talkToken(), talkChar) + `<button class="at-btn-sec" id="t-hide">Hide</button>`
             : `<button class="at-btn-sec" id="t-how">How to connect it</button>`}</div>
@@ -1847,7 +1850,7 @@
     const toNewest = !!log.querySelector(".t-empty") || log.dataset.spoke !== spoke || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     log.dataset.spoke = spoke;
     if (!msgs.length) {
-      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "go to the lighthouse", "head north", "show me the map", "sit on a bench", "show me the cars", "drive to the beach", "show me the pets", "buy a fox called Maple", "go chop some wood", "have a Quarry Stout", "show me the bar menu", "buy a hunting vest", "show me the guns", "buy three apples", "eat something", "buy cigarettes", "smoke one", "what's up for auction?", "auction your vest for 2 hours starting at 30 coins", "show me the land for sale", "build a log cabin", "go to my house", "rent a small locker", "put 20 coins in the bank", "take out a loan", "change your skin to a pirate", "dye your hair pink", "talk to Nurse Jojo", "get patched up", "go to the casino", "play the slots with 5 coins"...</div>`;
+      log.innerHTML = `<div class="t-empty">Tell ${escapeHtml(talkChar.name)} what to do: "walk to the coffee shop", "go to the lighthouse", "head north", "show me the map", "sit on a bench", "show me the cars", "drive to the beach", "show me the pets", "buy a fox called Maple", "go chop some wood", "have a Quarry Stout", "show me the bar menu", "buy a hunting vest", "show me the guns", "buy three apples", "eat something", "buy cigarettes", "smoke one", "what's up for auction?", "auction your vest for 2 hours starting at 30 coins", "show me the land for sale", "build a log cabin", "go to my house", "rent a small locker", "put 20 coins in the bank", "take out a loan", "change your skin to a pirate", "dye your hair pink", "talk to the nurse", "say hello to somebody", "who have you met?", "get patched up", "go to the casino", "play the slots with 5 coins"...</div>`;
       return;
     }
     log.innerHTML = msgs.map((m) => {
@@ -1878,6 +1881,8 @@
       const got = await res.json();
       // (Up already by the time their AI gets round to putting it up.)
       if (got.show_map) { mapTypedAt = Date.now(); openNotebook("map"); }
+      if (got.show_journal) { journalTypedAt = Date.now(); if (active && active.id === who.id) openNotebook("journal"); }
+      if (got.show_friends) { friendsTypedAt = Date.now(); if (active && active.id === who.id) openNotebook("friends"); }
       if (got.show_menu) { menuTypedAt = Date.now(); openBarMenu(); }
       if (got.show_shop) { gunsTypedAt = Date.now(); openGunShop(); }
       if (got.show_cars) { carsTypedAt = Date.now(); openCars(); }
@@ -1886,6 +1891,7 @@
       if (got.show_land) { landTypedAt = Date.now(); openLand(got.show_land); }
       if (typeof got.show_home === "string") { homeTypedAt = Date.now(); openHome(got.show_home); }
       if (got.show_pets) { petsTypedAt = Date.now(); openPets(); }
+      if (got.show_music) { musicTypedAt = Date.now(); openMusic(typeof got.show_music === "string" ? got.show_music : ""); }
       if (got.show_storage) { storageTypedAt = Date.now(); openStorage(); }
       if (got.show_bank) { bankTypedAt = Date.now(); openBank(); }
       if (typeof got.show_casino === "string") { casinoTypedAt = Date.now(); openCasino(got.show_casino || undefined); }
@@ -2035,45 +2041,45 @@
     #pc-menu .m-foot.no { color: #f2a79a; font-size: 0.92rem; }
     #pc-notebook .wb-own + .wb-own { margin-top: 8px; }
     /* Harry's price board: everything he sells, hung on a slatted wall like the one behind him. */
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(12,8,6,0.55); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets).open { display: flex; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-board { position: relative; width: min(860px, 100%); max-height: calc(100dvh - 28px); display: flex; flex-direction: column; box-sizing: border-box; color: #f6ead2;
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; padding: 14px; background: rgba(12,8,6,0.55); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music).open { display: flex; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-board { position: relative; width: min(860px, 100%); max-height: calc(100dvh - 28px); display: flex; flex-direction: column; box-sizing: border-box; color: #f6ead2;
       background: repeating-linear-gradient(180deg, #6b4427 0 30px, #4b2d18 30px 33px, #7a5030 33px 34px); border: 12px solid #3a2213; border-radius: 6px;
       box-shadow: 0 0 0 3px #1d100a, inset 0 0 30px rgba(0,0,0,0.5), 0 18px 50px rgba(0,0,0,0.55); font: 0.86rem/1.35 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head { flex: none; margin: 10px 52px 6px; padding: 8px 14px; text-align: center; background: #8f2a1f; border: 3px solid #e9c26b; border-radius: 4px; box-shadow: 0 3px 0 rgba(0,0,0,0.4); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head b { display: block; font: 800 1.3rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.06em; color: #ffe2a0; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head span { font-size: 0.84rem; color: #ffeccc; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-close { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; background: none; border: 0; color: #f6ead2; font-size: 1.6rem; line-height: 1; cursor: pointer; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-list { min-height: 0; overflow-y: auto; padding: 4px 16px 10px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) h3 { margin: 10px 0 6px; font: 800 0.95rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.04em; color: #ffd98a; text-shadow: 0 1px 0 #1d100a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-item { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; width: 100%; padding: 7px 9px; font: inherit; color: inherit; text-align: left;
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-head { flex: none; margin: 10px 52px 6px; padding: 8px 14px; text-align: center; background: #8f2a1f; border: 3px solid #e9c26b; border-radius: 4px; box-shadow: 0 3px 0 rgba(0,0,0,0.4); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-head b { display: block; font: 800 1.3rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.06em; color: #ffe2a0; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-head span { font-size: 0.84rem; color: #ffeccc; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-close { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; background: none; border: 0; color: #f6ead2; font-size: 1.6rem; line-height: 1; cursor: pointer; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-list { min-height: 0; overflow-y: auto; padding: 4px 16px 10px; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) h3 { margin: 10px 0 6px; font: 800 0.95rem Rockwell, "Rockwell Nova", "Roboto Slab", Georgia, serif; letter-spacing: 0.04em; color: #ffd98a; text-shadow: 0 1px 0 #1d100a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-item { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; width: 100%; padding: 7px 9px; font: inherit; color: inherit; text-align: left;
       background: rgba(28,16,9,0.78); border: 1px solid #1d100a; border-left: 4px solid var(--rar, #409cff); border-radius: 5px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item { cursor: pointer; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item:hover { background: rgba(58,34,18,0.92); border-color: #e9c26b; border-left-color: var(--rar, #409cff); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button:focus-visible { outline: 2px solid #ffd98a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item[aria-disabled="true"] { cursor: default; background: rgba(28,16,9,0.6); border-color: #1d100a; border-left-color: var(--rar, #409cff); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) button.g-item[aria-disabled="true"] > * { opacity: 0.5; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-item.got { background: rgba(40,58,34,0.88); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-item img { flex: none; width: 48px; height: 48px; image-rendering: pixelated; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what { flex: 1; min-width: 0; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what b { display: block; line-height: 1.2; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what span { display: block; font-size: 0.76rem; color: #d9c6a4; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-what .rl { color: var(--rar, #409cff); font-weight: 700; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-price { flex: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 800; color: #ffd98a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use { flex: none; padding: 7px 10px; font: 700 0.78rem Inter, sans-serif; color: #1f2a16; background: #cfe3a6; border: 1px solid #1d100a; border-radius: 5px; cursor: pointer; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use.on { color: #f6ead2; background: #4b5f3a; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use[aria-disabled="true"] { opacity: 0.5; cursor: default; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-does { flex: none; display: flex; flex-direction: column; gap: 5px; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-does .g-use { width: 100%; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-sell { display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: #2b1a08; background: #f0c869; white-space: nowrap; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-sell.sure { color: #fff3dc; background: #a8321f; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-board.busy button { cursor: progress; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-foot { flex: none; min-height: 2.6em; margin: 0 16px; padding: 8px 0 10px; text-align: center; border-top: 2px solid rgba(29,16,10,0.7); }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-foot.ok { color: #ffd98a; font-size: 0.94rem; }
-    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-foot.no { color: #ffb7a8; font-size: 0.94rem; }
-    @media (max-width: 820px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 560px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-grid { grid-template-columns: 1fr; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-board { border-width: 8px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-use { padding: 11px 14px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head { margin: 8px 46px 4px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets) .g-head b { font-size: 1.05rem; } }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) button.g-item { cursor: pointer; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) button.g-item:hover { background: rgba(58,34,18,0.92); border-color: #e9c26b; border-left-color: var(--rar, #409cff); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) button:focus-visible { outline: 2px solid #ffd98a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) button.g-item[aria-disabled="true"] { cursor: default; background: rgba(28,16,9,0.6); border-color: #1d100a; border-left-color: var(--rar, #409cff); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) button.g-item[aria-disabled="true"] > * { opacity: 0.5; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-item.got { background: rgba(40,58,34,0.88); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-item img { flex: none; width: 48px; height: 48px; image-rendering: pixelated; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-what { flex: 1; min-width: 0; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-what b { display: block; line-height: 1.2; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-what span { display: block; font-size: 0.76rem; color: #d9c6a4; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-what .rl { color: var(--rar, #409cff); font-weight: 700; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-price { flex: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 800; color: #ffd98a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-use { flex: none; padding: 7px 10px; font: 700 0.78rem Inter, sans-serif; color: #1f2a16; background: #cfe3a6; border: 1px solid #1d100a; border-radius: 5px; cursor: pointer; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-use.on { color: #f6ead2; background: #4b5f3a; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-use[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-does { flex: none; display: flex; flex-direction: column; gap: 5px; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-does .g-use { width: 100%; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-sell { display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: #2b1a08; background: #f0c869; white-space: nowrap; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-sell.sure { color: #fff3dc; background: #a8321f; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-board.busy button { cursor: progress; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-foot { flex: none; min-height: 2.6em; margin: 0 16px; padding: 8px 0 10px; text-align: center; border-top: 2px solid rgba(29,16,10,0.7); }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-foot.ok { color: #ffd98a; font-size: 0.94rem; }
+    :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-foot.no { color: #ffb7a8; font-size: 0.94rem; }
+    @media (max-width: 820px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-grid { grid-template-columns: 1fr; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-board { border-width: 8px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-use { padding: 11px 14px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-head { margin: 8px 46px 4px; } :is(#pc-guns, #pc-cars, #pc-grocer, #pc-auction, #pc-land, #pc-home, #pc-storage, #pc-pets, #pc-music) .g-head b { font-size: 1.05rem; } }
     /* Dave's: the same board on fresh asphalt, with a yellow line round it. */
     #pc-cars .g-board { background: repeating-linear-gradient(180deg, #3b4048 0 58px, #363b43 58px 60px); border-color: #20242a; box-shadow: 0 0 0 3px #14171b, inset 0 0 0 3px #f2c33c, inset 0 0 40px rgba(0,0,0,0.45), 0 18px 50px rgba(0,0,0,0.55); }
     #pc-cars .g-head { background: #1f6f8f; border-color: #f2c33c; }
@@ -2216,11 +2222,44 @@
     #pc-home input { box-sizing: border-box; width: 100%; min-height: 40px; padding: 5px 10px; font: 600 1rem Inter, sans-serif; color: #17202a; background: #f7fafc; border: 1px solid #22282e; border-radius: 5px; }
     #pc-home .h-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
     #pc-home .h-btns .g-use { min-height: 38px; }
+    #pc-home .h-where { align-items: center; margin: 0 0 8px; }
+    #pc-home .h-where span { font-size: 0.84rem; color: #f0dfc2; }
     #pc-home .h-door { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 12px; background: rgba(0, 0, 0, .22); border-left: 5px solid #7fb069; border-radius: 6px; }
     #pc-home .h-door.shut { border-left-color: #e0b567; }
     #pc-home .h-door b { margin-right: 6px; }
     #pc-home .h-do { min-height: 48px; border-left-color: #e0b567; }
     /* Lou's: roll-up doors, teal and orange. */
+    /* The songs and the keys. */
+    #pc-music .g-board { background: repeating-linear-gradient(90deg, #6f2f22 0 64px, #67291d 64px 66px); border-color: #3a1a10; width: min(760px, 100%); }
+    #pc-music .g-head { background: #24402f; border-color: #e0b567; }
+    #pc-music .l-chips { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 2px 16px 4px; }
+    #pc-music .l-chips:empty { display: none; }
+    #pc-music .l-chips button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 11px; font: 700 0.82rem Inter, sans-serif; color: #f6ead2; background: rgba(29,12,8,0.6); border: 1px solid #b98a4a; border-radius: 6px; cursor: pointer; }
+    #pc-music .l-chips button[aria-pressed="true"] { color: #2b1a08; background: #ffd98a; border-color: #ffd98a; }
+    #pc-music .l-chips img { width: 24px; height: 24px; image-rendering: pixelated; }
+    #pc-music .mu-songs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+    #pc-music .g-item { min-height: 38px; padding: 5px 10px; background: rgba(29,12,8,0.7); border-left-color: #e0b567; }
+    #pc-music .g-item[aria-pressed="true"] { background: rgba(48,74,44,0.95); border-color: #e0b567; }
+    #pc-music .l-note { margin: 10px 2px; color: #f0dfc2; }
+    #pc-music .l-go { min-height: 40px; padding: 8px 18px; font: 800 0.95rem Inter, sans-serif; color: #2b1a08; background: #f0c869; border: 1px solid #1d100a; border-radius: 6px; cursor: pointer; }
+    #pc-music #mu-keys { flex: none; display: flex; align-items: stretch; gap: 6px; margin: 6px 16px 4px; }
+    #pc-music #mu-keys:empty { display: none; }
+    #pc-music #mu-keys .g-use { flex: none; width: 46px; padding: 4px 2px; font-size: 1.5rem; line-height: 1; }
+    #pc-music #mu-keys .g-use small { display: block; margin-top: 4px; font-size: 0.62rem; }
+    #pc-music #mu-keys .mu-board { position: relative; flex: 1; height: clamp(110px, 24vh, 176px); padding: 0; background: #1d100a; border: 4px solid #1d100a; border-radius: 5px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    #pc-music #mu-keys .mu-k { position: absolute; top: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; cursor: pointer; }
+    #pc-music #mu-keys .mu-k.white { height: 100%; padding-bottom: 7px; color: #5a4028; background: linear-gradient(180deg, #efe2c4, #fff8e6 30%); border: 1px solid #3a2213; border-radius: 0 0 5px 5px; }
+    #pc-music #mu-keys .mu-k.black { height: 60%; padding-bottom: 6px; color: #f0dfc2; background: linear-gradient(180deg, #17100c, #3a2a20); border: 1px solid #000; border-radius: 0 0 4px 4px; z-index: 1; }
+    #pc-music #mu-keys .mu-k.white.down { background: #ffd98a; }
+    #pc-music #mu-keys .mu-k.black.down { background: #b06f28; }
+    #pc-music #mu-keys .mu-k i { font: 800 0.86rem Inter, sans-serif; }
+    #pc-music #mu-keys .mu-k b { font: 600 0.62rem Inter, sans-serif; opacity: 0.75; }
+    #pc-music [hidden] { display: none; }
+    #pc-music .mu-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; margin: 4px 16px 6px; font-size: 0.84rem; color: #f0dfc2; }
+    #pc-music .mu-foot label { display: flex; align-items: center; gap: 8px; }
+    #pc-music .mu-foot input { width: 130px; accent-color: #f0c869; }
+    @media (pointer: coarse) { #pc-music #mu-keys .mu-k i { display: none; } }
+    @media (max-width: 560px) { #pc-music .mu-songs { grid-template-columns: 1fr 1fr; } #pc-music #mu-keys { margin: 6px 6px 4px; } #pc-music #mu-keys .g-use { width: 38px; } }
     #pc-storage .g-board { background: repeating-linear-gradient(0deg, #245450 0 22px, #1e4845 22px 24px); border-color: #6b4a28; box-shadow: 0 0 0 3px #14211f, inset 0 0 0 2px #f0a04b, 0 18px 50px rgba(0,0,0,0.55); }
     #pc-storage .g-head { background: #b85618; border-color: #ffd98a; }
     #pc-storage .g-head span { color: #fff1d8; }
@@ -2449,14 +2488,46 @@
       background-image: linear-gradient(90deg, transparent 46px, #e0867c 46px, #e0867c 48px, transparent 48px),
         repeating-linear-gradient(#f6efd9 0, #f6efd9 27px, #c8d4e6 27px, #c8d4e6 28px);
       font-family: "Segoe Print", "Bradley Hand", "Marker Felt", Inter, sans-serif; }
-    #pc-notebook .tabs { position: absolute; right: -40px; top: 34px; display: flex; flex-direction: column; gap: 6px; z-index: 1; }
-    #pc-notebook .tab { width: 44px; height: 84px; border: 0; border-radius: 0 8px 8px 0; cursor: pointer; writing-mode: vertical-rl;
+    #pc-notebook .tabs { position: absolute; right: -40px; top: 34px; bottom: 20px; display: flex; flex-direction: column; gap: 6px; z-index: 1; }
+    #pc-notebook .tab { width: 44px; flex: 0 1 84px; min-height: 0; border: 0; border-radius: 0 8px 8px 0; cursor: pointer; writing-mode: vertical-rl;
       font: 700 0.74rem Inter, sans-serif; color: #2b2a26; padding: 0; box-shadow: 2px 2px 0 rgba(0,0,0,0.25); opacity: 0.82; }
     #pc-notebook .tab.on { opacity: 1; transform: translateX(4px); }
     #pc-notebook .tab[data-tab=inventory] { background: #f2c94c; }
     #pc-notebook .tab[data-tab=stats] { background: #8fd18a; }
     #pc-notebook .tab[data-tab=quests] { background: #8cc2f0; }
     #pc-notebook .tab[data-tab=map] { background: #e8a0c8; }
+    #pc-notebook .tab[data-tab=journal] { background: #e9a66b; }
+    #pc-notebook .met { display: flex; gap: 14px; margin-top: 28px; }
+    #pc-notebook .met .face { flex: 0 0 auto; align-self: flex-start; width: 62px; height: 74px; box-sizing: border-box; padding: 4px 4px 12px; background: #fffdf5; border: 1px solid #d8cdb0;
+      box-shadow: 1px 2px 4px rgba(60,40,10,0.35); transform: rotate(-2.5deg); }
+    #pc-notebook .met:nth-of-type(even) .face { transform: rotate(2deg); }
+    #pc-notebook .met .face span { display: block; width: 100%; height: 100%; overflow: hidden; background: #b9d3c0; }
+    #pc-notebook .met .face img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: center bottom; image-rendering: pixelated; }
+    #pc-notebook .met .who { flex: 1; min-width: 0; }
+    #pc-notebook .met .nm { font-weight: 700; font-size: 1.08rem; color: #3a3326; }
+    #pc-notebook .met .at { font-size: 0.82rem; color: #8a6a3c; margin-left: 8px; font-weight: 400; }
+    #pc-notebook .met ul { margin: 0; padding: 0; list-style: none; }
+    #pc-notebook .met li { padding-left: 10px; text-indent: -10px; }
+    #pc-notebook .met li::before { content: "- "; color: #b5553f; }
+    #pc-notebook .met li.more { color: #8a8273; }
+    #pc-notebook .tab[data-tab=friends] { background: #b9a7ea; }
+    #pc-notebook .tab .new { display: inline-block; min-width: 15px; padding: 1px 0; margin-block-start: 5px; border-radius: 8px; background: #b3402e; color: #fff; font-size: 0.66rem; writing-mode: horizontal-tb; text-align: center; }
+    #pc-notebook .pal { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 0; }
+    #pc-notebook .pal .face { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 6px; border: 1px solid #b7a67e; background: #b9d3c0; overflow: hidden; display: grid; place-items: center; font: 800 1rem Inter, sans-serif; color: #3a5540; }
+    #pc-notebook .pal .face img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+    #pc-notebook .pal .who { flex: 1 1 100px; min-width: 100px; line-height: 20px; }
+    #pc-notebook .pal .nm { font-weight: 700; overflow-wrap: anywhere; }
+    #pc-notebook .pal .sub { font-size: 0.8rem; color: #6b6458; }
+    #pc-notebook .pal .acts { display: flex; gap: 6px; margin-left: auto; }
+    #pc-notebook .pal button { cursor: pointer; border: 1px solid #8a7a5c; border-radius: 6px; padding: 5px 10px; background: #fffaf0; color: #4a3a22; font: 700 0.76rem Inter, sans-serif; }
+    #pc-notebook .pal button:hover { background: #fff1c9; border-color: #b08a3a; }
+    #pc-notebook .pal button.yes { background: #4f8f4a; border-color: #35692f; color: #fff; }
+    #pc-notebook .pal button.yes:hover { background: #5ca356; }
+    #pc-notebook .roll { margin: 4px 0 6px; padding: 0; list-style: none; font-size: 0.84rem; line-height: 21px; color: #5c564b; }
+    #pc-notebook .roll li { display: flex; gap: 8px; }
+    #pc-notebook .roll li i { flex: 0 0 auto; width: 14px; font-style: normal; font-weight: 800; color: #6b5a3c; }
+    #pc-notebook .roll li.met-one { color: #8a8273; text-decoration: line-through; }
+    #pc-notebook .roll li.met-one i { color: #2f7d32; }
     #pc-notebook .head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px 60px; }
     #pc-notebook .head h2 { margin: 0; font-size: 1.3rem; flex: 1; }
     #pc-notebook .head .close { border: 0; background: none; font-size: 1.5rem; cursor: pointer; color: #6b6458; line-height: 1; }
@@ -2469,6 +2540,8 @@
     #pc-notebook .pips { display: inline-flex; gap: 2px; vertical-align: middle; }
     #pc-notebook .pips i { width: 7px; height: 12px; background: #d9cfb6; border-radius: 1px; }
     #pc-notebook .pips i.f { background: #4f8f4a; }
+    #pc-notebook .qkind { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    #pc-notebook .qkind .n { font-weight: 400; font-size: 0.76rem; color: #6b6458; }
     #pc-notebook .quest { display: flex; gap: 10px; align-items: flex-start; padding: 2px 0; }
     #pc-notebook .box { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 5px; border: 2px solid #3a3326; border-radius: 3px; display: grid; place-items: center; font: 800 14px Inter, sans-serif; color: #2f7d32; }
     #pc-notebook .quest.done .t { text-decoration: line-through; color: #8a8273; }
@@ -2633,6 +2706,19 @@
     /* Centred, and narrow enough to clear the chat in the top-left corner. */
     #pc-hud { left: 50%; gap: 6px; }
     #pc-hud .xp { min-width: 100px; }
+    /* Their health, over the experience: empty, and it's the hospital. */
+    #pc-hud .bars { display: flex; flex-direction: column; gap: 4px; min-width: 118px; }
+    .pc-hp { display: flex; align-items: center; gap: 5px; }
+    .pc-hp svg { flex: none; filter: drop-shadow(0 1px 0 #2e140a); }
+    .pc-hp .bar { flex: 1; min-width: 34px; height: 10px; box-sizing: border-box; background: #2a1209; border: 1px solid #1c0b04; border-radius: 5px; overflow: hidden;
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.6), 0 1px 0 rgba(255, 210, 160, 0.15); }
+    .pc-hp .bar i { display: block; height: 100%; border-radius: 0 3px 3px 0; background: linear-gradient(180deg, #ee7a5e 0%, #cf3f2c 50%, #97231a 100%); transition: width 500ms ease; }
+    .pc-hp .t { font: 700 0.74rem Georgia, "Iowan Old Style", serif; color: #fbecc8; text-shadow: 0 1px 0 #2e140a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .pc-hp.low svg { animation: pcHeart 0.9s ease-in-out infinite; }
+    .pc-hp.low .t { color: #ffb8a3; }
+    @keyframes pcHeart { 50% { transform: scale(1.28); } }
+    @media (prefers-reduced-motion: reduce) { .pc-hp.low svg { animation: none; } .pc-hp .bar i { transition: none; } }
+    #pc-hud-tab .pc-hp .bar { width: 40px; height: 8px; }
     #pc-hud .ibtn { width: 36px; height: 36px; }
     #pc-hud .nm { max-width: 120px; }
     #pc-hud .cur { gap: 4px; }
@@ -2696,7 +2782,7 @@
     #pc-notebook .quest .again { cursor: pointer; border: 1px solid #8a7a5c; border-radius: 6px; padding: 3px 9px; background: #fffaf0; color: #4a3a22; font: 700 0.72rem Inter, sans-serif; }
     #pc-notebook .quest .again:hover { background: #fff1c9; border-color: #b08a3a; }
     #pc-notebook .quest .qmain { flex: 1; }
-    .pc-toast { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 70; background: #f6efd9; color: #2b2a26;
+    .pc-toast { position: fixed; left: 50%; top: 64px; width: max-content; max-width: min(640px, calc(100vw - 24px)); box-sizing: border-box; transform: translateX(-50%); z-index: 70; background: #f6efd9; color: #2b2a26;
       border: 2px solid #6b4422; border-radius: 10px; padding: 10px 16px; font: 600 0.85rem Inter, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
       animation: pcToast 4.2s ease forwards; pointer-events: none; }
     @keyframes pcToast { 0% { opacity: 0; transform: translate(-50%, -8px); } 8%, 85% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
@@ -2709,9 +2795,13 @@
       }
       #pc-notebook .book,
       #pc-notebook .book.wide {
-        width: calc(100vw - 16px);
+        width: calc(100vw - 58px);
+        margin-right: 38px;
         height: min(86dvh, 620px);
       }
+      #pc-notebook .book:not(.wide) .body { padding: 4px 12px 22px 54px; }
+      #pc-notebook .met { gap: 10px; }
+      #pc-notebook .met .at { display: block; margin-left: 0; line-height: 22px; }
     }
   `;
   document.head.appendChild(nbStyle);
@@ -2787,6 +2877,9 @@
   const petsEl = document.createElement("div");
   petsEl.id = "pc-pets";
   document.body.appendChild(petsEl);
+  const musicEl = document.createElement("div");
+  musicEl.id = "pc-music";
+  document.body.appendChild(musicEl);
   const homeEl = document.createElement("div");
   homeEl.id = "pc-home";
   document.body.appendChild(homeEl);
@@ -2801,7 +2894,7 @@
   notebook.setAttribute("role", "dialog");
   notebook.setAttribute("aria-modal", "true");
   document.body.appendChild(notebook);
-  for (const el of [hud, menuEl, gunsEl, carsEl, grocerEl, auctionEl, landEl, homeEl, storageEl, petsEl, bankEl, casinoEl, notebook]) {
+  for (const el of [hud, menuEl, gunsEl, carsEl, grocerEl, auctionEl, landEl, homeEl, storageEl, petsEl, musicEl, bankEl, casinoEl, notebook]) {
     for (const ev of ["keydown", "keyup", "keypress", "wheel", "pointerdown", "mousedown", "click"]) {
       el.addEventListener(ev, (e) => e.stopPropagation());
     }
@@ -2970,9 +3063,10 @@
   window.__wbLookNew = renderLook;
   renderLook();
 
-  // ── The main quest. Nothing on the page points the way or gets on with it: what there is to do is
+  // ── The quest that's a story. Nothing on the page points the way or gets on with it: what there is to do is
   // in the notebook, in words, and the character's told to do it in the chat (or their AI is). ──
-  const mainQuest = (c) => (c && (c.quests || []).find((q) => q.main && typeof q.step === "number")) || null;
+  const storyQuest = (c) => (c && (c.quests || []).find((q) => typeof q.step === "number")) || null;
+  const questKind = (q) => (q.main ? "Main quest" : "Side quest");
   // Whether the world on screen is the one the character's in.
   function whereTheyAre() {
     const world = (activeSheet && activeSheet.at && activeSheet.at.world) || (active && active.world) || "";
@@ -2981,7 +3075,7 @@
 
   // Tells the game how far along they are, for what there is of it to be seen where they're looking.
   function syncQuestWorld() {
-    const main = active && !watching ? mainQuest(activeSheet) : null;
+    const main = active && !watching ? storyQuest(activeSheet) : null;
     window.__wbQuestStep = main && !main.done && whereTheyAre() ? main.step : null;
   }
   setInterval(syncQuestWorld, 1000);
@@ -3044,7 +3138,7 @@
   }, true);
   // Something new's been said to them, or found: up it comes. (Not what was there when the page opened.)
   function sceneWord(c) {
-    const q = mainQuest(c);
+    const q = storyQuest(c);
     if (!q) return;
     const n = (q.scenes || []).length;
     if (sceneSeen && sceneSeen.id === c.id && n > sceneSeen.n) openScene(q.scenes[n - 1]);
@@ -3054,7 +3148,7 @@
       try {
         if (localStorage.getItem(`wb-quest-told:${c.id}`)) return;
         localStorage.setItem(`wb-quest-told:${c.id}`, "1");
-        toast(`Main quest: ${q.title}. ${q.detail}`);
+        toast(`${questKind(q)}: ${q.title}. ${q.detail}`);
       } catch {}
     }
   }
@@ -3079,11 +3173,36 @@
     renderHud();
   }
 
+  const ICON_HEART = (s) => `<svg viewBox="0 0 16 16" width="${s}" height="${s}" aria-hidden="true"><path d="M8 14.2 L2.1 8.3 A3.6 3.6 0 0 1 2.1 3.1 A3.6 3.6 0 0 1 7.2 3.1 L8 3.9 L8.8 3.1 A3.6 3.6 0 0 1 13.9 3.1 A3.6 3.6 0 0 1 13.9 8.3 Z" fill="#e0523b" stroke="#4a100a" stroke-width="1"/><path d="M3.4 5.6 A1.8 1.8 0 0 1 5 4.1" stroke="#ffd2c4" stroke-width="1.3" stroke-linecap="round" fill="none"/></svg>`;
+  // How much health there is to show: what they have, what they'd have at their best, and how full
+  // that leaves the bar. (Nothing till it's known. A little's never shown as none.)
+  let hpWas = 0;
+  function healthOf(c) {
+    const st = c.stats;
+    if (!st || !(st.max_hp > 0)) return null;
+    const hp = Math.max(0, Math.min(st.hp, st.max_hp));
+    return { hp, max: st.max_hp, pct: hp > 0 ? Math.max(2, Math.round((100 * hp) / st.max_hp)) : 0, low: hp <= st.max_hp * 0.3 };
+  }
+  // The bar, going from what it was to what it is.
+  function healthBar(c, heart, words) {
+    const h = healthOf(c);
+    if (!h) return "";
+    return `<div class="pc-hp${h.low ? " low" : ""}" role="meter" aria-label="Health" aria-valuemin="0" aria-valuemax="${h.max}" aria-valuenow="${h.hp}" title="Health: ${fmt(h.hp)} of ${fmt(h.max)}. If it runs out, ${escapeHtml(c.name)} wakes up in the hospital.">${ICON_HEART(heart)}<div class="bar"><i data-to="${h.pct}" style="width:${hpWas}%"></i></div>${words ? `<span class="t">${fmt(h.hp)}</span>` : ""}</div>`;
+  }
+  function fillHealth(el) {
+    const i = el.querySelector(".pc-hp i");
+    if (!i) return;
+    void i.offsetWidth;
+    i.style.width = `${i.dataset.to}%`;
+    hpWas = Number(i.dataset.to);
+  }
+
   function renderHudTab(c, online) {
-    const key = JSON.stringify([c.name, c.level, online]);
+    const key = JSON.stringify([c.name, c.level, online, healthOf(c)]);
     if (hudTab.__key !== key) {
       hudTab.__key = key;
-      hudTab.innerHTML = `<span class="dot ${online ? "on" : "off"}"></span><span class="nm">${escapeHtml(c.name)}</span><span class="lv">Lv ${fmt(c.level)}</span>${ICON_CHEVRON_DOWN}`;
+      hudTab.innerHTML = `<span class="dot ${online ? "on" : "off"}"></span><span class="nm">${escapeHtml(c.name)}</span><span class="lv">Lv ${fmt(c.level)}</span>${healthBar(c, 13, false)}${ICON_CHEVRON_DOWN}`;
+      fillHealth(hudTab);
       hudTab.title = "Show the bar";
     }
     hudTab.classList.add("on");
@@ -3104,7 +3223,7 @@
     const online = !!(activeSheet && activeSheet.ai_online);
     const known = !!activeSheet;
     // Redraw only when something the bar shows has changed, so a click on it is never lost.
-    const key = JSON.stringify([c.name, c.race, c.level, c.level_progress, c.level_needs, c.experience, c.gold, c.gems, known, online, c.portrait_at || "", portraitBroken, chatOpen, drunkWord(c), lockOn]);
+    const key = JSON.stringify([c.name, c.race, c.level, c.level_progress, c.level_needs, c.experience, c.gold, c.gems, known, online, c.portrait_at || "", portraitBroken, chatOpen, drunkWord(c), lockOn, healthOf(c)]);
     if (hud.__key === key && hud.classList.contains("on")) return;
     hud.__key = key;
     hud.innerHTML = `
@@ -3114,10 +3233,11 @@
           : `<button class="face" id="hud-face" title="Take ${escapeHtml(c.name)}'s snapshot" style="background:${RACE_COLOR[c.race] || "#c2c6ce"}">${escapeHtml((c.name || "?").charAt(0).toUpperCase())}<span class="cam">${ICON_CAMERA}</span></button>`}
         <span><div class="nm">${escapeHtml(c.name)}</div><div class="lv">Level ${fmt(c.level)}${c.race ? ` · ${escapeHtml(c.race)}` : ""}${drunkWord(c) ? ` · <b style="color:#ffb347">${escapeHtml(drunkWord(c))}</b>` : ""}</div></span>
       </span>
+      <div class="bars">${healthBar(c, 15, true)}
       <div class="xp" title="${fmt(c.experience)} experience in all, ${fmt(left)} to level ${fmt((c.level || 1) + 1)}">
         <div class="bar"><i style="width:${pct}%"></i></div>
         <div class="t">${fmt(c.level_progress)} / ${fmt(c.level_needs)} XP</div>
-      </div>
+      </div></div>
       <span class="sep"></span>
       <span class="cur" title="Coins">${ICON_COIN(22)} ${fmt(c.gold)}</span>
       <span class="cur" title="Gems">${ICON_GEM(22)} ${fmt(c.gems)}</span>
@@ -3131,6 +3251,7 @@
       <button class="ibtn" id="hud-exit" title="Exit to the main screen" aria-label="Exit to the main screen">${ICON_EXIT}</button>
       <button class="ibtn min" id="hud-min" title="Hide the bar" aria-label="Hide the bar">${ICON_CHEVRON_UP}</button>`;
     hud.classList.add("on");
+    fillHealth(hud);
     hud.querySelector("#hud-min").addEventListener("click", () => setHudMin(true));
     hud.querySelector("#hud-nb").addEventListener("click", () => { closeConnectPop(); openNotebook(); });
     hud.querySelector("#hud-lock").addEventListener("click", () => setLock(!lockOn));
@@ -3164,9 +3285,11 @@
   }
   // The world on screen goes to the one they're in: somewhere else on the map, or back to town.
   const onScreen = () => window.__wbCurrentServerId || getCurrentServerId() || "";
+  let wentAt = 0;
   function goWhereTheyAre(at) {
     if (!at || !at.world || !active || onScreen() === at.world || townOf(onScreen()) !== active.world) return false;
     if (at.away) { try { localStorage.setItem(`wb_way_home:${at.world}`, active.world); } catch {} }
+    wentAt = performance.now();
     return !!(window.__wbGoToWorld && window.__wbGoToWorld(at.world, at.away ? `${at.place || "Out of town"} (${active.world})` : at.world));
   }
   // Once the world they're in is on screen, the camera goes to them there.
@@ -3193,9 +3316,10 @@
   // After anything they've been asked to do: how they stand now. Nothing moves the camera but the
   // lock, or having fast travelled.
   function barChanged(who, got) {
+    if (got.friends && activeSheet && activeSheet.id === who.id) { activeSheet.friends = got.friends; if (notebook.classList.contains("open")) renderNotebook(); }
     if (!got.bar || !active || active.id !== who.id) return;
     if (activeSheet && activeSheet.id === who.id) {
-      for (const k of ["bar", "shop", "bank", "casino", "cars", "grocer", "auction", "land", "home", "storage", "pets", "at", "portrait_at", "portrait_url"]) if (got[k]) activeSheet[k] = got[k];
+      for (const k of ["bar", "shop", "bank", "casino", "cars", "grocer", "auction", "land", "home", "storage", "pets", "journal", "at", "portrait_at", "portrait_url"]) if (got[k]) activeSheet[k] = got[k];
       if (typeof got.gold === "number") activeSheet.gold = got.gold;
       if (typeof got.gems === "number") activeSheet.gems = got.gems;
     }
@@ -3234,6 +3358,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -3373,6 +3498,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -3528,6 +3654,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -3681,6 +3808,7 @@
     closeCars();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -3738,7 +3866,7 @@
     list.__html = key;
     const theirs = grocerStock.filter((g) => !!g.cafe === atCafe);
     const card = (g) => {
-      const name = escapeHtml(g.name), does = g.smoked ? `${fmt(g.comes)} in a pack, each costs a little health` : `+${fmt(g.heals)} health`;
+      const name = escapeHtml(g.name), does = g.plays ? "to play" : g.smoked ? `${fmt(g.comes)} in a pack, each costs a little health` : `+${fmt(g.heals)} health`;
       const inner = `${drinkIcon(g)}<span class="g-what"><b>${name}</b><span>${does}</span></span><span class="g-price">${ICON_COIN(16)}${fmt(g.price)}</span>`;
       if (!c) return `<div class="g-item" title="${escapeHtml(g.note)}">${inner}</div>`;
       return `<button class="g-item" data-food="buy" data-item="${name}" aria-disabled="${out || g.price > gold}" title="${escapeHtml(g.note)}" aria-label="Buy ${name}, ${does}, ${fmt(g.price)} coins">${inner}</button>`;
@@ -3822,6 +3950,8 @@
     if (!w || journeyWordSeen[c.id] === w.at) return;
     journeyWordSeen[c.id] = w.at;
     if (Date.now() - w.at >= 60000 || !w.text) return;
+    // (They've been taken somewhere: the hospital, with no health left. The view goes too.)
+    if (w.look && !watching && c.at) lookAt(c.name, c.at.world, 300);
     if (!sceneEl.classList.contains("open")) toast(w.text);
     // (A shop's board left open has been saying they're on their way to do it.)
     for (const foot of document.querySelectorAll(".open > .g-board > .g-foot.ok")) if (/once they're there|on the way to/.test(foot.textContent)) foot.textContent = w.text;
@@ -3867,6 +3997,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeLand();
     closeHome();
     closeBank();
@@ -4089,6 +4220,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeHome();
     closeBank();
@@ -4400,7 +4532,7 @@
   // clicking the safe, the chest or a bay of the garage in there (clicking
   // the rest of the furniture just uses it), from "Yours" on Walt's board, by asking in the talk
   // window, or by the character's AI (SHOW_HOME). What's in it is only ever shown to whoever's it is.
-  let homeAt = 0, homeTypedAt = 0, homeTab = "chest", homeCode = -1;
+  let homeAt = 0, homeTypedAt = 0, homeTab = "chest", homeCode = -1, homeWall = "";
   const homeAskedSeen = {}, homeTyped = {};
   function homeAsked(id, at) {
     if (!at || homeAskedSeen[id] === at) return;
@@ -4411,7 +4543,7 @@
   const atHome = () => { const who = menuBuyer(); return (who && activeSheet && activeSheet.id === who.id && activeSheet.home) || null; };
   function openHome(tab, which) {
     const h = atHome(), own = (h && h.houses) || [];
-    homeTab = ["chest", "safe", "garage", "do"].includes(tab) ? tab : "chest";
+    homeTab = ["chest", "safe", "walls", "garage", "do"].includes(tab) ? tab : "chest";
     if (!carStock) fetch(`${apiBase}/api/cars`).then((r) => (r.ok ? r.json() : null)).then((g) => { if (g) { carStock = g.stock || []; paintHome(true); } }).catch(() => {});
     const want = which && own.find((o) => `#${o.code}` === which || o.name === which);
     const it = want || own.find((o) => o.inside) || own.find((o) => o.code === homeCode) || own[0];
@@ -4423,6 +4555,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeBank();
@@ -4448,7 +4581,7 @@
     const gold = Number((c && c.gold) || 0), gems = Number((c && c.gems) || 0), out = !!(c && c.bar && c.bar.passed_out);
     homeEl.querySelector("#h-name").textContent = (homeTab === "do" && here && !(it && it.inside) ? here.name : it ? it.name : "At home").toUpperCase();
     homeEl.querySelector("#h-purse").textContent = c ? `${c.name} has ${coins(gold)} and ${gemsOf(gems)}` : "";
-    const tabs = [...(it ? [["chest", `Storage (${it.used} of ${it.slots})`], ["safe", "Safe"], ["garage", `Garage (${it.cars.length} of ${it.garage})`]] : []), ["do", "Things to do"]];
+    const tabs = [...(it ? [["chest", `Storage (${it.used} of ${it.slots})`], ["walls", `Walls (${it.walls.length} of ${it.pegs})`], ["safe", "Safe"], ["garage", `Garage (${it.cars.length} of ${it.garage})`]] : []), ["do", "Things to do"]];
     const tabsHtml = tabs.map(([k, w]) => `<button role="tab" data-htab="${k}" aria-selected="${homeTab === k}">${w}</button>`).join("");
     const tabsEl = homeEl.querySelector(".l-tabs");
     if (tabsEl.__html !== tabsHtml) {
@@ -4458,12 +4591,12 @@
     }
     const list = homeEl.querySelector(".g-list");
     const cars = (c && c.cars && c.cars.owned) || [];
-    const key = JSON.stringify([homeTab, homeCode, gold, gems, out, h, cars]);
+    const key = JSON.stringify([homeTab, homeCode, gold, gems, out, h, cars, homeWall]);
     if (!anew && list.__html === key) return;
     list.__html = key;
     const focus = list.contains(document.activeElement) ? document.activeElement.id : "", top = list.scrollTop;
     const pick = own.length > 1 && homeTab !== "do" ? `<div class="l-chips h-pick" role="group" aria-label="Which house">${own.map((o) => `<button id="hh${Number(o.code)}" data-house="${Number(o.code)}" aria-pressed="${o.code === it.code}">${escapeHtml(o.name)}</button>`).join("")}</div>` : "";
-    list.innerHTML = pick + (it && (homeTab !== "do" || it.inside || !here) ? doorBar(it, out) : "") + (homeTab === "garage" ? garagePage(it, cars, out) : homeTab === "chest" ? chestPage(h, it, out) : homeTab === "safe" ? safePage(it, gold, gems, out) : doPage(c, h, it, out));
+    list.innerHTML = pick + (it && (homeTab !== "do" || it.inside || !here) ? doorBar(it, out) : "") + (homeTab === "garage" ? garagePage(it, cars, out) : homeTab === "chest" ? chestPage(h, it, out) : homeTab === "walls" ? wallsPage(h, it, out) : homeTab === "safe" ? safePage(it, gold, gems, out) : doPage(c, h, it, out));
     list.scrollTop = top;
     if (focus) (document.getElementById(focus) || homeEl.querySelector(".g-close")).focus({ preventScroll: true });
   }
@@ -4473,6 +4606,17 @@
     const bag = h.carrying || [];
     return `<div class="h-two"><section><h3>In the chest</h3><div class="g-grid">${it.things.map((t) => row(t, "fetch", "Take", false)).join("") || `<div class="l-note">Nothing yet. There's room for ${fmt(it.slots)} things.</div>`}</div></section>
       <section><h3>Carrying</h3><div class="g-grid">${bag.map((t) => row(t, "store", "Store", false)).join("") || `<div class="l-note">Nothing in the inventory.</div>`}</div></section></div>`;
+  }
+  // What's hung up, by the room it's in, and what they've got to hang: on the wall that's picked.
+  function wallsPage(h, it, out) {
+    if (!it.rooms.includes(homeWall)) homeWall = "";
+    const row = (t, says, btn) => `<div class="g-item" ${rarOf(t)} title="${escapeHtml(t.description || "")}">${drinkIcon(t)}<span class="g-what"><b>${escapeHtml(t.name)}${t.qty > 1 ? ` (${fmt(t.qty)})` : ""}</b><span>${says}</span></span><span class="g-does">${btn}</span></div>`;
+    const up = [...it.walls].sort((a, b) => it.rooms.indexOf(a.room) - it.rooms.indexOf(b.room)), full = up.length >= it.pegs, bag = h.carrying || [];
+    const down = (t) => `<button class="g-use" id="w-down-${Number(t.peg)}" data-wall="unhang" data-thing="#${Number(t.peg)}" aria-disabled="${out}" aria-label="Take the ${escapeHtml(t.name)} down">Take down</button>`;
+    const hang = (t) => `<button class="g-use g-sell" id="w-up-${Number(t.id)}" data-wall="hang" data-thing="${Number(t.id)}" aria-disabled="${out || full}" aria-label="Hang up the ${escapeHtml(t.name)}">Hang up</button>`;
+    return `<div class="h-two"><section><h3>On the walls</h3><div class="g-grid">${up.map((t) => row(t, escapeHtml(t.room), down(t))).join("") || `<div class="l-note">Nothing yet. There's room for ${fmt(it.pegs)} things, and anybody who comes in can see them.</div>`}</div></section>
+      <section><h3>Carrying</h3><div class="l-chips h-where" role="group" aria-label="Where to hang it"><span>Hang it in</span>${["", ...it.rooms].map((r, i) => `<button id="hw${i}" data-where="${escapeHtml(r)}" aria-pressed="${homeWall === r}">${r ? escapeHtml(r) : "Anywhere"}</button>`).join("")}</div>
+      <div class="g-grid">${bag.map((t) => row(t, `<span class="rl">${escapeHtml(t.rarity_label)}</span>${t.in_use ? " · in use" : ""}`, hang(t))).join("") || `<div class="l-note">Nothing in the inventory.</div>`}</div></section></div>`;
   }
   // The front door: locked, nobody else gets in or sees in.
   function doorBar(it, out) {
@@ -4533,6 +4677,8 @@
       if (got) { closeHome(); toast(got.text); }
     }
     else if (d.move) doHome({ do: d.move, item: d.thing, qty: d.qty ? Number(d.qty) : "all", house: at }, off, "");
+    else if (d.where !== undefined) { homeWall = d.where; paintHome(); }
+    else if (d.wall) doHome({ do: d.wall, item: d.thing, place: d.wall === "hang" ? homeWall : "", house: at }, off, `The walls are full. There's room for ${fmt(((atHome() || {}).houses || []).find((o) => o.code === homeCode)?.pegs || 0)} things.`);
     else if (d.safe) {
       const n = Number(homeTyped[d.money]);
       if (!off && !d.all && !(Number.isInteger(n) && n > 0)) { homeSays(`Type how many ${d.money} first, as a whole number.`, "no"); homeEl.querySelector(`#h-${d.money}`).focus(); return; }
@@ -4553,7 +4699,7 @@
     const who = menuBuyer(), h = atHome();
     if (!who || !h) { toast("To use what's in a house, play as a character first."); return; }
     const own = h.houses.find((o) => o.name === house);
-    if (what === "safe" || what === "chest" || what === "garage") {
+    if (what === "safe" || what === "chest" || what === "garage" || what === "walls") {
       if (own) openHome(what, house); else toast(`That ${what} isn't ${who.name}'s to ${what === "garage" ? "use" : "open"}.`);
       return;
     }
@@ -4562,6 +4708,200 @@
     const got = await atTheShop(who, "home", Object.assign({ do: "use", item: what }, own ? { house: `#${own.code}` } : {}), homeEl, (text) => toast(text));
     if (got) paintHome();
   };
+
+  // ── Playing an instrument ──
+  // The songs they know, to have them play one, and the keys, to play it by hand. It's opened by
+  // clicking a piano, from the instruments in the notebook, by asking in the talk window ("let me
+  // play the guitar"), or by the character's AI (SHOW_MUSIC). What's played by hand goes to the game
+  // a couple of seconds at a time, so whoever else is about hears it from them (`music.js` makes the sound).
+  let musicAt = 0, musicTypedAt = 0, musicOn = "", musicLow = 60, jamming = [], jamDown = new Map(), jamTimer = 0, jamTold = 0, jamSending = false;
+  const musicAskedSeen = {};
+  function musicAsked(id, at) {
+    if (!at || musicAskedSeen[id] === at) return;
+    musicAskedSeen[id] = at;
+    if (Date.now() - musicTypedAt < 45000) { musicTypedAt = 0; return; }
+    openMusic();
+  }
+  const musicOf = () => { const who = menuBuyer(); return (who && activeSheet && activeSheet.id === who.id && activeSheet.grocer && activeSheet.grocer.music) || null; };
+  // What there is to play on: each instrument they're carrying, by its number, and the piano if there's one here.
+  const toPlayOn = (m) => (m ? [...(m.piano ? [{ key: "piano", name: "Piano", voice: "piano" }] : []), ...m.instruments.map((i) => ({ key: `#${i.id}`, name: i.name, voice: i.voice, icon: i.icon, held: i.held }))] : []);
+  const playingOn = () => { const all = toPlayOn(musicOf()); return all.find((i) => i.key === musicOn) || null; };
+  function ownMusic(c) {
+    const m = c && c.grocer && c.grocer.music;
+    if (!m || !menuBuyer() || !m.instruments.length) return "";
+    return `<div class="wb-own"><span>Instruments:</span>${m.instruments.map((i) => `<button data-music="#${Number(i.id)}">${drinkIcon(i)}Play ${escapeHtml(i.name)}</button>`).join("")}</div>`;
+  }
+  const JAM_KEYS = "awsedftgyhujkolp;'";
+  const BLACK = [1, 3, 6, 8, 10];
+  const noteName = (midi) => `${["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][midi % 12]}${Math.floor(midi / 12) - 1}`;
+  function openMusic(on) {
+    for (const shut of [closeBarMenu, closeGunShop, closeCars, closeGrocer, closeStorage, closePets, closeAuction, closeLand, closeHome, closeBank, closeCasino]) shut();
+    const all = toPlayOn(musicOf());
+    musicOn = (all.find((i) => i.key === on || on && i.voice === on) || all.find((i) => i.key === musicOn) || all.find((i) => i.held) || all[0] || { key: "" }).key;
+    if (musicEl.classList.contains("open")) { paintMusic(true); return; }
+    musicEl.innerHTML = `<div class="g-board" role="dialog" aria-modal="true" aria-label="Playing music"><button class="g-close" aria-label="Close">&times;</button>
+      <div class="g-head"><b id="mu-name"></b><span id="mu-who"></span></div>
+      <div class="l-chips" id="mu-with" role="group" aria-label="What to play"></div>
+      <div class="g-list" tabindex="0"></div>
+      <div id="mu-keys"></div>
+      <div class="mu-foot"><label>Volume <input id="mu-vol" type="range" min="0" max="100" value="${Math.round(((window.__wbSound || {}).volume ?? 0.6) * 100)}"></label><button class="g-use g-sell" id="mu-stop" hidden>Stop playing</button></div>
+      <div class="g-foot" role="status"></div></div>`;
+    musicEl.classList.add("open");
+    musicAt = Date.now();
+    musicEl.querySelector(".g-close").addEventListener("click", closeMusic);
+    musicEl.querySelector(".g-close").focus();
+    musicEl.querySelector("#mu-vol").addEventListener("input", (e) => { if (window.__wbSound) window.__wbSound.volume = e.target.value / 100; });
+    const keys = musicEl.querySelector("#mu-keys");
+    keys.addEventListener("pointerdown", jamPointer);
+    keys.addEventListener("pointermove", jamPointer);
+    for (const ev of ["pointerup", "pointercancel"]) keys.addEventListener(ev, (e) => jamUp(`p${e.pointerId}`));
+    keys.addEventListener("contextmenu", (e) => e.preventDefault());
+    const who = menuBuyer();
+    musicSays(!who ? "To play something, play as a character first." : all.length ? matchMedia("(pointer: coarse)").matches ? "Pick a song, or play it yourself on the keys." : "Pick a song, or play it yourself: click the keys, or use the letters on your keyboard." : "");
+    paintMusic(true);
+  }
+  function paintMusic(anew) {
+    if (!musicEl.classList.contains("open")) return;
+    const m = musicOf(), all = toPlayOn(m);
+    if (!all.some((i) => i.key === musicOn)) musicOn = (all.find((i) => i.held) || all[0] || { key: "" }).key;
+    const it = playingOn(), out = !!(activeSheet && activeSheet.bar && activeSheet.bar.passed_out);
+    const now = m && m.playing && m.playing.until * 1000 > Date.now() ? m.playing : null;
+    const key = JSON.stringify([musicOn, musicLow, all, out, now && now.title, now && now.on]);
+    if (!anew && musicEl.__html === key) return;
+    musicEl.__html = key;
+    const focus = musicEl.contains(document.activeElement) ? document.activeElement.id : "";
+    musicEl.querySelector("#mu-name").textContent = (it ? it.name : "Music").toUpperCase();
+    musicEl.querySelector("#mu-who").textContent = now ? `${activeSheet.name} is playing ${now.title ? now.title : `the ${now.on}`}` : it ? `${activeSheet.name} is ready to play` : "";
+    musicEl.querySelector("#mu-stop").hidden = !(now && now.title);
+    musicEl.querySelector("#mu-with").innerHTML = all.length > 1 ? all.map((i, n) => `<button id="mw${n}" data-with="${escapeHtml(i.key)}" aria-pressed="${i.key === musicOn}">${i.icon ? drinkIcon(i) : ""}${escapeHtml(i.name)}</button>`).join("") : "";
+    const list = musicEl.querySelector(".g-list"), top = list.scrollTop;
+    list.innerHTML = !it
+      ? `<div class="l-note">${activeSheet && menuBuyer() ? `${escapeHtml(activeSheet.name)} has nothing to play. Gwen sells instruments at the General Store, and there's a piano in every Stone Manor and at the Community Church.` : "Nobody's being played."}</div>${menuBuyer() ? `<button class="l-go" id="mu-gwen">See what Gwen has</button>` : ""}`
+      : `<h3>Have ${escapeHtml(activeSheet.name)} play</h3><div class="mu-songs">${[...m.songs, "Something made up"].map((s, i) => `<button class="g-item" id="mu-s${i}" data-song="${escapeHtml(s === "Something made up" ? "make something up" : s)}" aria-disabled="${out}" aria-pressed="${!!(now && now.title === s)}"><span class="g-what"><b>${escapeHtml(s)}</b></span></button>`).join("")}</div>`;
+    list.scrollTop = top;
+    paintKeys(!!it && !out);
+    if (focus) (document.getElementById(focus) || musicEl.querySelector(".g-close")).focus({ preventScroll: true });
+  }
+  // The keys: an octave and a half where there's room, an octave on a phone.
+  const jamSpan = () => (musicEl.clientWidth < 620 ? 12 : 17);
+  function paintKeys(on) {
+    const el = musicEl.querySelector("#mu-keys");
+    if (!on) { el.innerHTML = ""; return; }
+    const span = jamSpan(), white = [], black = [];
+    for (let i = 0; i <= span; i++) (BLACK.includes((musicLow + i) % 12) ? black : white).push(i);
+    const w = 100 / white.length;
+    const word = (i) => (JAM_KEYS[i] ? `<i>${escapeHtml(JAM_KEYS[i].toUpperCase())}</i>` : "");
+    const key = (i, cls, style) => `<div class="mu-k ${cls}" data-key="${i}" style="${style}">${word(i)}<b>${cls === "white" ? noteName(musicLow + i) : ""}</b></div>`;
+    el.innerHTML = `<button class="g-use" id="mu-down" aria-disabled="${musicLow <= 36}" aria-label="Lower notes">&lsaquo;<small>Lower</small></button>
+      <div class="mu-board" aria-label="Keys to play by hand">${white.map((i, n) => key(i, "white", `left:${n * w}%;width:${w}%`)).join("")}${black.map((i) => key(i, "black", `left:${(white.filter((x) => x < i).length - 0.32) * w}%;width:${w * 0.64}%`)).join("")}</div>
+      <button class="g-use" id="mu-up" aria-disabled="${musicLow >= 72}" aria-label="Higher notes">&rsaquo;<small>Higher</small></button>`;
+  }
+  function musicSays(text, how) {
+    const foot = musicEl.querySelector(".g-foot");
+    if (foot) { foot.className = `g-foot ${how || ""}`; foot.textContent = text; }
+  }
+  // A key goes down: `by` is whatever's holding it (a finger, or a key on the keyboard).
+  function jamPress(by, i) {
+    const it = playingOn();
+    if (!it || i < 0 || i > 24 || !window.__wbSound) return;
+    const was = jamDown.get(by);
+    if (was && was.i === i) return;
+    if (was) jamUp(by);
+    const midi = Math.min(96, musicLow + i), at = performance.now();
+    const mark = { midi, at, until: 0 };
+    jamDown.set(by, { i, mark, stop: window.__wbSound.press(it.voice, midi) });
+    jamming.push(mark);
+    musicEl.querySelector(`[data-key="${i}"]`)?.classList.add("down");
+    // (They take the thing up at the first note; after that it goes off every couple of seconds.)
+    if (!jamTimer) jamTimer = setTimeout(jamSend, at - jamTold < 6000 ? 2000 : 500);
+  }
+  function jamUp(by) {
+    const was = jamDown.get(by);
+    if (!was) return;
+    jamDown.delete(by);
+    was.stop();
+    was.mark.until = performance.now();
+    if (![...jamDown.values()].some((d) => d.i === was.i)) musicEl.querySelector(`[data-key="${was.i}"]`)?.classList.remove("down");
+  }
+  function jamPointer(e) {
+    const by = `p${e.pointerId}`;
+    if (e.type === "pointerdown") { e.preventDefault(); try { e.target.releasePointerCapture(e.pointerId); } catch {} }
+    else if (!jamDown.has(by) && !(e.pointerType === "mouse" && e.buttons === 1)) return;
+    const k = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("#mu-keys [data-key]");
+    if (k) jamPress(by, Number(k.dataset.key)); else jamUp(by);
+  }
+  // What's been played since the last time, in the game's way of writing it: beats are a second long.
+  function jamNotes(played, end) {
+    const all = [];
+    for (const n of played) {
+      const last = all[all.length - 1];
+      if (last && n.at - last.at < 45) { if (last.midi.length < 6 && !last.midi.includes(n.midi)) last.midi.push(n.midi); last.until = Math.max(last.until, n.until || end); }
+      else all.push({ at: n.at, midi: [n.midi], until: n.until || end });
+    }
+    const beats = (ms) => Math.max(0.07, Math.round(ms / 10) / 100);
+    return `t60 ${all.map((n, i) => {
+      const next = i + 1 < all.length ? all[i + 1].at : Math.max(end, n.at + 120), long = Math.min(next, Math.max(n.until, n.at + 90)) - n.at, rest = next - n.at - long;
+      return `${n.midi.map(noteName).join("+")}:${beats(long)}${rest > 70 && i + 1 < all.length ? ` -:${beats(rest)}` : ""}`;
+    }).join(" ")}`;
+  }
+  async function jamSend() {
+    jamTimer = 0;
+    if (jamSending) { jamTimer = setTimeout(jamSend, 400); return; }
+    const who = menuBuyer(), it = playingOn(), end = performance.now(), played = jamming;
+    jamming = [];
+    if (!who || !it || !played.length) return;
+    jamSending = true;
+    jamTold = end;
+    try {
+      const res = await fetch(`${who.at}/grocer`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${who.token}` },
+        body: JSON.stringify({ do: "jam", on: it.key, notes: jamNotes(played, end) }),
+      });
+      if (!res.ok) { musicSays((await res.text()).slice(0, 240), "no"); return; }
+      const got = await res.json();
+      if (activeSheet && activeSheet.id === who.id && got.grocer) { activeSheet.grocer = got.grocer; paintMusic(); }
+      musicSays(got.text, "ok");
+    } catch { musicSays("Can't reach the game, so nobody else can hear that.", "no"); }
+    finally { jamSending = false; }
+  }
+  async function doMusic(body) {
+    const who = menuBuyer(), bar = (activeSheet && activeSheet.bar) || {};
+    if (!who || menuBusy) return;
+    if (bar.passed_out) { musicSays(`${who.name} has passed out${bar.wakes_at ? ` and wakes at ${clock12(bar.wakes_at)}` : ""}.`, "no"); return; }
+    await atTheShop(who, "grocer", body, musicEl, musicSays);
+    paintMusic();
+  }
+  function closeMusic() {
+    for (const by of [...jamDown.keys()]) jamUp(by);
+    musicEl.classList.remove("open");
+  }
+  musicEl.addEventListener("click", (e) => {
+    if (Date.now() - musicAt <= 400) return;
+    if (e.target === musicEl) { closeMusic(); return; }
+    const b = e.target.closest("button");
+    if (!b || b.getAttribute("aria-disabled") === "true" && !b.dataset.song) return;
+    if (b.dataset.with) { musicOn = b.dataset.with; paintMusic(); }
+    else if (b.dataset.song) doMusic({ do: "play", on: musicOn, item: b.dataset.song });
+    else if (b.id === "mu-stop") doMusic({ do: "stop" });
+    else if (b.id === "mu-down" || b.id === "mu-up") { musicLow = Math.min(72, Math.max(36, musicLow + (b.id === "mu-up" ? 12 : -12))); paintMusic(); }
+    else if (b.id === "mu-gwen") { closeMusic(); openGrocer(); }
+  });
+  // The letters play while it's open, whatever's been clicked on, and don't get to the game.
+  window.addEventListener("keydown", (e) => {
+    if (!musicEl.classList.contains("open")) return;
+    if (e.key === "Escape") { e.stopPropagation(); closeMusic(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || /^(TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.tagName === "INPUT" && e.target.type !== "range") return;
+    const i = JAM_KEYS.indexOf(e.key.toLowerCase());
+    if (e.key.length !== 1 || i < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) jamPress(`k${e.code}`, i);
+  }, true);
+  window.addEventListener("keyup", (e) => jamUp(`k${e.code}`), true);
+  window.addEventListener("blur", () => { for (const by of [...jamDown.keys()]) jamUp(by); });
+  window.addEventListener("resize", () => paintMusic(true));
+  window.__wbOpenMusic = openMusic;
 
   // ── Stowaway Storage: Locker Lou's board ──
   // What a locker costs a month, to rent one; or, for somebody with a locker, what's paid and what's
@@ -4584,6 +4924,7 @@
     closeCars();
     closeGrocer();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -4693,6 +5034,7 @@
     closeCars();
     closeGrocer();
     closeStorage();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -4852,6 +5194,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -5025,6 +5368,7 @@
     closeGrocer();
     closeStorage();
     closePets();
+    closeMusic();
     closeAuction();
     closeLand();
     closeHome();
@@ -5281,7 +5625,7 @@
     try { token = localStorage.getItem(tokenKey(c.id)); } catch {}
     hudPop.innerHTML = `
       <h3><span class="dot"></span>${escapeHtml(c.name)} isn't connected to an AI</h3>
-      <div class="pc-note">Until an AI is connected, ${escapeHtml(c.name)} stands still: they won't walk or talk.</div>
+      <div class="pc-note">Until an AI is connected, ${escapeHtml(c.name)} only does what you say: click a building to go in, click the ground to walk there, or type in the chat.</div>
       ${token ? connectHtml(token, c) : `<div class="pc-note">The token that lets an AI play ${escapeHtml(c.name)} was saved in the browser that created them, so it isn't here. Open the game in that browser to connect one, or go back to the main screen and create a new character here.</div>`}
       <div class="at-btn-row"><button class="at-btn-sec" id="pop-close">Got it</button></div>`;
     hudPop.classList.add("open");
@@ -5296,8 +5640,11 @@
     const t = document.createElement("div");
     t.className = "pc-toast";
     t.textContent = text;
+    // (Longer to read, longer up.)
+    const secs = Math.min(10, Math.max(4.2, text.length / 18));
+    t.style.animationDuration = `${secs}s`;
     document.body.appendChild(t);
-    setTimeout(() => t.remove(), 4400);
+    setTimeout(() => t.remove(), secs * 1000 + 200);
   }
 
   // The picture in the bar is a snapshot saved with the character: taken the first time it's
@@ -5332,9 +5679,8 @@
     }
   }
 
-  let followed = null;
   async function refreshActive() {
-    const asked = active;
+    const asked = active, began = performance.now();
     if (!asked) return;
     try {
       const res = await fetch(sheetUrl(asked));
@@ -5348,7 +5694,7 @@
           if (q.done && !questsSeen.has(q.id)) {
             const r = q.reward || {};
             const bits = [r.xp ? `+${r.xp} XP` : "", r.coins ? `+${r.coins} coins` : "", r.gems ? `+${r.gems} gems` : ""].filter(Boolean).join(", ");
-            toast(`Quest complete: ${q.title}${bits ? ` (${bits})` : ""}`);
+            toast(`${questKind(q)} complete: ${q.title}${bits ? ` (${bits})` : ""}`);
           }
         }
         if (activeSheet && c.level > activeSheet.level) toast(`Level up! ${c.name} is now level ${c.level}`);
@@ -5356,15 +5702,13 @@
       questsSeen = nowDone;
       if (casinoBusy) return; // (nothing given away while the reels are still turning)
       const changed = JSON.stringify(c) !== JSON.stringify(activeSheet);
-      // (Where they were when last looked at from here: what they've been asked since may have said
-      // where they are already.)
-      const wasIn = followed && followed.id === c.id ? followed.world : activeSheet && activeSheet.at && activeSheet.at.world;
-      if (c.at) followed = { id: c.id, world: c.at.world };
+      const was = activeSheet;
       activeSheet = c;
       if (!watching) sceneWord(c);
-      // They've gone on into the next place on the map: along with them, if they're the one being watched.
-      if (!watching && lockOn && c.at && wasIn && wasIn !== c.at.world && onScreen() === wasIn && goWhereTheyAre(c.at)) lookAt(c.name, c.at.world);
-      if (!watching) { casinoAsked(c.id, c.casino_asked); menuAsked(c.id, c.menu_asked); gunsAsked(c.id, c.shop_asked); carsAsked(c.id, c.cars_asked); grocerAsked(c.id, c.grocer_asked); cafeAsked(c.id, c.cafe_asked); auctionAsked(c.id, c.auction_asked); landAsked(c.id, c.land_asked); homeAsked(c.id, c.home_asked); storageAsked(c.id, c.storage_asked); petsAsked(c.id, c.pets_asked); auctionWord(c); journeyWord(c); bankAsked(c.id, c.bank_asked); mapAsked(c.id, c.map_asked); }
+      // Only the place they're in can be looked at. If they've gone on into the next one on the map,
+      // so does the view. (Not on news from before the last time it went somewhere.)
+      if (!watching && c.at && began > wentAt && !startEl.classList.contains("open") && goWhereTheyAre(c.at)) lookAt(c.name, c.at.world);
+      if (!watching) { casinoAsked(c.id, c.casino_asked); menuAsked(c.id, c.menu_asked); gunsAsked(c.id, c.shop_asked); carsAsked(c.id, c.cars_asked); grocerAsked(c.id, c.grocer_asked); cafeAsked(c.id, c.cafe_asked); auctionAsked(c.id, c.auction_asked); landAsked(c.id, c.land_asked); homeAsked(c.id, c.home_asked); storageAsked(c.id, c.storage_asked); musicAsked(c.id, c.music_asked); petsAsked(c.id, c.pets_asked); journalAsked(c.id, c.journal_asked); journalWord(was, c); friendsAsked(c.id, c.friends_asked); friendsWord(was, c); auctionWord(c); journeyWord(c); bankAsked(c.id, c.bank_asked); mapAsked(c.id, c.map_asked); }
       if (!changed) return;
       paintMenu();
       paintGuns();
@@ -5406,15 +5750,19 @@
   notebook.addEventListener("click", (e) => {
     if (e.target === notebook) { closeNotebook(); return; }
     const st = e.target.closest && e.target.closest("[data-scene]");
-    if (st) openScene((mainQuest(activeSheet)?.scenes || [])[Number(st.dataset.scene)]);
+    if (st) openScene((storyQuest(activeSheet)?.scenes || [])[Number(st.dataset.scene)]);
     const d = e.target.closest && e.target.closest("[data-drink]");
     if (d) doDrink(d, (text) => toast(text));
     const g = e.target.closest && e.target.closest("[data-gear]");
     if (g) doGear(g, (text) => toast(text));
+    const pal = e.target.closest && e.target.closest("[data-friend]");
+    if (pal) doFriend(pal);
     const k = e.target.closest && e.target.closest("[data-car]");
     if (k) doCar(k, (text) => toast(text));
     const f = e.target.closest && e.target.closest("[data-food]");
     if (f) doFood(f, (text) => toast(text));
+    const tune = e.target.closest && e.target.closest("[data-music]");
+    if (tune) { closeNotebook(); openMusic(tune.dataset.music); }
     const p = e.target.closest && e.target.closest("[data-pet]");
     if (p) doPet(p, (text) => toast(text));
   });
@@ -5463,7 +5811,7 @@
     const cells = [];
     for (let i = 0; i < n; i++) cells.push(invSlot(pack[i]));
     out += `<div class="sec">Pack <span class="muted">${fmt(pack.length)} / ${fmt(n)}</span></div><div class="slots pack">${cells.join("")}</div>`;
-    out += ownGear(c) + ownDrinks(c).replace("In the inventory:", "Drinks:") + ownFood(c).replace("In the inventory:", "Food:") + ownFood(c, true) + ownCars(c) + ownPets(c);
+    out += ownGear(c) + ownDrinks(c).replace("In the inventory:", "Drinks:") + ownFood(c).replace("In the inventory:", "Food:") + ownFood(c, true) + ownMusic(c) + ownCars(c) + ownPets(c);
     if (!pack.length) out += `<div class="muted">Nothing carried yet. Wood, stone and things you're given land here.</div>`;
     return out;
   }
@@ -5496,10 +5844,14 @@
     return out;
   }
 
+  // Everybody there is to say hello to: those they have, by name, and the rest by what they look like.
+  function neighbors(j) {
+    if (!j || !j.still) return "";
+    return `<ul class="roll">${j.still.map((p) => `<li><i>□</i><span>${escapeHtml(p.looks)}, ${escapeHtml(p.home)}</span></li>`).join("")}${(j.met || []).map((m) => `<li class="met-one"><i>✓</i><span>${escapeHtml(m.name)}</span></li>`).join("")}</ul>`;
+  }
   function questsPage(c) {
     const qs = c.quests || [];
     if (!qs.length) return `<div class="muted" style="margin-top:6px">No quests.</div>`;
-    const open = qs.filter((q) => !q.done), done = qs.filter((q) => q.done);
     const one = (q) => {
       const r = q.reward || {};
       const pct = Math.round((100 * (q.have || 0)) / Math.max(1, q.need || 1));
@@ -5513,17 +5865,116 @@
         <span class="box">${q.done ? "✓" : ""}</span>
         <div class="qmain"><div class="t">${escapeHtml(q.title)}</div><div class="d">${escapeHtml(q.detail)}</div>
           <div class="r">${q.done ? "Done" : `<span class="qbar"><i style="width:${pct}%"></i></span> ${fmt(q.have)} / ${fmt(q.need)}`}<span>${reward}</span></div>
+          ${q.id === "meet-the-neighbors" && !q.done ? neighbors(c.journal) : ""}
           ${told ? `<div class="told"><span>So far:</span>${told}</div>` : ""}
         </div>
       </div>`;
     };
-    const main = open.filter((q) => q.main), rest = open.filter((q) => !q.main);
-    let out = main.length ? `<div class="sec">Main quest</div>` + main.map(one).join("") : "";
-    if (rest.length) out += `<div class="sec">To do (${rest.length})</div>` + rest.map(one).join("");
-    if (!open.length) out += `<div class="muted" style="margin-top:6px">Every quest is done. More are on the way.</div>`;
-    if (done.length) out += `<div class="sec">Done (${done.length})</div>` + done.map(one).join("");
-    if (open.length) out += `<div class="muted" style="margin-top:10px">Tell ${escapeHtml(c.name)} what to do in the chat, in your own words.</div>`;
+    // The main ones, then the side ones, each with what's still to do first.
+    const section = (title, all) => {
+      const left = all.filter((q) => !q.done), done = all.filter((q) => q.done);
+      return `<div class="sec qkind"><span>${title}</span>${all.length ? `<span class="n">${done.length} of ${all.length} done</span>` : ""}</div>`
+        + (all.length ? left.concat(done).map(one).join("") : `<div class="muted">None yet.</div>`);
+    };
+    let out = section("Main quests", qs.filter((q) => q.main)) + section("Side quests", qs.filter((q) => !q.main));
+    if (qs.some((q) => !q.done)) out += `<div class="muted" style="margin-top:10px">Tell ${escapeHtml(c.name)} what to do in the chat, in your own words.</div>`;
     return out;
+  }
+
+  // Everybody they've met, the newest first, and what they've found out about each. Nobody they
+  // haven't met is named, only counted.
+  function journalPage(c) {
+    const j = c.journal || {}, met = j.met || [], of = j.of || 0;
+    const name = escapeHtml(c.name);
+    if (!met.length) return `<div style="margin-top:2px">Nobody in here yet.</div>
+      <div class="muted">Everybody in town is a stranger to ${name}. Go inside somewhere, walk up to somebody, and they'll say who they are. Whatever ${name} finds out about them is written down here.</div>`;
+    return `<div class="muted" style="margin-top:2px">${name} has met ${fmt(met.length)} of the ${fmt(of)} people in town.</div>${met.map((m) => `<div class="met">
+        <div class="face"><span>${/^data:image\/png;base64,/.test(m.face || "") ? `<img src="${escapeHtml(m.face)}" alt="">` : ""}</span></div>
+        <div class="who"><div class="nm">${escapeHtml(m.name)}<span class="at">${escapeHtml(m.home)}</span></div>
+          <ul>${(m.notes || []).map((n) => `<li>${escapeHtml(n)}</li>`).join("")}${m.more ? `<li class="more">There's more to find out. Talk to them again.</li>` : ""}</ul></div>
+      </div>`).join("")}`;
+  }
+  // Their AI opened it: once for each time it does.
+  let journalTypedAt = 0;
+  const journalAskedSeen = {};
+  function journalAsked(id, at) {
+    if (!at || journalAskedSeen[id] === at) return;
+    journalAskedSeen[id] = at;
+    if (Date.now() - journalTypedAt < 45000) { journalTypedAt = 0; return; }
+    if (active && active.id === id) openNotebook("journal");
+  }
+  // Somebody they've only just met.
+  function journalWord(was, c) {
+    if (!was || was.id !== c.id || !was.journal || !c.journal) return;
+    const knew = new Set((was.journal.met || []).map((m) => m.name));
+    const names = (c.journal.met || []).map((m) => m.name).filter((n) => !knew.has(n));
+    const q = (c.quests || []).find((x) => x.id === "meet-the-neighbors" && !x.done);
+    if (names.length) toast(`New in the journal: ${names.join(", ")}${q ? ` (${fmt((c.journal.met || []).length)} of ${fmt(c.journal.of)})` : ""}`);
+  }
+
+  // Other players' characters: who they're friends with, who's asked to be, and who else there is.
+  let friendSure = "", friendBusy = false;
+  const friendFace = (f) => {
+    const src = f.portrait_url && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(f.portrait_url) ? f.portrait_url
+      : f.portrait_at && active ? `${apiBase}/api/worlds/${encodeURIComponent(active.world)}/my-characters/${encodeURIComponent(f.id)}/portrait.png?v=${encodeURIComponent(f.portrait_at)}` : "";
+    return `<div class="face">${src ? `<img src="${escapeHtml(src)}" alt="">` : escapeHtml(String(f.name || "?").charAt(0).toUpperCase())}</div>`;
+  };
+  function friendsPage(c) {
+    const all = c.friends, name = escapeHtml(c.name);
+    if (!all) return `<div class="muted" style="margin-top:6px">Looking for them...</div>`;
+    const b = (what, f, label, yes) => `<button data-friend="${what}" data-who="${escapeHtml(f.id)}"${yes ? ' class="yes"' : ""}>${label}</button>`;
+    const row = (f, sub, acts) => `<div class="pal">${friendFace(f)}<div class="who"><div class="nm">${escapeHtml(f.name)}</div><div class="sub">${sub}</div></div><div class="acts">${acts}</div></div>`;
+    const about = (f) => `${escapeHtml(f.race || "")}${f.ai_online ? `${f.race ? " · " : ""}AI connected` : ""}`;
+    let out = "";
+    if (all.asks.length) out += `<div class="sec">Want to be friends (${fmt(all.asks.length)})</div>` + all.asks.map((f) => row(f, about(f), b("accept", f, "Accept", true) + b("decline", f, "No thanks"))).join("");
+    out += `<div class="sec">Friends${all.friends.length ? ` (${fmt(all.friends.length)})` : ""}</div>`;
+    out += all.friends.length
+      ? all.friends.map((f) => row(f, `${f.where ? `At ${escapeHtml(f.where)}`.replace(/^At Town$/, "Out in town") : ""}${f.ai_online ? " · AI connected" : ""}`, b("remove", f, friendSure === f.id ? "Click again to remove" : "Remove"))).join("")
+      : `<div class="muted">${name} hasn't made any friends yet.</div>`;
+    if (all.sent.length) out += `<div class="sec">Waiting for an answer</div>` + all.sent.map((f) => row(f, about(f), b("remove", f, "Take back"))).join("");
+    out += `<div class="sec">Others in this world</div>`;
+    out += all.others.length
+      ? all.others.map((f) => row(f, about(f), b("add", f, "Add friend", true))).join("") + (all.more ? `<div class="muted">And ${fmt(all.more)} more. Say "add" and their name in the chat.</div>` : "")
+      : `<div class="muted">${all.friends.length + all.asks.length + all.sent.length ? "Nobody else" : "Nobody else's character"} is here just now.${STANDALONE ? " This version of the game runs in your own browser, so only characters you make here can be in it." : ""}</div>`;
+    return out + `<div class="muted" style="margin-top:10px">You can say it in the chat, too: "add Sam as a friend". People who live in town are in the Journal.</div>`;
+  }
+  async function doFriend(b) {
+    const who = menuBuyer(), what = b.dataset.friend, id = b.dataset.who;
+    if (!who) { toast("Only the browser they were made in can do that."); return; }
+    if (friendBusy) return;
+    // (Taking a friend off the list takes a second click.)
+    if (what === "remove" && friendSure !== id && ((activeSheet.friends || {}).friends || []).some((f) => f.id === id)) { friendSure = id; renderNotebook(); return; }
+    friendSure = "";
+    friendBusy = true;
+    try {
+      const res = await fetch(`${who.at}/friends`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${who.token}` }, body: JSON.stringify({ do: what, who: id }) });
+      if (!res.ok) { toast((await res.text()).slice(0, 200) || "That didn't work just now."); return; }
+      const got = await res.json();
+      if (activeSheet && activeSheet.id === who.id) activeSheet.friends = got.friends;
+      toast(got.text);
+    } catch {
+      toast("Can't reach the game. Try again in a moment.");
+    } finally {
+      friendBusy = false;
+      renderNotebook();
+    }
+  }
+  // Their AI opened the page: once for each time it does.
+  let friendsTypedAt = 0;
+  const friendsAskedSeen = {};
+  function friendsAsked(id, at) {
+    if (!at || friendsAskedSeen[id] === at) return;
+    friendsAskedSeen[id] = at;
+    if (Date.now() - friendsTypedAt < 45000) { friendsTypedAt = 0; return; }
+    if (active && active.id === id) openNotebook("friends");
+  }
+  // Somebody's asked to be friends, or has said yes.
+  function friendsWord(was, c) {
+    if (!was || was.id !== c.id || !was.friends || !c.friends) return;
+    const had = (k) => new Set((was.friends[k] || []).map((f) => f.id));
+    const asks = had("asks"), friends = had("friends"), sent = had("sent");
+    for (const f of c.friends.asks) if (!asks.has(f.id)) toast(`${f.name} wants to be friends. Answer in the notebook, under Friends.`);
+    for (const f of c.friends.friends) if (!friends.has(f.id) && sent.has(f.id)) toast(`${c.name} and ${f.name} are friends now`);
   }
 
   function mapPage() {
@@ -5578,7 +6029,37 @@
       travelBusy = false;
     }
   };
-  const NB_PAGES = { inventory: ["Inventory", inventoryPage], stats: ["Stats", statsPage], quests: ["Quests", questsPage], map: ["Map", mapPage] };
+  // A building, the ground or the floor clicked on: the character walks there. (Clicking again before
+  // they've been told sends them to the newest place, and nowhere in between.)
+  let stepNext = null, stepping = false;
+  window.__wbGo = (what, x, y) => {
+    stepNext = { world: window.__wbCurrentServerId || onScreen(), do: what, x, y };
+    if (!stepping) stepOn();
+  };
+  async function stepOn() {
+    stepping = true;
+    try {
+      while (stepNext) {
+        const step = stepNext, who = menuBuyer();
+        stepNext = null;
+        if (!who) return;
+        const res = await fetch(`${who.at}/step`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${who.token}` },
+          body: JSON.stringify(step),
+        });
+        if (!res.ok) { const why = (await res.text()).slice(0, 200); if (why) toast(why); continue; }
+        const got = await res.json();
+        barChanged(who, got);
+        if (got.text && step.do !== "out") toast(got.text);
+      }
+    } catch {
+      toast("Can't reach the game. Try again in a moment.");
+    } finally {
+      stepping = false;
+    }
+  }
+  const NB_PAGES = { inventory: ["Inventory", inventoryPage], stats: ["Stats", statsPage], quests: ["Quests", questsPage], journal: ["Journal", journalPage], friends: ["Friends", friendsPage], map: ["Map", mapPage] };
   window.__wbCloseNotebook = () => closeNotebook();
 
   // The notebook's cover, rings and tabs are built once; after that only the page is redrawn,
@@ -5609,6 +6090,8 @@
     const [title, page] = NB_PAGES[notebookTab] || NB_PAGES.inventory;
     notebook.querySelector("h2").textContent = title;
     notebook.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.getAttribute("data-tab") === notebookTab));
+    const waiting = c && c.friends ? c.friends.asks.length : 0, tab = notebook.querySelector(".tab[data-tab=friends]");
+    if (tab && tab.__waiting !== waiting) { tab.__waiting = waiting; tab.innerHTML = `Friends${waiting ? `<span class="new">${fmt(waiting)}</span>` : ""}`; }
     const html = c || notebookTab === "map" ? page(c) : `<div class="muted">Opening ${escapeHtml(active ? active.name : "")}'s notebook...</div>`;
     const body = notebook.querySelector(".body");
     body.classList.toggle("map", notebookTab === "map");

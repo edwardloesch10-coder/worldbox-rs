@@ -1,32 +1,33 @@
-import { wb_report_summer } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline0.js?v=6138ffd';
-import { wb_report_ski } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline1.js?v=6138ffd';
-import { wb_look, wb_look_face, wb_pop_look } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=6138ffd';
-import { wb_pop_agent_sync_payload, wb_pop_auth_frame, wb_pop_focus_unit, wb_pop_restore_payload, wb_pop_unit_deltas, wb_push_snapshot, wb_send_auth_equip, wb_send_auth_speed } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline11.js?v=6138ffd';
-import { wb_report_critters } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline12.js?v=6138ffd';
-import { wb_report_art, wb_report_nephilim } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline13.js?v=6138ffd';
-import { wb_pop_pinch_zoom, wb_pop_world_theme, wb_world_chat } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js?v=6138ffd';
-import { wb_report_coast } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js?v=6138ffd';
-import { wb_current_world_id, wb_pop_chat_cmd, wb_pop_touch_event, wb_take_way_out } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline4.js?v=6138ffd';
-import { wb_local_pop_cmd, wb_local_pop_world, wb_local_publish, wb_local_put } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js?v=6138ffd';
-import { wb_pop_face, wb_put_face } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js?v=6138ffd';
-import { wb_report_casino } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js?v=6138ffd';
-import { wb_open_casino, wb_open_home, wb_played_name, wb_toast } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd';
-import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js?v=6138ffd"
-import * as import2 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js?v=6138ffd"
-import * as import3 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline11.js?v=6138ffd"
-import * as import4 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js?v=6138ffd"
-import * as import5 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import6 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import7 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import8 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import9 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import10 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import11 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import12 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import13 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import14 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=6138ffd"
-import * as import15 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline11.js?v=6138ffd"
-import * as import16 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js?v=6138ffd"
+import { wb_report_summer } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline0.js?v=26f9044';
+import { wb_report_ski } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline1.js?v=26f9044';
+import { wb_go, wb_open_casino, wb_open_home, wb_open_music, wb_played_name, wb_toast } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044';
+import { wb_look, wb_look_face, wb_pop_look } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline11.js?v=26f9044';
+import { wb_pop_agent_sync_payload, wb_pop_auth_frame, wb_pop_focus_unit, wb_pop_restore_payload, wb_pop_unit_deltas, wb_push_snapshot, wb_send_auth_equip, wb_send_auth_speed } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline12.js?v=26f9044';
+import { wb_report_critters } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline13.js?v=26f9044';
+import { wb_report_art, wb_report_nephilim } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline14.js?v=26f9044';
+import { wb_pop_pinch_zoom, wb_pop_world_theme, wb_world_chat } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js?v=26f9044';
+import { wb_report_coast } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline3.js?v=26f9044';
+import { wb_current_world_id, wb_pop_chat_cmd, wb_pop_touch_event, wb_take_way_out } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline4.js?v=26f9044';
+import { wb_local_pop_cmd, wb_local_pop_world, wb_local_publish, wb_local_put } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js?v=26f9044';
+import { wb_music } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js?v=26f9044';
+import { wb_pop_face, wb_put_face } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js?v=26f9044';
+import { wb_report_casino } from './snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js?v=26f9044';
+import * as import1 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js?v=26f9044"
+import * as import2 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js?v=26f9044"
+import * as import3 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline12.js?v=26f9044"
+import * as import4 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js?v=26f9044"
+import * as import5 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import6 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import7 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import8 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import9 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import10 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import11 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import12 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import13 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import14 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js?v=26f9044"
+import * as import15 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline12.js?v=26f9044"
+import * as import16 from "./snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js?v=26f9044"
 
 function __wbg_get_imports() {
     const import0 = {
@@ -1583,6 +1584,9 @@ function __wbg_get_imports() {
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
             getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
         },
+        __wbg_wb_go_415611f0c3e997a2: function(arg0, arg1, arg2, arg3) {
+            wb_go(getStringFromWasm0(arg0, arg1), arg2, arg3);
+        },
         __wbg_wb_local_pop_cmd_a5551482154643af: function(arg0) {
             const ret = wb_local_pop_cmd();
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -1609,13 +1613,19 @@ function __wbg_get_imports() {
         __wbg_wb_look_face_05714f2934c6c049: function(arg0, arg1, arg2) {
             wb_look_face(arg0 >>> 0, getStringFromWasm0(arg1, arg2));
         },
-        __wbg_wb_open_casino_7fdd7d3e6a09babe: function(arg0, arg1) {
+        __wbg_wb_music_f770e1f41e4a8541: function(arg0, arg1) {
+            wb_music(getStringFromWasm0(arg0, arg1));
+        },
+        __wbg_wb_open_casino_a13a5582f2cbc170: function(arg0, arg1) {
             wb_open_casino(getStringFromWasm0(arg0, arg1));
         },
-        __wbg_wb_open_home_dd01b72ca57489e7: function(arg0, arg1, arg2, arg3) {
+        __wbg_wb_open_home_937e418bae431ee3: function(arg0, arg1, arg2, arg3) {
             wb_open_home(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3));
         },
-        __wbg_wb_played_name_058c2de403ba9ec0: function(arg0) {
+        __wbg_wb_open_music_8a4f96ee0189f214: function(arg0, arg1) {
+            wb_open_music(getStringFromWasm0(arg0, arg1));
+        },
+        __wbg_wb_played_name_44b49a4bf3981cdb: function(arg0) {
             const ret = wb_played_name();
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
             const len1 = WASM_VECTOR_LEN;
@@ -1736,7 +1746,7 @@ function __wbg_get_imports() {
             const ret = wb_take_way_out(getStringFromWasm0(arg0, arg1), arg2 !== 0);
             return ret;
         },
-        __wbg_wb_toast_c29f50c796524f99: function(arg0, arg1) {
+        __wbg_wb_toast_17d2cdd3611942b8: function(arg0, arg1) {
             wb_toast(getStringFromWasm0(arg0, arg1));
         },
         __wbg_wb_world_chat_8a964046df2c610d: function(arg0, arg1) {
@@ -1897,21 +1907,21 @@ function __wbg_get_imports() {
         __proto__: null,
         "./worldbox_game_bg.js": import0,
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline5.js": import1,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline6.js": import2,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline11.js": import3,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js": import2,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline12.js": import3,
         "./snippets/worldbox-game-c8f92d038bcdbfcb/inline2.js": import4,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import5,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import6,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import7,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import8,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import9,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import10,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import11,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import12,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import13,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline9.js": import14,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline11.js": import15,
-        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline7.js": import16,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import5,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import6,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import7,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import8,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import9,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import10,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import11,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import12,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import13,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline10.js": import14,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline12.js": import15,
+        "./snippets/worldbox-game-c8f92d038bcdbfcb/inline8.js": import16,
     };
 }
 

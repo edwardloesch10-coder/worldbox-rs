@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><script>window.__wbServerFree = true;</script>
+<head>
+  <script>window.__wbServerFree = true;</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>WorldBox — Rust &amp; Bevy God Simulator</title>
@@ -1202,7 +1203,7 @@
           });
         }
 
-        const buildTag = new URLSearchParams(location.search).get("v") || "6138ffd";
+        const buildTag = new URLSearchParams(location.search).get("v") || "26f9044";
         const pkgBase = `${basePathPrefix}pkg/`;
 
         async function loadWasmModuleWithRetry() {
@@ -1251,7 +1252,8 @@
 
     boot();
   </script>
-  <script src="./local-play.js?v=6138ffd" defer></script>
-  <script src="./agent-town.js?v=6138ffd" defer></script>
+  <script src="./local-play.js?v=26f9044" defer></script>
+  <script src="./music.js?v=26f9044" defer></script>
+  <script src="./agent-town.js?v=26f9044" defer></script>
 </body>
 </html>
