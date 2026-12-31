@@ -2,6 +2,7 @@
 //! One drawing does for the price board, the showroom floor, the customers' bays and the road.
 
 use super::car_lot::Ride;
+use crate::pixel_art::PixelArt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shape {
@@ -44,8 +45,6 @@ const TYRE: Rgb = [48, 45, 52];
 const LAMP: Rgb = [255, 244, 176];
 const TAIL: Rgb = [232, 58, 46];
 const SEAT: Rgb = [92, 58, 42];
-const SKIN: Rgb = [232, 186, 148];
-const HAIR: Rgb = [92, 58, 38];
 const LOG: Rgb = [146, 94, 54];
 const LOG_END: Rgb = [226, 186, 128];
 
@@ -129,12 +128,34 @@ impl Pen {
         self.oval(cx, cy, r * 0.24, r * 0.24, lit(hub, -90));
     }
 
-    /// Somebody's head and shoulders, as far down as the bottom of the window.
-    fn driver(&mut self, x: f32, y: f32, sill: f32) {
-        let top = y + 4.4;
-        self.fill(x - 5.4, top, x + 5.4, sill, [74, 112, 168], |px, py| py < sill && ((px - x) / 5.4).powi(2) + ((py - top - 4.6) / 4.6).powi(2) <= 1.0 || py >= top + 4.6 && py < sill);
-        self.oval(x, y, 4.3, 4.6, SKIN);
-        self.oval(x - 1.0, y - 2.4, 4.2, 2.8, HAIR);
+    /// Whoever's driving, out of their own picture (facing right): the middle of them at `x` and the
+    /// top of the picture at `y`, `k` of the drawing's units to a 32nd of their height, down to the
+    /// `to`th of those. Behind `glass`, only what's seen through it.
+    fn person(&mut self, who: &PixelArt, x: f32, y: f32, k: f32, to: f32, glass: bool) {
+        let one = who.height as f32 / 32.0;
+        let half = who.width as f32 / one / 2.0 * k;
+        for py in 0..self.h {
+            for px in 0..self.w {
+                let (dx, dy) = ((px as f32 + 0.5) / self.k - (x - half), (py as f32 + 0.5) / self.k - y);
+                if dx < 0.0 || dy < 0.0 || dx >= half * 2.0 || dy >= to * k {
+                    continue;
+                }
+                let (sx, sy) = ((dx / k * one) as usize, (dy / k * one) as usize);
+                let Some(c) = (sx < who.width).then(|| who.pixels.get(sy * who.width + sx)).flatten().filter(|c| c[3] > 127) else { continue };
+                let at = &mut self.px[py * self.w + px];
+                if !glass || [GLASS, SHINE].contains(&[at[0], at[1], at[2]]) {
+                    *at = [c[0], c[1], c[2], 255];
+                }
+            }
+        }
+    }
+
+    /// Whoever's driving, through a window from `top` to `sill`: their head and the top of their
+    /// shoulders, as big as there's room for.
+    fn through(&mut self, who: &PixelArt, x: f32, top: f32, sill: f32) {
+        let head = head_of(who);
+        let k = ((sill - top) / (SHOULDERS - head)).clamp(0.72, 1.0);
+        self.person(who, x, sill - SHOULDERS * k, k, SHOULDERS, true);
     }
 
     /// A dark line round the whole of it.
@@ -152,14 +173,78 @@ impl Pen {
     }
 }
 
-/// A picture of a car, `long` pixels being its length side on (see [`size`]). `manned`: there's
-/// somebody in it.
-pub fn picture(r: &Ride, view: View, long: usize, manned: bool) -> Picture {
+/// How far down somebody's picture their shoulders are, and their hips, in 32nds of it.
+const SHOULDERS: f32 = 17.0;
+const HIPS: f32 = 22.0;
+
+/// How far down it the top of them is (or their hat, if it isn't a very tall one).
+fn head_of(who: &PixelArt) -> f32 {
+    let first = who.pixels.iter().position(|c| c[3] > 127).map_or(0, |i| i / who.width.max(1));
+    (first as f32 * 32.0 / who.height as f32).clamp(2.0, 6.0)
+}
+
+/// Whether it's the line that's drawn round people.
+fn edge(c: [u8; 4]) -> bool {
+    c[..3].iter().map(|v| *v as u32).sum::<u32>() < 77
+}
+
+fn alike(a: [u8; 4], b: [u8; 4]) -> bool {
+    (0..3).map(|i| (a[i] as i32 - b[i] as i32).pow(2)).sum::<i32>() < 60 * 60
+}
+
+/// The color there's most of between these rows (in 32nds), leaving out the line round them.
+fn most(who: &PixelArt, from: f32, to: f32) -> Option<[u8; 4]> {
+    let row = |r: f32| ((r / 32.0 * who.height as f32) as usize).min(who.height) * who.width;
+    let mut seen: Vec<([u8; 4], usize)> = Vec::new();
+    for &c in who.pixels[row(from)..row(to)].iter().filter(|c| c[3] > 127 && !edge(**c)) {
+        match seen.iter_mut().find(|s| s.0 == c) {
+            Some(s) => s.1 += 1,
+            None => seen.push((c, 1)),
+        }
+    }
+    // (All in black: that, then.)
+    seen.into_iter().max_by_key(|s| s.1).map(|s| s.0).or_else(|| who.pixels[row(from)..row(to)].iter().copied().find(|c| c[3] > 127))
+}
+
+/// Somebody seen from behind: the back of their head where their face was, and their clothes with
+/// nothing down the front.
+fn from_behind(who: &PixelArt) -> PixelArt {
+    let mut p = who.clone();
+    let (Some(face), Some(top)) = (most(who, 8.0, 13.0), most(who, 15.0, 21.0)) else { return p };
+    let line = |i: usize| who.pixels.get(i).copied().filter(|c| c[3] > 127);
+    // (They face right, so the back of their head's the left of it, just inside the line round them.)
+    let rows = |a: usize, b: usize| a * who.height / 32..b * who.height / 32;
+    let hair = rows(7, 11)
+        .filter_map(|y| (0..who.width).filter_map(|x| line(y * who.width + x)).find(|c| !edge(*c)))
+        .find(|c| !alike(*c, face))
+        .or_else(|| most(who, 4.0, 7.0).filter(|c| !alike(*c, face)))
+        .unwrap_or(face);
+    let mut bare = false;
+    for y in rows(0, 22) {
+        let r = y * 32 / who.height;
+        let on: Vec<usize> = (0..who.width).filter(|&x| line(y * who.width + x).is_some()).collect();
+        let (Some(&l), Some(&rt)) = (on.first(), on.last()) else { continue };
+        bare |= r < 13 && on.iter().any(|&x| alike(who.pixels[y * who.width + x], face));
+        for x in l + 1..rt {
+            let c = &mut p.pixels[y * who.width + x];
+            if r < 13 && bare {
+                *c = hair;
+            } else if (14..22).contains(&r) && x > l + 2 && x + 2 < rt {
+                *c = top;
+            }
+        }
+    }
+    p
+}
+
+/// A picture of a car, `long` pixels being its length side on (see [`size`]). `driver`:
+/// the picture of whoever's in it, as they are on foot.
+pub fn picture(r: &Ride, view: View, long: usize, driver: Option<&PixelArt>) -> Picture {
     let (w, h) = size(view, long);
     let mut p = Pen { k: long as f32 / LONG, w, h, px: vec![[0; 4]; w * h] };
     match view {
-        View::Side => side(&mut p, r, manned),
-        _ => end_on(&mut p, r, view == View::Coming, manned),
+        View::Side => side(&mut p, r, driver),
+        _ => end_on(&mut p, r, view == View::Coming, driver),
     }
     p.outlined()
 }
@@ -174,7 +259,7 @@ fn window(p: &mut Pen, q: &[(f32, f32)]) {
     p.poly(&band, SHINE);
 }
 
-fn side(p: &mut Pen, r: &Ride, manned: bool) {
+fn side(p: &mut Pen, r: &Ride, driver: Option<&PixelArt>) {
     let (body, trim) = (r.paint, r.trim);
     let (hi, lo) = (lit(body, 42), lit(body, -36));
     // The usual lights and bumpers, at a height.
@@ -193,10 +278,18 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
             p.rect(18.0, 11.0, 62.0, 1.6, lit(trim, 50));
             p.rect(30.0, 28.0, 5.0, 14.0, SEAT);
             p.rect(30.0, 38.0, 19.0, 4.6, lit(SEAT, 30));
-            if manned {
-                p.driver(42.0, 25.0, 38.0);
-            }
             p.rect(60.0, 30.0, 2.0, 10.0, INK);
+            if let Some(who) = driver {
+                // Sat up on the seat, legs out in front of them and a hand on the wheel
+                let rgb = |c: Option<[u8; 4]>| c.map_or(SEAT, |c| [c[0], c[1], c[2]]);
+                let (legs, sleeve, hand) = (rgb(most(who, 22.0, 26.0)), rgb(most(who, 15.0, 21.0)), rgb(most(who, 8.0, 13.0)));
+                p.person(who, 41.0, 39.0 - HIPS, 1.0, HIPS, false);
+                p.poly(&[(37.0, 36.0), (56.0, 35.0), (58.0, 47.0), (52.0, 47.0), (52.0, 42.0), (37.0, 42.0)], INK);
+                p.poly(&[(38.0, 37.0), (55.0, 36.0), (57.0, 47.0), (53.0, 47.0), (52.4, 41.0), (38.0, 41.0)], legs);
+                p.poly(&[(43.0, 30.6), (57.6, 31.2), (57.6, 35.6), (43.0, 35.0)], INK);
+                p.rect(43.0, 31.8, 13.0, 2.4, lit(sleeve, -22));
+                p.rect(56.0, 31.4, 4.0, 3.4, hand);
+            }
             p.poly(&[(18.0, 41.0), (52.0, 41.0), (56.0, 46.0), (62.0, 46.0), (66.0, 34.0), (80.0, 36.0), (85.0, 46.0), (85.0, 53.0), (18.0, 53.0)], body);
             p.rect(18.0, 49.0, 67.0, 4.0, trim);
             p.rect(80.0, 39.0, 4.0, 4.0, LAMP);
@@ -219,8 +312,8 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
                 p.rect(x, 15.0, 3.0, 13.0, [196, 92, 70]);
             }
             window(p, &[(73.0, 15.0), (85.0, 15.0), (91.0, 29.0), (73.0, 29.0)]);
-            if manned {
-                p.driver(78.0, 20.4, 29.0);
+            if let Some(who) = driver {
+                p.through(who, 81.0, 15.0, 29.0);
             }
             for x in [50.0, 71.0] {
                 p.rect(x, 14.0, 1.0, 38.0, lo);
@@ -254,8 +347,8 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
             p.rect(63.0, 47.0, 38.0, 6.0, lo);
             p.rect(85.0, 29.0, 14.0, 2.0, hi);
             window(p, &[(69.0, 13.0), (79.0, 13.0), (82.0, 27.0), (69.0, 27.0)]);
-            if manned {
-                p.driver(75.0, 18.6, 27.0);
+            if let Some(who) = driver {
+                p.through(who, 75.0, 13.0, 27.0);
             }
             p.rect(67.0, 29.0, 1.0, 20.0, lo);
             p.rect(98.0, 34.0, 4.0, 14.0, CHROME);
@@ -276,8 +369,8 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
             p.rect(72.0, 32.0, 23.0, 2.0, hi);
             window(p, &[(16.0, 19.0), (34.0, 19.0), (34.0, 30.0), (16.0, 30.0)]);
             window(p, &[(39.0, 19.0), (62.0, 19.0), (67.0, 30.0), (39.0, 30.0)]);
-            if manned {
-                p.driver(56.0, 23.4, 30.0);
+            if let Some(who) = driver {
+                p.through(who, 54.0, 19.0, 30.0);
             }
             p.rect(36.0, 17.0, 1.2, 30.0, lo);
             p.rect(68.0, 32.0, 1.2, 14.0, lo);
@@ -304,8 +397,8 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
             p.rect(3.0, 37.0, 96.0, 3.0, trim);
             p.rect(72.0, 30.0, 23.0, 1.8, hi);
             window(p, &[(48.0, 18.0), (62.0, 18.0), (69.0, 29.0), (48.0, 29.0)]);
-            if manned {
-                p.driver(57.0, 22.6, 29.0);
+            if let Some(who) = driver {
+                p.through(who, 57.0, 18.0, 29.0);
             }
             // Wood in the back
             for (x, y) in [(6.0, 24.0), (15.0, 24.0), (24.0, 24.0), (33.0, 24.0), (10.0, 17.6), (19.0, 17.6), (28.0, 17.6)] {
@@ -323,8 +416,8 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
             let gold = r.shape == Shape::Roadster;
             p.rect(37.0, 26.0, 7.0, 10.0, trim);
             p.rect(50.0, 27.0, 6.0, 9.0, trim);
-            if manned {
-                p.driver(52.0, 22.0, 36.0);
+            if let Some(who) = driver {
+                p.person(who, 51.0, 15.0, 1.0, HIPS, false);
             }
             p.poly(&[(60.0, 35.0), (68.0, 21.0), (70.6, 21.0), (66.0, 35.0)], GLASS);
             p.poly(&[(67.0, 21.0), (70.6, 21.0), (66.0, 35.0), (63.6, 35.0)], CHROME);
@@ -387,8 +480,8 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
                 window(p, &[(lefts[0], gy0), (mid - 1.5, gy0), (mid - 1.5, gy1), (lefts[1], gy1)]);
                 window(p, &[(mid + 1.5, gy0), (rights[0], gy0), (rights[1], gy1), (mid + 1.5, gy1)]);
             }
-            if manned {
-                p.driver(mid + 7.4, gy0 + 4.4, gy1);
+            if let Some(who) = driver {
+                p.through(who, if shape == Shape::Wagon { 53.4 } else { mid + 7.4 }, gy0, gy1);
             }
             for x in [mid, rights[1] + 3.0] {
                 p.rect(x, belt + 2.0, 1.0, 12.0, lo);
@@ -444,7 +537,9 @@ fn side(p: &mut Pen, r: &Ride, manned: bool) {
 }
 
 /// From the front or the back, looking down on it a little, so there's its roof as well.
-fn end_on(p: &mut Pen, r: &Ride, front: bool, manned: bool) {
+fn end_on(p: &mut Pen, r: &Ride, front: bool, driver: Option<&PixelArt>) {
+    let behind = driver.filter(|_| !front).map(from_behind);
+    let driver = behind.as_ref().or(driver);
     let (body, trim) = (r.paint, r.trim);
     let (hi, lo) = (lit(body, 42), lit(body, -36));
     let c = ACROSS / 2.0;
@@ -468,24 +563,40 @@ fn end_on(p: &mut Pen, r: &Ride, front: bool, manned: bool) {
             for s in [-1.0, 1.0] {
                 p.rect(c + s * 12.0 - 1.0, 14.0, 2.0, 24.0, CHROME);
             }
-            p.rect(c - 8.0, 30.0, 16.0, 10.0, SEAT);
-            if manned {
-                p.driver(c, 24.0, 38.0);
+            // (From behind, they're the other side of the back of the seat.)
+            if front {
+                p.rect(c - 8.0, 30.0, 16.0, 10.0, SEAT);
+            }
+            if let Some(who) = driver {
+                p.person(who, c, 39.0 - HIPS, 1.0, HIPS, false);
+            }
+            if !front {
+                p.rect(c - 8.0, 32.0, 16.0, 8.0, SEAT);
             }
             p.rect(c - 15.0, 8.0, 30.0, 8.0, trim);
             p.rect(c - 15.0, 8.0, 30.0, 2.0, lit(trim, 50));
         }
         Shape::Convertible | Shape::Roadster => {
-            p.rect(c - 14.0, 25.0, 11.0, 10.0, trim);
-            p.rect(c + 3.0, 25.0, 11.0, 10.0, trim);
-            if manned && !front {
-                p.driver(c - 8.0, 21.0, 34.0);
+            let seats = |p: &mut Pen| {
+                p.rect(c - 14.0, 26.0, 11.0, 9.0, trim);
+                p.rect(c + 3.0, 26.0, 11.0, 9.0, trim);
+            };
+            // (On the side the wheel's on: their left, which is the right from in front.)
+            let x = if front { c + 8.0 } else { c - 8.0 };
+            if front {
+                seats(p);
+            }
+            if let Some(who) = driver {
+                p.person(who, x, 13.0, 1.0, HIPS, false);
+            }
+            if !front {
+                seats(p);
             }
             if front {
                 p.poly(&[(c - 15.0, 24.0), (c + 15.0, 24.0), (c + 18.0, 35.0), (c - 18.0, 35.0)], CHROME);
                 p.poly(&[(c - 13.0, 26.0), (c + 13.0, 26.0), (c + 15.6, 34.0), (c - 15.6, 34.0)], GLASS);
-                if manned {
-                    p.driver(c - 8.0, 26.0, 34.0);
+                if let Some(who) = driver {
+                    p.person(who, x, 13.0, 1.0, HIPS, true);
                 }
             }
         }
@@ -495,8 +606,8 @@ fn end_on(p: &mut Pen, r: &Ride, front: bool, manned: bool) {
             p.poly(&[(c - half + 5.0, top), (c + half - 5.0, top), (c + half - 2.0, glass), (c + half, sill + 2.0), (c - half, sill + 2.0), (c - half + 2.0, glass)], roof);
             p.poly(&[(c - half + 6.0, top + 1.0), (c + half - 6.0, top + 1.0), (c + half - 5.0, glass - 2.0), (c - half + 5.0, glass - 2.0)], lit(roof, 26));
             window(p, &[(c - half + 5.0, glass), (c + half - 5.0, glass), (c + half - 3.0, sill), (c - half + 3.0, sill)]);
-            if manned {
-                p.driver(c + if front { half * 0.4 } else { -half * 0.4 }, glass + 5.2, sill);
+            if let Some(who) = driver {
+                p.through(who, c + if front { half * 0.4 } else { -half * 0.4 }, glass, sill);
             }
             match shape {
                 Shape::Van => {
@@ -562,9 +673,9 @@ fn end_on(p: &mut Pen, r: &Ride, front: bool, manned: bool) {
                 p.oval(c, 33.0, 8.4, 8.4, TYRE);
                 p.oval(c, 33.0, 4.6, 4.6, CHROME);
             }
-            // (There's what they're carrying to be seen from behind.)
+            // (There's what they're carrying to be seen from behind, with whoever's driving over the top of it.)
             Shape::Pickup | Shape::Rig => {
-                let (from, high) = if r.shape == Shape::Rig { (12.0, 4) } else { (22.0, 2) };
+                let (from, high) = if r.shape == Shape::Rig { (23.0, 3) } else { (29.4, 1) };
                 for row in 0..high {
                     for k in 0..3 {
                         let (x, y) = (c - 11.0 + k as f32 * 11.0, from + row as f32 * 8.0);
@@ -590,13 +701,24 @@ fn end_on(p: &mut Pen, r: &Ride, front: bool, manned: bool) {
 mod tests {
     use super::*;
     use crate::village::car_lot::STOCK;
+    use crate::village::looks::{self, Look};
+    use crate::world::Race;
+
+    const VIEWS: [View; 3] = [View::Side, View::Coming, View::Going];
+
+    /// Somebody dressed up as this.
+    fn as_a(outfit: &str) -> PixelArt {
+        let look = Look { outfit: (!outfit.is_empty()).then(|| outfit.to_string()), ..Look::of("Rowan") };
+        crate::parse_pixel_art(&looks::picture(Race::Human, &look).art, crate::MAX_AVATAR_ART_DIM).unwrap()
+    }
 
     #[test]
     fn every_car_is_drawn_from_every_side() {
+        let who = as_a("");
         for r in &STOCK {
-            for long in [56, 96, 156] {
-                for view in [View::Side, View::Coming, View::Going] {
-                    let p = picture(r, view, long, true);
+            for long in [56, 104, 156] {
+                for view in VIEWS {
+                    let p = picture(r, view, long, Some(&who));
                     assert_eq!((p.width, p.height), size(view, long));
                     let on = p.pixels.iter().filter(|c| c[3] > 0).count();
                     assert!(on * 10 > p.pixels.len() * 3, "{} {view:?}", r.name);
@@ -606,17 +728,61 @@ mod tests {
                 }
             }
         }
-        if let Ok(dir) = std::env::var("CAR_PICTURES") {
-            for (i, r) in STOCK.iter().enumerate() {
-                for (v, view) in [View::Side, View::Coming, View::Going].into_iter().enumerate() {
-                    for long in [56, 156] {
-                        let p = picture(r, view, long, true);
-                        let mut out = format!("P7\nWIDTH {}\nHEIGHT {}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", p.width, p.height).into_bytes();
-                        out.extend(p.pixels.iter().flatten());
-                        std::fs::write(format!("{dir}/car-{i:02}-{v}-{long}.pam"), out).unwrap();
-                    }
-                }
+    }
+
+    #[test]
+    fn whoevers_driving_is_who_is_seen_in_it() {
+        let (plain, wizard) = (as_a(""), as_a("wizard"));
+        for r in &STOCK {
+            for view in VIEWS {
+                let of = |who| picture(r, view, 104, who).pixels;
+                let differ = |a: &[[u8; 4]], b: &[[u8; 4]]| a.iter().zip(b).filter(|(a, b)| a != b).count();
+                let (empty, one, other) = (of(None), of(Some(&plain)), of(Some(&wizard)));
+                assert!(differ(&empty, &one) > 50, "{} {view:?}: {}", r.name, differ(&empty, &one));
+                assert!(differ(&one, &other) > 30, "{} {view:?}: {}", r.name, differ(&one, &other));
+                // Their own hair, and their face from any side but behind (where there's a neck, and hands).
+                let has = |c: [u8; 4]| one.iter().zip(&empty).filter(|(a, e)| a != e && **a == c).count();
+                let (face, hair) = (most(&plain, 8.0, 13.0).unwrap(), most(&plain, 4.0, 6.0).unwrap());
+                assert!(has(hair) > 4, "{} {view:?}", r.name);
+                assert!(if view == View::Going { has(face) < 20 && has(hair) > has(face) } else { has(face) > 8 }, "{} {view:?}: {}", r.name, has(face));
             }
         }
+    }
+
+    #[test]
+    fn nobody_has_a_face_on_the_back_of_their_head() {
+        for (outfit, _, _) in looks::OUTFITS {
+            let p = as_a(outfit);
+            let face = most(&p, 8.0, 13.0).unwrap();
+            let from = from_behind(&p);
+            assert_eq!((from.width, from.height), (p.width, p.height));
+            let at = |p: &PixelArt| p.pixels[p.width * 8..p.width * 12].iter().filter(|c| **c == face).count();
+            // (All there is of a bald head, or one in a mask, is what it's made of.)
+            let same = p.pixels[p.width * 7..p.width * 11].chunks(p.width).any(|r| r.iter().find(|c| c[3] > 127 && !edge(**c)).is_some_and(|c| alike(*c, face)));
+            assert!(same || at(&from) * 3 < at(&p), "{outfit}: {} of {}", at(&from), at(&p));
+        }
+    }
+
+    /// Every car with different people in it, to `$ART_OUT/cars.ppm`.
+    #[test]
+    #[ignore]
+    fn preview_cars() {
+        let dir = std::env::var("ART_OUT").unwrap_or_else(|_| ".".into());
+        let people = ["", "wizard", "cowboy", "ninja", "astronaut", "princess"].map(as_a);
+        let (w, h) = (6 * 110, 12 * 66);
+        let mut px = vec![[126u8, 168, 96]; w * h];
+        for (i, r) in STOCK.iter().enumerate() {
+            let mut x = 0;
+            for (n, view) in VIEWS.into_iter().chain(VIEWS).enumerate() {
+                let p = picture(r, view, 104, Some(&people[if n < 3 { 0 } else { 1 + i % 5 }]));
+                for (k, c) in p.pixels.iter().enumerate().filter(|(_, c)| c[3] > 0) {
+                    px[(i * 66 + k / p.width) * w + x + k % p.width] = [c[0], c[1], c[2]];
+                }
+                x += p.width + 6;
+            }
+        }
+        let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+        out.extend(px.iter().flatten());
+        std::fs::write(format!("{dir}/cars.ppm"), out).unwrap();
     }
 }

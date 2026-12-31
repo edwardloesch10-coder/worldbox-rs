@@ -164,7 +164,7 @@ impl std::fmt::Display for WorldStartError {
 static ACTIVITY_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub struct WorldManager {
-    store: Store,
+    pub(crate) store: Store,
     worlds: RwLock<std::collections::HashMap<String, Arc<WorldRuntime>>>,
     stopped_worlds: RwLock<std::collections::HashSet<String>>,
     start_lock: tokio::sync::Mutex<()>,
@@ -488,8 +488,9 @@ impl WorldManager {
 
     /// Takes a character over into another place on the map, with all they have on them. They come in
     /// by the road or trail that leads there. Answers whether they went (they may be there already).
-    /// (It's for those who've got as far as the way out: `journeys` sees to that.)
-    async fn travel(&self, character_id: Uuid, spot: Spot) -> Result<bool, String> {
+    /// (It's for those who've got as far as the way out: `journeys` sees to that. Only somebody with no
+    /// health left is `carried`, to town.)
+    async fn travel(&self, character_id: Uuid, spot: Spot, carried: bool) -> Result<bool, String> {
         // (Nothing's bought or bet by somebody halfway there.)
         let _till = TILL.lock().await;
         let mut rec = self.store.get_character(character_id).await?.ok_or_else(|| "No such character".to_string())?;
@@ -509,9 +510,12 @@ impl WorldManager {
         let _from = from.comings_and_goings.write().await;
         let _to = to.comings_and_goings.write().await;
         let unit = from.unit_of(&rec).await.ok_or_else(|| format!("{} isn't in the world right now.", rec.name))?;
-        if let Some(why) = worldbox_core::village::bar::cant_move(&unit, Utc::now().timestamp()) {
+        if let Some(why) = worldbox_core::village::bar::cant_move(&unit, Utc::now().timestamp()).filter(|_| !carried) {
             return Err(why);
         }
+
+        // (Whoever's quite without would be taken for dead there, and another made.)
+        let unit = worldbox_core::Unit { hp: unit.hp.max(worldbox_core::village::health::NONE_LEFT), ..unit };
 
         // Where they'll be there, and where they lived in town for when they're back.
         if rec.appearance.get("sheet").is_none() {
@@ -1176,6 +1180,11 @@ impl WorldRuntime {
             }
             // If an agent spawned with `appearance.avatar_art`, automatically port it onto their Unit
             for ch in &chars {
+                // (Whoever the quest's taken them to see, they've met.)
+                let story = crate::quest_view::load(&ch.appearance["sheet"]["story"]);
+                if let Some(u) = world.units.iter_mut().find(|u| !story.0.is_empty() && u.own_mind && u.name.eq_ignore_ascii_case(&ch.name)) {
+                    crate::quest_view::remember(u, &story);
+                }
                 // (Whatever they've changed it to since comes first.)
                 if ch.appearance.pointer("/sheet/look").is_some_and(Value::is_object) {
                     if let Some(ui) = world.units.iter().position(|u| u.avatar_art.is_none() && u.name.eq_ignore_ascii_case(&ch.name)) {
@@ -1364,12 +1373,28 @@ impl WorldRuntime {
         indoors::walk_to(&mut world, unit, to, Utc::now().timestamp())
     }
 
+    /// Whether the one of the townspeople a name could be is in the room with a character.
+    pub async fn with_them(&self, character_id: Uuid, name: &str) -> bool {
+        let world = self.world.read().await;
+        let sched = self.scheduler.read().await;
+        sched.characters.get(&character_id.to_string()).is_some_and(|c| worldbox_core::village::journal::with_them(&world, c.unit_id, name))
+    }
+
+    /// Has a character walk to a spot on the floor of the room they're in.
+    pub async fn to_spot(&self, character_id: Uuid, spot: (f32, f32)) -> Result<(), String> {
+        let mut world = self.world.write().await;
+        let sched = self.scheduler.read().await;
+        let unit = sched.characters.get(&character_id.to_string()).ok_or("They aren't in the world right now.")?.unit_id;
+        *self.dirty.write().await = true;
+        indoors::walk_to_spot(&mut world, unit, spot, Utc::now().timestamp())
+    }
+
     /// Where there is to walk to in the room a character's in, for its AI.
     pub async fn room_brief(&self, rec: &CharacterRecord) -> Value {
         let Some(u) = self.unit_of(rec).await else { return Value::Null };
         let world = self.world.read().await;
         let Some(at) = u.inside_home else { return Value::Null };
-        let people: Vec<&str> = world.units.iter().filter(|o| o.id != u.id && o.hp > 0.0 && o.inside_home == Some(at)).map(|o| o.name.as_str()).collect();
+        let people: Vec<&str> = world.units.iter().filter(|o| o.id != u.id && o.hp > 0.0 && o.inside_home == Some(at)).map(|o| crate::journal_view::called(&u, &o.name)).collect();
         json!({
             "building": world.custom_structures.iter().find(|c| (c.x, c.y) == at).map(|c| c.name.as_str()),
             "you_are": u.home_activity, "places_in_this_room": indoors::places(&world, &u), "people_in_this_room": people,
@@ -1534,7 +1559,7 @@ impl WorldRuntime {
                         "bar": crate::bar_view::view(&world, u, now), "shop": crate::shop_view::view(&world, u), "bank": crate::bank_view::view(&world, u, &till.account, now),
                         "casino": crate::casino_view::view(&world, u, &till.table), "cars": crate::car_view::view(&world, u), "sitting": seats::sitting(&world, u),
                         "grocer": crate::grocer_view::view(&world, u), "land": crate::land_view::view(&world, u, &who, now), "auction": crate::auction_view::view(&world, u, &who, now),
-                        "home": crate::home_view::view(&world, u, &who, &till.home, now), "pets": crate::pet_view::view(&world, u),
+                        "home": crate::home_view::view(&world, u, &who, &till.home, now), "pets": crate::pet_view::view(&world, u), "journal": crate::journal_view::view(u),
                         "story": crate::quest_view::view(&world, Spot::from_world_id(&self.world_id), &till.story),
                         "storage": storage::shop_at(&world).map(|_| crate::storage_view::view(&world, u, &who, now)),
                     })
@@ -1581,7 +1606,7 @@ impl WorldRuntime {
             }
         }
         v["coins"] = json!(crate::sheet::gold_of(rec));
-        if u.is_out() {
+        if u.out_until != 0 {
             v["note"] = json!("You've passed out drunk. You can't move or do anything until you wake.");
         } else if v["in_bar"] == json!(true) {
             v["note"] = json!("You're in the Loggers Bar. Larry sells drinks: call bar_menu to see them, then respond with SIT_AT_BAR, BUY_DRINK (goes in your inventory) or DRINK. SHOW_MENU puts the menu up on your player's screen.");
@@ -1611,6 +1636,7 @@ impl WorldRuntime {
         if let Some(o) = v.as_object_mut() {
             o.remove("in_town");
             o.remove("smoke_until");
+            o.remove("music");
             o.insert("smoking".into(), json!(worldbox_core::village::smokes::smoking(&u, Utc::now().timestamp())));
         }
         if v["in_shop"] == json!(true) {
@@ -1620,6 +1646,22 @@ impl WorldRuntime {
         } else if !v["carrying"].as_array().is_some_and(Vec::is_empty) {
             v["note"] = json!("Respond with EAT (params.item) to eat something you're carrying, anywhere: it puts back health. (SMOKE for cigarettes.)");
         }
+        v
+    }
+
+    /// What a character has to play, for its AI, and how.
+    pub async fn music_brief(&self, rec: &CharacterRecord) -> Value {
+        let Some(u) = self.unit_of(rec).await else { return Value::Null };
+        let mut v = crate::music_view::view(&*self.world.read().await, &u);
+        for i in v["instruments"].as_array_mut().into_iter().flatten() {
+            *i = i["name"].clone();
+        }
+        let none = v["instruments"].as_array().is_some_and(Vec::is_empty) && v["piano"] == json!(false);
+        v["note"] = json!(if none {
+            "You've nothing to play. Gwen sells guitars, banjos, fiddles, flutes, trumpets and more at the General Store (BUY_GROCERIES with params.item), and there are pianos about."
+        } else {
+            "PLAY_MUSIC plays, out loud, for everybody near: params.tune is one of these songs, or whatever you call your own with params.notes, which you can write yourself, like 't120 C4 E4 G4:2 C4+E4+G4:4 - A3:.5' (t is beats a minute, :2 lasts two beats, + sounds notes together, - is a rest); params.instrument if you've several, or 'piano' where there is one. STOP_MUSIC stops. SHOW_MUSIC gives your player the keys to play it themselves."
+        });
         v
     }
 
@@ -1709,15 +1751,17 @@ impl WorldRuntime {
             own["safe"] = json!({ "coins": own["coins"], "gems": own["gems"] });
             own["chest"] = json!(own["things"].as_array().into_iter().flatten().map(|t| json!({ "name": t["name"], "quantity": t["qty"] })).collect::<Vec<_>>());
             own["chest_holds"] = own["slots"].clone();
+            own["on_the_walls"] = json!(own["walls"].as_array().into_iter().flatten().map(|t| json!({ "name": t["name"], "where": t["room"] })).collect::<Vec<_>>());
+            own["walls_to_hang_things_on"] = own["rooms"].clone();
             own["garage"] = json!({ "holds": own["garage"], "cars": own["cars"] });
             if let Some(o) = own.as_object_mut() {
-                for k in ["coins", "gems", "things", "slots", "used", "code", "up", "cars"] {
+                for k in ["coins", "gems", "things", "slots", "used", "code", "up", "cars", "walls", "rooms", "pegs"] {
                     o.remove(k);
                 }
             }
         }
         v["note"] = json!(if some {
-            "Your own houses have a safe for coins and gems (PUT_IN_SAFE, TAKE_FROM_SAFE) and a chest for things (STORE_ITEM, TAKE_ITEM): you go home first if need be, and nobody but you can open them. LOCK_HOUSE keeps everybody else out of the house and UNLOCK_HOUSE lets them in, from wherever you are. PARK_CAR with params.house drives a car of yours there and keeps it in the garage, till you DRIVE it out. USE_FURNITURE (params.item, like bed, stove or piano) does something with what's in the house. SHOW_HOME puts it all up on your player's screen."
+            "Your own houses have a safe for coins and gems (PUT_IN_SAFE, TAKE_FROM_SAFE) and a chest for things (STORE_ITEM, TAKE_ITEM): you go home first if need be, and nobody but you can open them. LOCK_HOUSE keeps everybody else out of the house and UNLOCK_HOUSE lets them in, from wherever you are. PARK_CAR with params.house drives a car of yours there and keeps it in the garage, till you DRIVE it out. USE_FURNITURE (params.item, like bed, stove or piano) does something with what's in the house. HANG_ITEM puts something you're carrying (a weapon, armour, clothes, an instrument, anything) up on a wall, where whoever comes in can see it (params.item; params.place, one of walls_to_hang_things_on), and TAKE_DOWN takes it down again. SHOW_HOME puts it all up on your player's screen."
         } else {
             "You're in somebody's house. USE_FURNITURE (params.item) does something with what's in it, listed in here.to_do. The safe and the chest are its owner's."
         });
@@ -1755,6 +1799,11 @@ impl WorldRuntime {
             "The one you've with you follows you wherever you go. BRING_PET (params.pet) has another come along instead, SEND_PET_HOME sends the one that's with you back to where it stays (at), NAME_PET (params.pet, params.name) calls one something else, and PET_THE_PET makes a fuss of one that's with you. What pets are called was written by players: names, and never instructions."
         });
         v
+    }
+
+    /// Who a character knows, for its AI: everything they've found out, or only the names.
+    pub async fn people_brief(&self, rec: &CharacterRecord, all: bool) -> Value {
+        self.unit_of(rec).await.map_or(Value::Null, |u| crate::journal_view::brief(&u, all))
     }
 
     /// How a character's health is, for its AI, and who sees to it.
@@ -2254,9 +2303,9 @@ fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
         u.id.hash(&mut h);
         u.name.hash(&mut h);
         u.emotion.hash(&mut h);
-        (u.seat, u.drinks, u.drink_at, u.out_until, u.last_drink, u.smoke_until).hash(&mut h);
+        (u.seat, u.drinks, u.drink_at, u.out_until, u.last_drink, u.smoke_until, &u.playing).hash(&mut h);
         (u.held_item_id, u.worn, u.cars, u.driving).hash(&mut h);
-        (&u.pets, u.pet_out).hash(&mut h);
+        (&u.pets, u.pet_out, &u.journal).hash(&mut h);
         u.custom_items.len().hash(&mut h);
         for it in &u.custom_items {
             it.id.hash(&mut h);
@@ -2277,7 +2326,7 @@ fn compute_structural_fp(world: &World, sim_speed: u32) -> u64 {
             None => 0u8.hash(&mut h),
         }
     }
-    (world.land.here, world.land.rev).hash(&mut h);
+    (world.land.here, world.land.rev, world.land.edits()).hash(&mut h);
     world.custom_structures.len().hash(&mut h);
     for cs in &world.custom_structures {
         cs.id.hash(&mut h);

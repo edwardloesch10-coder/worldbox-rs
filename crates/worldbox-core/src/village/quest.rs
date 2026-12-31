@@ -299,6 +299,9 @@ pub fn next(world: &mut World, unit_id: u32, here: Spot, story: &mut Story, now:
             1 => "Find my dog. Please. And take the rifle.",
             _ => "You did right by him. Keep the rifle.",
         };
+        // (Whoever's come to see them has the first word, as it goes in the notebook.)
+        let first = step.scene.iter().find(|l| l.who == YOU).map_or("", |l| l.text);
+        super::journal::opens(world, ui, who, first);
         aloud(world, who, &name, word);
     }
     match story.done(DOG) {
@@ -316,7 +319,7 @@ pub fn next(world: &mut World, unit_id: u32, here: Spot, story: &mut Story, now:
 }
 
 /// A word with Larry or Robert, when what's next isn't with them.
-pub fn chat(world: &mut World, unit_id: u32, who: &'static str, story: &Story, now: i64) -> Result<String, String> {
+pub fn chat(world: &mut World, unit_id: u32, who: &'static str, words: &str, story: &Story, now: i64) -> Result<String, String> {
     let ui = bar::awake(world, unit_id, now)?;
     let name = world.units[ui].name.clone();
     let shop = if who == LARRY { LARRYS } else { ROBERTS };
@@ -324,6 +327,7 @@ pub fn chat(world: &mut World, unit_id: u32, who: &'static str, story: &Story, n
         return Err(format!("{name} has to be with {who}, at {}, for that.", travel::the(shop)));
     }
     face_to_face(world, unit_id, who, now);
+    super::journal::opens(world, ui, who, words);
     let said = small_talk(who, story.done(DOG));
     aloud(world, who, &name, said);
     Ok(format!("{who} says: \"{said}\""))
@@ -409,7 +413,7 @@ mod tests {
         assert!(next(&mut world, id, Spot::TOWN, &mut story, NOW).is_err(), "out in the street");
         put(&mut world, id, ROBERTS);
         assert!(next(&mut world, id, Spot::TOWN, &mut story, NOW).is_err(), "Larry's first");
-        assert!(chat(&mut world, id, ROBERT, &story, NOW).unwrap().contains("ask Larry"));
+        assert!(chat(&mut world, id, ROBERT, "", &story, NOW).unwrap().contains("ask Larry"));
         put(&mut world, id, LARRYS);
         assert!(next(&mut world, id, Spot::TOWN, &mut story, NOW).unwrap().contains("Dry Gulch"));
         assert!(world.units.iter().find(|u| u.id == id).unwrap().seat.is_some(), "they've sat down at the bar to hear it");
@@ -438,7 +442,7 @@ mod tests {
         next(&mut world, id, Spot::TOWN, &mut story, NOW).unwrap();
         assert!(step(&story).is_none() && !has(&world, id, BONES_NAME) && !has(&world, id, COLLAR_NAME) && has(&world, id, RIFLE_NAME));
         assert!(next(&mut world, id, Spot::TOWN, &mut story, NOW).is_err(), "that's all there is so far");
-        assert!(chat(&mut world, id, ROBERT, &story, NOW).unwrap().contains("out back"));
+        assert!(chat(&mut world, id, ROBERT, "", &story, NOW).unwrap().contains("out back"));
         assert_eq!(world.units.iter().find(|u| u.id == id).unwrap().custom_items.len(), 1, "one rifle");
     }
 

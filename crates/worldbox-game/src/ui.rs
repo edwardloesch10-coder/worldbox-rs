@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use worldbox_core::{GodPower, World};
 
 use crate::chat::ChatRes;
+use crate::strangers::Strangers;
 use crate::{CameraCommand, PowerTab, SandboxRes};
 
 // Unified modern Gray shadcn/ui design tokens (shared with HTML/CSS overlays)
@@ -876,6 +877,13 @@ pub fn sync_zoom_label(
                     .filter(|u| u.inside_home == Some((hx, hy)))
                     .map(|u| u.name.as_str())
                     .collect();
+                let unknown = inside_names.iter().filter(|n| sandbox.strangers.has(n)).count();
+                let mut inside_names: Vec<String> = inside_names.into_iter().filter(|n| !sandbox.strangers.has(n)).map(str::to_string).collect();
+                match unknown {
+                    0 => {}
+                    1 => inside_names.push("a stranger".into()),
+                    n => inside_names.push(format!("{n} strangers")),
+                }
                 // The casino town's rooms are never empty: the staff in them are casino.rs's.
                 let staff = sandbox
                     .world
@@ -919,15 +927,15 @@ fn chat_name_colour(name: &str) -> &'static str {
 
 /// What's in the World Chat, for the page: who's talking, who to, when and what they said, and
 /// the colours of their names.
-fn chat_for_page(msgs: &[worldbox_core::ChatMessage]) -> String {
+fn chat_for_page(msgs: &[worldbox_core::ChatMessage], strangers: Strangers) -> String {
     serde_json::Value::from(
         msgs.iter()
             .map(|m| {
                 serde_json::json!({
                     "id": m.id,
-                    "who": m.speaker_name,
+                    "who": strangers.name(&m.speaker_name),
                     "colour": chat_name_colour(&m.speaker_name),
-                    "to": m.target_name,
+                    "to": strangers.name(&m.target_name),
                     "to_colour": chat_name_colour(&m.target_name),
                     "at": worldbox_core::daytime::twelve_hour(&m.clock_hhmm),
                     "text": m.text,
@@ -940,12 +948,12 @@ fn chat_for_page(msgs: &[worldbox_core::ChatMessage]) -> String {
 
 /// Gives the page the World Chat whenever a new message comes in. It's shown there, in the
 /// same window as the talk with one's own character (`#pc-talk` in `web/agent-town.js`).
-pub fn send_world_chat(sandbox: Res<SandboxRes>, mut shown: Local<Option<(u64, usize, u32)>>) {
+pub fn send_world_chat(sandbox: Res<SandboxRes>, mut shown: Local<Option<(u64, usize, u32, Strangers)>>) {
     let msgs = &sandbox.world.chat_messages;
-    let now = (sandbox.world.seed, msgs.len(), msgs.last().map(|m| m.id).unwrap_or(0));
+    let now = (sandbox.world.seed, msgs.len(), msgs.last().map(|m| m.id).unwrap_or(0), sandbox.strangers);
     if *shown != Some(now) {
         *shown = Some(now);
-        crate::chat::wb_world_chat(&chat_for_page(msgs));
+        crate::chat::wb_world_chat(&chat_for_page(msgs, sandbox.strangers));
     }
 }
 
@@ -964,10 +972,13 @@ mod chat_tests {
             clock_hhmm: "16:50".into(),
             created_tick: 0,
         };
-        let v: serde_json::Value = serde_json::from_str(&chat_for_page(&[m])).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&chat_for_page(&[m.clone()], Strangers::default())).unwrap();
         assert_eq!((v[0]["id"].as_u64(), v[0]["who"].as_str(), v[0]["at"].as_str()), (Some(7), Some("Dave"), Some("4:50 PM")));
         assert_eq!(v[0]["text"], "She's \"not\" <rusty>");
         assert_eq!(v[0]["colour"], chat_name_colour("Dave"));
-        assert_eq!(chat_for_page(&[]), "[]");
+        assert_eq!(chat_for_page(&[], Strangers::default()), "[]");
+        // Somebody the character being played hasn't met isn't given away.
+        let v: serde_json::Value = serde_json::from_str(&chat_for_page(&[m], Strangers::to(&worldbox_core::World::generate_for_world_id("norcal-town", 1), "Ann"))).unwrap();
+        assert_eq!(v[0]["who"], worldbox_core::village::journal::STRANGER);
     }
 }

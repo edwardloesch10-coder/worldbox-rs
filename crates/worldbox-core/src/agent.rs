@@ -531,6 +531,8 @@ pub struct AgentScheduler {
     pub open_country: bool,
     /// Who's out on foot, and where they're going.
     walks: HashMap<String, Walk>,
+    /// Who's run out of health and come round again, and what they're to be told about it.
+    came_round: Vec<(String, String)>,
 }
 
 /// Somebody out of doors: the way they're walking, and what they do at the end of it.
@@ -564,6 +566,48 @@ pub struct Walks(HashMap<String, Walk>);
 impl AgentScheduler {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whoever's come round after running out of health, since this was last asked: which character,
+    /// and what to tell them.
+    pub fn came_round(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.came_round)
+    }
+
+    pub fn anybody_came_round(&self) -> bool {
+        !self.came_round.is_empty()
+    }
+
+    /// Has somebody with no health left come round, wherever they are.
+    pub fn come_round_here(&mut self, world: &mut World, character_id: &str) {
+        let Some(unit_id) = self.characters.get(character_id).map(|c| c.unit_id) else { return };
+        self.walks.remove(character_id);
+        if let Some(told) = crate::village::health::come_round(world, unit_id) {
+            self.came_round.push((character_id.to_string(), told));
+        }
+    }
+
+    /// Whether somebody's come round and hasn't been told so yet.
+    pub fn just_came_round(&self, character_id: &str) -> bool {
+        self.came_round.iter().any(|(id, _)| id == character_id)
+    }
+
+    /// Sees to whoever's out of health. In a place with no hospital that isn't a town, they lie where
+    /// they are until whoever keeps the map takes them to one.
+    fn see_to_the_hurt(&mut self, world: &mut World) {
+        if !world.units.iter().any(|u| u.is_down()) {
+            return;
+        }
+        let down: Vec<(String, u32)> = self.characters.values().filter(|c| world.units.iter().any(|u| u.id == c.unit_id && u.is_down())).map(|c| (c.character_id.clone(), c.unit_id)).collect();
+        for (id, unit_id) in down {
+            self.walks.remove(&id);
+            if crate::village::health::out_on_the_map(world) {
+                continue;
+            }
+            if let Some(told) = crate::village::health::come_round(world, unit_id) {
+                self.came_round.push((id, told));
+            }
+        }
     }
 
     pub fn register_character(
@@ -920,6 +964,8 @@ impl AgentScheduler {
             }
         }
         crate::village::bar::sober_up(world, now_epoch_secs);
+        self.see_to_the_hurt(world);
+        crate::village::music::step(world, now_epoch_secs);
         crate::village::auction::step(world, now_epoch_secs);
         crate::village::land::step(world, now_epoch_secs);
         crate::village::storage::step(world, now_epoch_secs);

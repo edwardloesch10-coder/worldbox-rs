@@ -22,7 +22,7 @@ pub const KEEPER: &str = "Dave";
 pub const COUNTER_TILES: (isize, isize, isize) = (33, 14, 14);
 /// The floor between the prize cabinet and the counter, in tiles: Dave's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (33.6, 9.0, 46.4, 13.92);
-const AT_COUNTER: f32 = 13.9;
+pub(super) const AT_COUNTER: f32 = 13.9;
 /// Where customers stand to be served.
 const IN_FRONT: f32 = 16.7;
 /// The till, in tiles from the left.

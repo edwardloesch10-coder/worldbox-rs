@@ -18,7 +18,7 @@ pub fn stock() -> Vec<Value> {
     car_lot::STOCK
         .iter()
         .map(|r| {
-            let p = picture(r, View::Side, 84, false);
+            let p = picture(r, View::Side, 84, None);
             json!({ "name": r.name, "kind": r.kind, "price": r.price, "sells_for": car_lot::gives(r), "note": r.note, "does": does(r), "off_road": r.rough,
                 "icon": super::icons::pixels_data_url(r.name, p.width, p.height, &p.pixels) })
         })

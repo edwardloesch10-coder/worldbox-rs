@@ -16,7 +16,7 @@ pub const KEEPER: &str = "Lovely Linda";
 pub const COUNTER_TILES: (isize, isize, isize) = (24, 9, 32);
 /// The floor between the shelves and the bar, in tiles: Linda's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (24.7, 6.6, 55.3, 8.92);
-const AT_COUNTER: f32 = 8.9;
+pub(super) const AT_COUNTER: f32 = 8.9;
 /// Where customers stand to be served: between the bar and its stools.
 const IN_FRONT: f32 = 12.3;
 /// The two chalkboards over the bar, and the pastry case on it, in pixels of the room's picture:

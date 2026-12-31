@@ -19,7 +19,7 @@ pub const SOBERING: i64 = 10;
 pub const COUNTER_TILES: (isize, isize, isize) = (31, 11, 18);
 /// The floor behind the desk, in tiles: Jojo's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (31.7, 7.2, 48.3, 10.92);
-const AT_COUNTER: f32 = 10.9;
+pub(super) const AT_COUNTER: f32 = 10.9;
 /// Where people stand to be seen to.
 const IN_FRONT: f32 = 13.7;
 /// The middle of the desk, as a room position: where to look to see it.
@@ -106,8 +106,21 @@ fn jojo_says(world: &mut World, to: &str, line: &str) -> String {
     format!("{KEEPER}: \"{line}\"")
 }
 
-/// Whether somebody's health's down enough to be worth doing anything about. (It comes back by itself
-/// before long, so it mostly isn't: it's drink that Jojo sees most of.)
+/// What Jojo says to somebody who's been carried in with no health left (`health::come_round`).
+pub(super) fn welcome(world: &mut World, to: &str) -> String {
+    let line = bar::picked(world, WAKE_UP);
+    jojo_says(world, to, line)
+}
+
+const WAKE_UP: &[&str] = &[
+    "Morning, sunshine. You ran yourself down to nothing. Slow clap.",
+    "Oh good, you're awake. I had five coins on the other thing.",
+    "They carried you in like a rolled-up rug. Lie still, rug.",
+    "Zero health. ZERO. I've met rocks in better shape than you.",
+    "Welcome back. No, you can't have the window bed. That's my lunch bed.",
+];
+
+/// Whether somebody's health's down enough to be worth doing anything about.
 pub fn hurt(u: &Unit) -> bool {
     u.hp < u.max_hp - 0.5
 }
@@ -162,16 +175,17 @@ fn remark(world: &World, u: &Unit, now: i64) -> String {
 }
 
 /// Passes the time of day with Jojo, who doesn't.
-pub fn chat(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
+pub fn chat(world: &mut World, unit_id: u32, words: &str, now: i64) -> Result<String, String> {
     let ui = bar::awake(world, unit_id, now)?;
     go(world, unit_id, now)?;
     let (who, line) = (world.units[ui].name.clone(), remark(world, &world.units[ui], now));
+    super::journal::opens(world, ui, KEEPER, words);
     Ok(jojo_says(world, &who, &line))
 }
 
 /// How somebody is, in Jojo's opinion: nothing to pay.
 pub fn check_up(world: &mut World, unit_id: u32, now: i64) -> Result<String, String> {
-    let said = chat(world, unit_id, now)?;
+    let said = chat(world, unit_id, "How am I looking, Jojo?", now)?;
     let u = world.units.iter().find(|u| u.id == unit_id).ok_or("They aren't in the world right now.")?;
     let health = (u.hp / u.max_hp.max(1.0) * 100.0).round().clamp(1.0, 100.0) as i64;
     let todo = match bill(u) {
@@ -308,6 +322,7 @@ mod tests {
                 heard.insert(line);
             }
         }
+        assert!(WAKE_UP.iter().all(|l| l.chars().count() <= MAX_SAY_LENGTH));
         assert!(heard.len() >= 18, "only {} things to say", heard.len());
     }
 
@@ -324,7 +339,7 @@ mod tests {
         // Somebody's own character isn't put there: they're to walk.
         leave(&mut w, ann, NOW).unwrap();
         unit_mut(&mut w, ann).own_mind = true;
-        for why in [chat(&mut w, ann, NOW).unwrap_err(), treat(&mut w, ann, 90, NOW).unwrap_err(), lie_down(&mut w, ann, NOW).unwrap_err()] {
+        for why in [chat(&mut w, ann, "", NOW).unwrap_err(), treat(&mut w, ann, 90, NOW).unwrap_err(), lie_down(&mut w, ann, NOW).unwrap_err()] {
             assert_eq!(travel::wanted_at(&why), Some(SHOP));
         }
     }

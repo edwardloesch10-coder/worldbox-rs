@@ -4,7 +4,7 @@
 #![allow(dead_code)] // (each of the two uses its own share of it)
 
 use serde_json::{json, Value};
-use worldbox_core::village::{bar, hospital};
+use worldbox_core::village::{bar, hospital, journal};
 use worldbox_core::{Unit, World};
 
 /// Something to do at the hospital.
@@ -13,12 +13,14 @@ pub struct Ask {
     /// "go", "leave", "chat" (a word with Jojo), "check" (how they are), "treat" (put right what's
     /// wrong) or "rest" (lie down in a bed).
     pub what: String,
+    /// What they say to Jojo ("chat"), or hello if it's nothing.
+    pub words: String,
 }
 
 impl Ask {
     pub fn one(what: &str) -> Result<Self, String> {
         match what {
-            "go" | "leave" | "chat" | "check" | "treat" | "rest" => Ok(Ask { what: what.to_string() }),
+            "go" | "leave" | "chat" | "check" | "treat" | "rest" => Ok(Ask { what: what.to_string(), ..Default::default() }),
             other => Err(format!("'{other}' isn't something to do at the hospital.")),
         }
     }
@@ -40,7 +42,7 @@ impl Ask {
 pub fn hear(said: &str) -> Option<Ask> {
     let line = format!(" {} ", bar::plain(said));
     let has = |words: &[&str]| words.iter().any(|w| line.contains(&format!(" {w} ")));
-    let ask = |what: &str| Some(Ask { what: what.to_string() });
+    let ask = |what: &str| Some(Ask { what: what.to_string(), ..Default::default() });
     // (The old summer camp has an infirmary, which is somewhere else.)
     if has(&["infirmary"]) {
         return None;
@@ -69,7 +71,7 @@ pub fn hear(said: &str) -> Option<Ask> {
         return ask("check");
     }
     if jojo && has(&["talk", "speak", "chat", "ask", "tell", "say", "hi", "hello", "greet", "see", "visit", "meet", "find", "go to", "flirt", "bother", "annoy", "compliment", "thank", "word"]) {
-        return ask("chat");
+        return Some(Ask { what: "chat".into(), words: super::journal_view::words_told(said) });
     }
     if here && has(&["go", "goto", "head", "visit", "walk", "run", "get to", "take me", "take yourself", "enter", "check in", "drop by", "drop in"]) && !has(&["drive"]) {
         return ask("go");
@@ -83,7 +85,10 @@ pub fn act(world: &mut World, unit_id: u32, ask: &Ask, gold: i64, now: i64) -> R
     match ask.what.as_str() {
         "go" => hospital::go(world, unit_id, now).map(free),
         "leave" => hospital::leave(world, unit_id, now).map(free),
-        "chat" => hospital::chat(world, unit_id, now).map(free),
+        "chat" => {
+            let said = hospital::chat(world, unit_id, &ask.words, now)?;
+            Ok(free(said + &journal::talked(world, unit_id, hospital::KEEPER)))
+        }
         "check" => hospital::check_up(world, unit_id, now).map(free),
         "treat" => hospital::treat(world, unit_id, gold, now),
         "rest" => hospital::lie_down(world, unit_id, now).map(free),
@@ -96,6 +101,7 @@ pub fn brief(world: &World, u: &Unit) -> Value {
     json!({
         "percent": (u.hp / u.max_hp.max(1.0) * 100.0).round().clamp(0.0, 100.0) as i64,
         "in_hospital": hospital::in_shop(world, u),
+        "wears_down": "Cigarettes (5 health each), drinking on once you're drunk (10 a drink, 20 for passing out), fire, lava and deep water. It comes back only slowly by itself (about 1 a minute, 10 in a bed): food, your own bed at home and Nurse Jojo are quicker. If it gets to nothing you black out and wake up in a bed at Mercy Hospital with half of it back. Tell your player when it's low; don't do anything about it unless they say so.",
         "note": format!("Nurse Jojo at Mercy Hospital, on the highway east of the car dealership, patches people up for {} coins and sobers them up for {}, and is sassy about it. When your player asks for it, respond with SEE_NURSE (params.what: chat, check, treat or rest): you go there first, however far it is. Tell your player what Jojo said, word for word.", hospital::PATCHING, hospital::SOBERING),
     })
 }
@@ -126,8 +132,9 @@ mod tests {
             ("go to the hospital and get some rest", "rest"),
             ("leave the hospital", "leave"),
         ] {
-            assert_eq!(hear(said), Some(Ask { what: what.into() }), "{said}");
+            assert_eq!(hear(said), Some(Ask { what: what.into(), ..Default::default() }), "{said}");
         }
+        assert_eq!(hear("say \"see you later\" to Jojo"), Some(Ask { what: "chat".into(), words: "See you later".into() }));
         for said in [
             "go to the infirmary", "where is the hospital?", "who is Jojo?", "talk to Larry", "go to bed", "lie down on the sofa", "check out the bank",
             "drive to the hospital", "look at you go", "buy a beer", "dress up as a nurse", "change your skin to a doctor", "heal", "get a dog",

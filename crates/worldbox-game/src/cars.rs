@@ -1,13 +1,16 @@
-//! Cars as they're drawn: whoever's out driving is shown as their car, with their name over it, and
+//! Cars as they're drawn: whoever's out driving is shown in their car, as they look, with their name over it, and
 //! the ones people keep stand in their bays at the Car Dealership, or in the garage at home, while
 //! that's what's open.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use bevy::prelude::*;
 use worldbox_core::village::car_art::{self, View};
 use worldbox_core::village::car_lot::{self, BAY, BAYS, IN_THE_ROOM, STOCK};
 use worldbox_core::village::land;
+use worldbox_core::Unit;
 
 use crate::buildings::{active_expanded_home, INTERIOR_ROOM_H, INTERIOR_ROOM_W};
 use crate::sprites::{make_rgba_image, UnitVisualPool};
@@ -16,7 +19,8 @@ use crate::SandboxRes;
 /// How long a car is out on the map, in world units (somebody on foot is 12.6 tall), and how many
 /// pixels its picture is.
 const ON_THE_ROAD: f32 = 40.0;
-const PIXELS: usize = 81;
+/// (Whoever's in it is drawn pixel for pixel, at this.)
+const PIXELS: usize = 104;
 /// How far under the middle of somebody their feet are.
 const FEET: f32 = 6.3;
 
@@ -25,8 +29,8 @@ struct OnTheRoad {
     root: Entity,
     shell: Entity,
     name: String,
-    /// Which car it is, how it's seen and whether its nose is to the left.
-    looks: (usize, View, bool),
+    /// Which car it is, how it's seen, whether its nose is to the left, and how whoever's in it looks.
+    looks: (usize, View, bool, u64),
     was: Vec2,
     /// The way it's been going lately.
     heading: Vec2,
@@ -48,11 +52,18 @@ fn standing(sandbox: &SandboxRes) -> Vec<Kept> {
 
 #[derive(Resource, Default)]
 pub struct Cars {
-    pictures: HashMap<(usize, View), Handle<Image>>,
+    pictures: HashMap<(usize, View, u64), Handle<Image>>,
     out: HashMap<u32, OnTheRoad>,
     /// What's standing in the bays, and what of it is drawn.
     kept: Vec<Kept>,
     parked: Vec<Entity>,
+}
+
+/// What there is to how somebody looks, as a number.
+fn look_of(u: &Unit) -> u64 {
+    let mut h = DefaultHasher::new();
+    (&u.name, u.race as u8, &u.avatar_art, u.worn).hash(&mut h);
+    h.finish()
 }
 
 /// How a car going this way is seen. It has to turn a good way before it's seen differently, so
@@ -69,17 +80,6 @@ fn seen(heading: Vec2, was: (View, bool)) -> (View, bool) {
         (false, true) => (View::Going, was.1),
         (false, false) => (View::Coming, was.1),
     }
-}
-
-pub fn label(parent: &mut ChildBuilder, name: &str, y: f32, lift: f32) {
-    let wide = (name.chars().count().clamp(2, 16) as f32 * 4.4 + 6.0).max(20.0);
-    parent.spawn((Sprite { color: Color::srgba(0.11, 0.12, 0.15, 0.82), custom_size: Some(Vec2::new(wide, 9.5)), ..default() }, Transform::from_xyz(0.0, y, lift)));
-    parent.spawn((
-        Text2d::new(name.to_string()),
-        TextFont { font_size: 15.0, ..default() },
-        TextColor(Color::srgb(0.99, 0.96, 0.86)),
-        Transform::from_xyz(0.0, y + 0.2, lift + 0.01).with_scale(Vec3::splat(0.45)),
-    ));
 }
 
 /// Shows everybody who's driving in their car, in place of them on foot.
@@ -114,10 +114,10 @@ pub fn sync_cars(
                 .spawn((Transform::from_xyz(at.x, at.y, 2.3), Visibility::Hidden))
                 .with_children(|p| {
                     shell = p.spawn(Sprite::default()).id();
-                    label(p, &u.name, 20.0, crate::render::NAME_LIFT);
+                    crate::names::tag(p, &u.name, 20.0, crate::render::NAME_LIFT);
                 })
                 .id();
-            OnTheRoad { root, shell, name: u.name.clone(), looks: (usize::MAX, View::Side, false), was: at, heading: Vec2::ZERO }
+            OnTheRoad { root, shell, name: u.name.clone(), looks: (usize::MAX, View::Side, false, 0), was: at, heading: Vec2::ZERO }
         });
         let step = at - car.was;
         car.was = at;
@@ -125,18 +125,19 @@ pub fn sync_cars(
         if step.length() < 40.0 {
             car.heading = car.heading.lerp(step, (time.delta_secs() * 9.0).min(1.0));
         }
+        let look = look_of(u);
         let (view, left) = seen(car.heading, (car.looks.1, car.looks.2));
         let (w, h) = car_art::size(view, PIXELS);
         let size = Vec2::new(w as f32, h as f32) * (ON_THE_ROAD / PIXELS as f32);
-        if car.looks != (i, view, left) {
-            let image = cars.pictures.entry((i, view)).or_insert_with(|| {
-                let p = car_art::picture(&STOCK[i], view, PIXELS, true);
+        if car.looks != (i, view, left, look) {
+            let image = cars.pictures.entry((i, view, look)).or_insert_with(|| {
+                let p = car_art::picture(&STOCK[i], view, PIXELS, Some(&crate::sprites::likeness(u)));
                 make_rgba_image(&mut images, p.width, p.height, p.pixels)
             });
             // (Just made, it isn't there to be changed till the next frame.)
             if let Ok(mut sp) = sp_q.get_mut(car.shell) {
                 (sp.image, sp.custom_size, sp.flip_x) = (image.clone(), Some(size), view == View::Side && left);
-                car.looks = (i, view, left);
+                car.looks = (i, view, left, look);
             }
         }
         let going = car.heading.length() > 0.05;
@@ -171,7 +172,7 @@ pub fn sync_cars(
     let (w, h) = car_art::size(View::Side, IN_THE_ROOM);
     let k = INTERIOR_ROOM_W / worldbox_core::INTERIOR_W as f32;
     for (whose, i, (x, y)) in &kept {
-        let p = car_art::picture(&STOCK[*i], View::Side, IN_THE_ROOM, false);
+        let p = car_art::picture(&STOCK[*i], View::Side, IN_THE_ROOM, None);
         let image = make_rgba_image(&mut images, p.width, p.height, p.pixels);
         // The middle of the bay, in the room; the car stands on the front of it.
         let (mx, bottom) = ((x + BAY.0 / 2.0) * 16.0 * k - INTERIOR_ROOM_W / 2.0, INTERIOR_ROOM_H / 2.0 - (y + BAY.1 - 0.3) * 16.0 * k);
@@ -179,7 +180,7 @@ pub fn sync_cars(
         let car = commands
             // (Nose to the door.)
             .spawn((Sprite { image, flip_x: whose.is_empty() && *x < 40.0, custom_size: Some(Vec2::new(w as f32 * k, tall)), ..default() }, Transform::from_xyz(mx, bottom + tall / 2.0, crate::buildings::room_depth(y.floor() + 1.0))))
-            .with_children(|p| if !whose.is_empty() { label(p, whose, -tall / 2.0 + 4.0, 0.07) })
+            .with_children(|p| if !whose.is_empty() { crate::names::tag(p, whose, -tall / 2.0 + 4.0, 0.07) })
             .id();
         cars.parked.push(car);
     }
@@ -189,6 +190,25 @@ pub fn sync_cars(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_look_like_themselves_in_their_cars() {
+        let mut w = worldbox_core::World::generate_for_world_id("norcal-town", 1);
+        let id = w.spawn_unit(worldbox_core::Race::Human, 120.0, 60.0, Default::default()).unwrap();
+        let ui = w.units.iter().position(|u| u.id == id).unwrap();
+        w.units[ui].name = "Rowan".into();
+        let drawn = |u: &Unit| car_art::picture(&STOCK[1], View::Side, PIXELS, Some(&crate::sprites::likeness(u))).pixels;
+        let (plain, was) = (drawn(&w.units[ui]), look_of(&w.units[ui]));
+        // (Blonde, in an orange shirt.)
+        assert!(plain.contains(&[214, 174, 86, 255]) && crate::sprites::likeness(&w.units[ui]).width == 24);
+        let look = worldbox_core::village::looks::Look { outfit: Some("pirate".into()), ..worldbox_core::village::looks::Look::of("Rowan") };
+        worldbox_core::village::looks::dress(&mut w, ui, &look);
+        assert!(look_of(&w.units[ui]) != was && drawn(&w.units[ui]) != plain);
+        let was = look_of(&w.units[ui]);
+        w.units[ui].race = worldbox_core::Race::Dwarf;
+        w.units[ui].avatar_art = None;
+        assert!(look_of(&w.units[ui]) != was && drawn(&w.units[ui]) != plain);
+    }
 
     #[test]
     fn a_car_is_seen_the_way_its_going() {

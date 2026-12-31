@@ -80,10 +80,12 @@
     return [level, left, level * 100];
   }
 
-  // Just the main one (as sheet.rs): what's said in it, and where, the game knows (village/quest.rs).
-  const QUESTS = [{ id: "missing-dog", title: "The Missing Dog", detail: "Find out what's been going on in this town.", goal: ["story", 5], xp: 100, coins: 40, gems: 0 }];
+  // As sheet.rs. What's said in the main one, and where, the game knows (village/quest.rs).
+  const QUESTS = [{ id: "missing-dog", main: true, title: "The Missing Dog", detail: "Find out what's been going on in this town.", goal: ["story", 5], xp: 100, coins: 40, gems: 0 },
+    { id: "meet-the-neighbors", main: false, title: "Meet the Neighbors", detail: "Say hello to everybody who lives in town.", goal: ["greet", 21], xp: 200, coins: 100, gems: 0 }];
 
-  function progress(q, sheet, unit, places) {
+  // (`journal` is who they've met: their unit's, or what's kept of it while they're off screen.)
+  function progress(q, sheet, unit, places, journal) {
     const [kind, arg] = q.goal;
     switch (kind) {
       case "ai": return [0, 1];
@@ -91,6 +93,7 @@
       case "stone": return [Math.min(unit ? unit.stone : 0, arg), arg];
       case "kills": return [Math.min(unit ? unit.kills : 0, arg), arg];
       case "story": return [Math.min((sheet.story || {})[q.id] || 0, arg), arg];
+      case "greet": return [Math.min((((unit && unit.journal) || journal || {}).met || []).length, arg), arg];
       case "level": return [Math.min(levelFor(sheet.experience || 0)[0], arg), arg];
       case "visit": {
         if (!unit) return [0, 1];
@@ -104,11 +107,11 @@
     return [0, 1];
   }
 
-  function advanceQuests(sheet, unit, places) {
+  function advanceQuests(sheet, unit, places, journal) {
     const finished = [];
     for (;;) {
       const done = sheet.quests_done || {};
-      const next = QUESTS.find((q) => !done[q.id] && (([have, need]) => have >= need)(progress(q, sheet, unit, places)));
+      const next = QUESTS.find((q) => !done[q.id] && (([have, need]) => have >= need)(progress(q, sheet, unit, places, journal)));
       if (!next) break;
       sheet.experience = (sheet.experience || 0) + next.xp;
       sheet.gold = (sheet.gold || 0) + next.coins;
@@ -173,6 +176,44 @@
     return { in_casino: null, hand: t.hand || null, last: t.last || null, rounds: t.rounds || 0, up: { coins: up("coins"), gems: up("gems") } };
   }
 
+  // Friends (as friends_view.rs). Everybody there is here was made in this browser, by the one person,
+  // so nobody has to wait for an answer.
+  function friendsOf(town, rec) {
+    const mine = (rec.sheet.friends || {}).added || {};
+    const out = { friends: [], asks: [], sent: [], others: [], more: 0 };
+    for (const c of charsIn(town)) {
+      if (c.id === rec.id) continue;
+      const v = { id: c.id, name: c.name, race: c.race, ai_online: false, portrait_url: c.portrait_url || "" };
+      if (mine[c.id]) out.friends.push(Object.assign(v, { since: mine[c.id], where: c.at ? c.place || "River Bend" : "Town" })); else out.others.push(v);
+    }
+    return out;
+  }
+  function doFriends(town, id, what, who) {
+    const all = charsIn(town), rec = all.find((c) => c.id === id);
+    const want = String(who || "").trim().toLowerCase();
+    const added = (c) => (c.sheet.friends = Object.assign({ added: {} }, c.sheet.friends)).added;
+    const mine = added(rec);
+    if (what === "list") {
+      const names = all.filter((c) => mine[c.id]).map((c) => c.name);
+      return { text: names.length ? `${rec.name} is friends with ${names.join(", ")}.` : `${rec.name} hasn't made any friends yet.`, friends: friendsOf(town, rec) };
+    }
+    const them = all.find((c) => c.id !== id && (c.id === who || c.name.toLowerCase() === want));
+    if (!them) return { error: what === "accept" || what === "decline" ? `Nobody's asked ${rec.name} to be friends.` : "" };
+    const already = !!mine[them.id];
+    if (what === "add" || what === "accept") {
+      if (already) return { error: `${rec.name} and ${them.name} are friends already.` };
+      mine[them.id] = nowIso();
+      added(them)[id] = mine[them.id];
+    } else {
+      if (!already) return { error: `${rec.name} and ${them.name} aren't friends.` };
+      delete mine[them.id];
+      delete added(them)[id];
+    }
+    saveChar(town, rec);
+    saveChar(town, them);
+    return { text: what === "remove" || what === "decline" ? `${rec.name} and ${them.name} aren't friends any more.` : `${rec.name} and ${them.name} are friends now.`, friends: friendsOf(town, rec) };
+  }
+
   const stories = new Map();
   function sheetView(town, rec) {
     const sheet = rec.sheet;
@@ -182,18 +223,18 @@
     const done = sheet.quests_done || {};
     const quests = QUESTS.map((q) => {
       const when = done[q.id] || null;
-      const p = progress(q, sheet, unit, places);
+      const p = progress(q, sheet, unit, places, rec.journal);
       const [have, needQ] = when ? [p[1], p[1]] : p;
       const view = {
-        id: q.id, title: q.title, detail: q.detail, have, need: needQ, done: !!when, done_at: when,
+        id: q.id, main: !!q.main, title: q.title, detail: q.detail, have, need: needQ, done: !!when, done_at: when,
         reward: { xp: q.xp, coins: q.coins, gems: q.gems },
       };
       const t = questTarget(q, unit, places);
       if (t) view.target = t;
       // (How the main one stands, the game says while they're on screen.)
-      if (q.goal[0] === "story") { view.main = true; if (unit && unit.story) stories.set(rec.id, unit.story); Object.assign(view, stories.get(rec.id) || {}); }
+      if (q.goal[0] === "story") { if (unit && unit.story) stories.set(rec.id, unit.story); Object.assign(view, stories.get(rec.id) || {}); }
       return view;
-    }).filter((q) => !q.main || !unit || unit.story);
+    }).filter((q) => !["missing-dog", "meet-the-neighbors"].includes(q.id) || !unit || unit.story);
     const aq = activeQuest(sheet);
     return {
       id: rec.id,
@@ -222,6 +263,8 @@
       home: unit ? unit.home : null,
       storage: unit ? unit.storage : null,
       pets: unit ? unit.pets : rec.pets || null,
+      journal: unit ? unit.journal : rec.journal || null,
+      friends: friendsOf(town, rec),
       auction_word: words.get(rec.id) || null,
       journey_word: journeyWords.get(rec.id) || null,
       on_the_way: unit ? unit.on_the_way : null,
@@ -238,11 +281,13 @@
     };
   }
 
+  const hpOf = (unit) => (unit && unit.stats && typeof unit.stats.hp === "number" ? unit.stats.hp : null);
+
   // A sheet read finishes any quests done since last time and pays them (as the server does),
   // and takes the first snapshot for the bar's picture once the character is in the world.
   function readSheet(town, rec) {
     const unit = unitOf(town, rec.id);
-    const finished = advanceQuests(rec.sheet, unit, placesFor(town));
+    const finished = advanceQuests(rec.sheet, unit, placesFor(town), rec.journal);
     // What's been drunk and carried, held and worn is kept too, for when the page is reloaded.
     const bar = unit && unit.bar;
     const barChanged = bar && (bar.drinks || bar.carrying.length || rec.bar) && JSON.stringify(bar) !== JSON.stringify(rec.bar);
@@ -253,6 +298,13 @@
     const cars = unit && unit.cars;
     const carsChanged = cars && (cars.owned.length || rec.cars) && JSON.stringify(cars) !== JSON.stringify(rec.cars);
     if (carsChanged) rec.cars = cars;
+    // (Somebody's met just by coming up to them, so it fills up by itself.)
+    const journal = unit && unit.journal;
+    const journalChanged = journal && ((journal.met || []).length || rec.journal) && JSON.stringify(journal) !== JSON.stringify(rec.journal);
+    if (journalChanged) rec.journal = journal;
+    const hp = hpOf(unit);
+    const hpChanged = hp != null && hp !== rec.hp && !(rec.hp == null && hp >= unit.stats.max_hp);
+    if (hpChanged) rec.hp = hp;
     const grocer = unit && unit.grocer;
     const grocerChanged = grocer && (grocer.carrying.length || rec.grocer) && JSON.stringify(grocer) !== JSON.stringify(rec.grocer);
     if (grocerChanged) rec.grocer = grocer;
@@ -262,7 +314,7 @@
     // (And where they are, and are off to: they're there still when the page is opened again.)
     const whereChanged = unit && unit.pos && JSON.stringify([unit.pos, unit.trip]) !== JSON.stringify([rec.pos, rec.trip]);
     if (whereChanged) { rec.pos = unit.pos; rec.trip = unit.trip; }
-    if (finished.length || whereChanged || barChanged || shopChanged || carsChanged || grocerChanged || thingsChanged) saveChar(town, rec);
+    if (finished.length || whereChanged || hpChanged || barChanged || shopChanged || carsChanged || journalChanged || grocerChanged || thingsChanged) saveChar(town, rec);
     // (Something's sold, or been won, or a bid's come back: the Auction House hands it over.)
     if (unit && unit.owed && !settling.has(rec.id)) {
       settling.add(rec.id);
@@ -347,7 +399,7 @@
       const at = spawnAsked.get(key) || 0;
       if (Date.now() - at < 3000) return;
       spawnAsked.set(key, Date.now());
-      send({ op: "spawn", world: s.world, id: rec.id, name: rec.name, race: rec.race, bio: rec.bio || "", n, bar: rec.bar || null, shop: rec.shop || null, cars: rec.cars || null, pets: rec.pets || null, grocer: rec.grocer || null, things: rec.things || null, house: localStorage.getItem(HOUSE_KEY(town)) || "", bank: rec.sheet.bank || null, casino: rec.sheet.casino || null, told: rec.sheet.story || null, look: rec.sheet.look || null, kept: rec.sheet.home || null, from: typeof rec.from === "string" ? rec.from : undefined, put: typeof rec.put === "string" ? rec.put : undefined, pos: rec.pos || null, trip: rec.trip || null });
+      send({ op: "spawn", world: s.world, id: rec.id, name: rec.name, race: rec.race, bio: rec.bio || "", n, hp: rec.hp, bar: rec.bar || null, shop: rec.shop || null, cars: rec.cars || null, pets: rec.pets || null, journal: rec.journal || null, grocer: rec.grocer || null, things: rec.things || null, house: localStorage.getItem(HOUSE_KEY(town)) || "", bank: rec.sheet.bank || null, casino: rec.sheet.casino || null, told: rec.sheet.story || null, look: rec.sheet.look || null, kept: rec.sheet.home || null, from: typeof rec.from === "string" ? rec.from : undefined, put: typeof rec.put === "string" ? rec.put : undefined, pos: rec.pos || null, trip: rec.trip || null });
     });
     // The start screen's backdrop is the town's map.
     const bg = document.querySelector("#pc-start .bg");
@@ -393,7 +445,7 @@
   // down at `put`, if they've fast travelled.
   async function moveTo(town, id, slug, place, put) {
     const unit = unitOf(town, id), rec = charsIn(town).find((c) => c.id === id);
-    if (unit) { rec.bar = unit.bar; rec.shop = unit.shop; rec.cars = unit.cars; rec.pets = unit.pets; rec.grocer = unit.grocer; rec.things = unit.things; }
+    if (unit) { rec.hp = hpOf(unit); rec.bar = unit.bar; rec.shop = unit.shop; rec.cars = unit.cars; rec.pets = unit.pets; rec.journal = unit.journal; rec.grocer = unit.grocer; rec.things = unit.things; }
     if (typeof put === "string") { rec.put = put; rec.trip = null; } else { rec.from = slugOf(rec.at); rec.trip = unit ? unit.trip : rec.trip; }
     delete rec.pos;
     if (slug) { rec.at = areaWorld(town, slug); rec.place = place; } else { delete rec.at; delete rec.place; }
@@ -428,7 +480,7 @@
       if (line && !said.includes(line)) said.push(line);
     }
     if (!said.length) return;
-    journeyWords.set(id, { at: Date.now(), text: said.join(" ") });
+    journeyWords.set(id, { at: Date.now(), text: said.join(" "), look: !!came.look });
     const lines = talk.get(id) || [];
     lines.push({ id: crypto.randomUUID(), character_id: id, from: "agent", text: said.join(" "), created_at: nowIso(), seen: false });
     talk.set(id, lines);
@@ -451,6 +503,7 @@
         if (got.shop) fresh.shop = got.shop;
         if (got.cars) fresh.cars = got.cars;
         if (got.pets) fresh.pets = got.pets;
+        if (got.journal) fresh.journal = got.journal;
         if (got.grocer) fresh.grocer = got.grocer;
         if (got.things) fresh.things = got.things;
         // (What's up at the Auction House is saved along with the coins it's about.)
@@ -594,10 +647,19 @@
         }, town, rec).catch(() => ({ error: "The casino isn't answering. Try again in a moment." }));
         return got.error ? text(got.error) : json(got);
       }
+      if (rest === "/friends" && method === "POST") {
+        const got = doFriends(town, id, String(body.do || ""), String(body.who || ""));
+        return got.friends ? json(got) : text(got.error || "There's nobody here by that name.");
+      }
       if (rest === "/travel" && method === "POST") {
         const got = await askBar({ op: "go", id, to: String(body.to || "").slice(0, 80), teleport: !!body.teleport }, town, rec)
           .catch(() => ({ error: "The road isn't open just now. Try again in a moment." }));
         return got.error ? text(got.error) : json(got);
+      }
+      if (rest === "/step" && method === "POST") {
+        const got = await askBar({ op: "step", id, world: String(body.world || ""), do: String(body.do || ""), x: Number(body.x) || 0, y: Number(body.y) || 0 }, town, rec)
+          .catch(() => ({ error: "They can't go just now. Try again in a moment." }));
+        return typeof got.error === "string" ? text(got.error) : json(got);
       }
       if (rest === "/talk") {
         const lines = talk.get(id) || [];
@@ -606,14 +668,20 @@
           if (!t) return text("Type something first");
           const line = (from, said, seen) => ({ id: crypto.randomUUID(), character_id: id, from, text: said, created_at: nowIso(), seen });
           // There's never an AI here, but anything about going somewhere, sitting down, cars, the casinos, the bank, the gun shop or the bar the game sees to itself.
-          const got = await askBar({ op: "talk", id, text: t }, town, rec).catch(() => ({}));
+          const got = await askBar({ op: "talk", id, text: t, folk: charsIn(town).filter((c) => c.id !== id).map((c) => c.name) }, town, rec).catch(() => ({}));
+          // (Who's friends with whom is kept here. What the game's made of it is why there's nobody by that name.)
+          if (got.friend) {
+            const did = doFriends(town, id, got.friend.do, got.friend.who);
+            got.text = did.text || did.error || got.text;
+            got.friends = did.friends;
+          }
           const msg = line("you", t, !!got.text);
           lines.push(msg);
           talk.set(id, lines);
           if (!got.text) return json({ message: msg });
           const reply = line("agent", got.text, false);
           lines.push(reply);
-          return json({ message: msg, reply, show_map: !!got.show_map, show_menu: !!got.show_menu, show_shop: !!got.show_shop, show_cars: !!got.show_cars, cars: got.cars || null, show_grocer: got.show_grocer || false, grocer: got.grocer || null, show_auction: got.show_auction || null, auction: got.auction || null, show_land: got.show_land || null, land: got.land || null, show_home: got.show_home || null, home: got.home || null, show_storage: !!got.show_storage, storage: got.storage || null, show_pets: !!got.show_pets, pets: got.pets || null, sitting: got.sitting || null, bar: got.bar || null, show_bank: !!got.show_bank, shop: got.shop || null, bank: got.bank || null, gold: got.gold,
+          return json({ message: msg, reply, show_map: !!got.show_map, show_menu: !!got.show_menu, show_shop: !!got.show_shop, show_cars: !!got.show_cars, cars: got.cars || null, show_grocer: got.show_grocer || false, grocer: got.grocer || null, show_auction: got.show_auction || null, auction: got.auction || null, show_land: got.show_land || null, land: got.land || null, show_home: got.show_home || null, home: got.home || null, show_storage: !!got.show_storage, show_music: got.show_music || false, storage: got.storage || null, show_pets: !!got.show_pets, pets: got.pets || null, show_journal: !!got.show_journal, show_friends: !!got.friend && got.friend.do === "list", friends: got.friends || null, journal: got.journal || null, sitting: got.sitting || null, bar: got.bar || null, show_bank: !!got.show_bank, shop: got.shop || null, bank: got.bank || null, gold: got.gold,
             show_casino: typeof got.show_casino === "string" ? got.show_casino : null, casino: got.casino || null, gems: got.gems, at: got.at || null, trip: !!got.trip, teleported: !!got.teleported, portrait_at: got.portrait_at || null, portrait_url: got.portrait_url || null });
         }
         const now = () => talk.get(id) || [];

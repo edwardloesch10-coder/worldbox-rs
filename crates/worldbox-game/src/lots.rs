@@ -37,7 +37,7 @@ pub fn sync_lots(mut commands: Commands, sandbox: Res<SandboxRes>, mut images: R
         let image = make_rgba_image(&mut images, p.width, p.height, p.pixels);
         let shown = commands
             .spawn((Sprite { image, custom_size: Some(size), ..default() }, Transform::from_xyz(at.x, at.y, crate::buildings::room_depth(y))))
-            .with_children(|c| crate::cars::label(c, &format!("{} coins", lot.top.max(lot.start)), -size.y / 2.0 - 17.0 * k, 0.07))
+            .with_children(|c| crate::names::tag(c, &format!("{} coins", lot.top.max(lot.start)), -size.y / 2.0 - 17.0 * k, 0.07))
             .id();
         lots.drawn.push(shown);
     }

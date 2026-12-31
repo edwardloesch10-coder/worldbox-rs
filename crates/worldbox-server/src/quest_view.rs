@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 use worldbox_core::village::quest::{self, Place, Step, Story, DOG, LARRY, LARRYS, ROBERT, ROBERTS, STEPS};
-use worldbox_core::village::{bar, travel, Spot};
+use worldbox_core::village::{bar, journal, travel, Spot};
 use worldbox_core::{Unit, World};
 
 pub const TITLE: &str = "The Missing Dog";
@@ -22,6 +22,13 @@ pub fn load(v: &Value) -> Story {
 /// What there is to do next, whatever part of the map they're in.
 pub fn todo(story: &Story) -> &'static str {
     quest::step(story).map_or("You found Sawdust, and brought him home to Robert. There's more of this story to come.", |s| s.todo)
+}
+
+/// Puts whoever they've met by getting this far in their journal.
+pub fn remember(u: &mut Unit, story: &Story) {
+    for (who, _) in [(LARRY, 1), (ROBERT, 2)].into_iter().filter(|(_, n)| story.done(DOG) >= *n) {
+        journal::remember(u, who);
+    }
 }
 
 /// Everything that's been said or found so far, a conversation at a time.
@@ -68,6 +75,8 @@ pub struct Ask {
     /// there and do it), "look" (see what's there) or "talk" (have a word with `with`).
     pub what: String,
     pub with: String,
+    /// What they say to them, when there's nothing of the quest's to say; hello if it's nothing.
+    pub words: String,
 }
 
 impl Ask {
@@ -75,7 +84,7 @@ impl Ask {
         let who = [LARRY, ROBERT].into_iter().find(|n| n.eq_ignore_ascii_case(with.trim()));
         match what {
             "talk" if who.is_none() => Err(format!("Only {LARRY} and {ROBERT} know anything about it.")),
-            "next" | "take" | "look" | "talk" => Ok(Ask { what: what.to_string(), with: who.unwrap_or_default().to_string() }),
+            "next" | "take" | "look" | "talk" => Ok(Ask { what: what.to_string(), with: who.unwrap_or_default().to_string(), ..Default::default() }),
             other => Err(format!("'{other}' isn't something to do about a quest.")),
         }
     }
@@ -92,7 +101,7 @@ impl Ask {
             // Sent to look, that's what they do: whether they pick it up is for them to say.
             ("next", Place::Stones(_)) => Ask { what: "look".into(), ..Default::default() },
             // (By the time they're there it's whoever they went to see that matters.)
-            ("next", Place::With(who, _)) => Ask { what: "talk".into(), with: who.into() },
+            ("next", Place::With(who, _)) => Ask { what: "talk".into(), with: who.into(), words: self.words.clone() },
             _ => self.clone(),
         };
         Ok(Some((place, then)))
@@ -113,10 +122,20 @@ impl Ask {
 
 /// Does it, for somebody who's there: what came of it.
 pub fn act(world: &mut World, unit_id: u32, here: Spot, story: &mut Story, ask: &Ask, now: i64) -> Result<String, String> {
+    // (Whoever they've been to see goes in their journal, or has more written about them there.)
+    let with = ask.who().or(match quest::step(story).map(|s| s.place) {
+        Some(Place::With(who, _)) if ask.what != "look" => Some(who),
+        _ => None,
+    });
+    let said = get_on(world, unit_id, here, story, ask, now)?;
+    Ok(said + &with.map_or(String::new(), |who| journal::talked(world, unit_id, who)))
+}
+
+fn get_on(world: &mut World, unit_id: u32, here: Spot, story: &mut Story, ask: &Ask, now: i64) -> Result<String, String> {
     if let Some(who) = ask.who() {
         let theirs = quest::step(story).is_some_and(|s| matches!(s.place, Place::With(w, _) if w == who));
         if !theirs {
-            return quest::chat(world, unit_id, who, story, now);
+            return quest::chat(world, unit_id, who, &ask.words, story, now);
         }
     }
     if ask.what == "look" {
@@ -139,7 +158,7 @@ pub fn hear(said: &str, story: &Story) -> Option<Ask> {
     if has(&["dont", "do not", "never", "auction", "bid", "buy", "sell", "how do i"]) || line.split_whitespace().count() > 20 {
         return None;
     }
-    let ask = |what: &str, with: &str| Some(Ask { what: what.into(), with: with.into() });
+    let ask = |what: &str, with: &str| Some(Ask { what: what.into(), with: with.into(), ..Default::default() });
     let done = story.done(DOG);
     let step = quest::step(story);
     if step.is_some() && has(&["quest", "main quest", "next step"]) && has(&["do", "start", "begin", "continue", "carry on", "get on", "go on", "next", "work on", "keep going", "finish"]) && !has(&["what", "whats", "which", "stop"]) {
@@ -205,7 +224,7 @@ mod tests {
             (4, "tell Robert what happened", "next", ""),
             (4, "continue the quest", "next", ""),
         ] {
-            assert_eq!(hear(said, &at(n)), Some(Ask { what: what.into(), with: with.into() }), "{said}");
+            assert_eq!(hear(said, &at(n)), Some(Ask { what: what.into(), with: with.into(), ..Default::default() }), "{said}");
         }
         for (n, said) in [
             (0, "find the dog"), (0, "talk to the old man"), (0, "pick it up"), (0, "pick up the bones"), (5, "find the dog"), (5, "do the quest"), (0, "ask Larry for a beer"), (0, "go to the bar"), (1, "bring the dog"), (2, "walk the dog"),

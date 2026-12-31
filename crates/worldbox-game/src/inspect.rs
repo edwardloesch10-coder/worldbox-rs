@@ -4,10 +4,11 @@
 
 use bevy::prelude::*;
 use serde_json::{json, Value};
-use worldbox_core::village::{at_home, car_lot, land, pets, residents, seats};
+use worldbox_core::village::{at_home, car_lot, journal, land, pets, residents, seats};
 use worldbox_core::{BuildingKind, CustomItem, Unit, World, WORLD_H, WORLD_W};
 
 use crate::local::{icons, selfie};
+use crate::strangers::Strangers;
 use crate::SandboxRes;
 
 /// How often it's looked at again while it's open, in seconds.
@@ -142,11 +143,11 @@ fn hold(sandbox: &mut SandboxRes, item: Option<u32>) {
 /// Everything there is to put on it, or nothing if there's nothing picked out.
 fn whats_on_it(sandbox: &SandboxRes) -> Option<Value> {
     let world = &sandbox.world;
-    let who = sandbox.selected_unit.and_then(|id| unit(world, id)).map(|u| person(world, u));
+    let who = sandbox.selected_unit.and_then(|id| unit(world, id)).map(|u| person(world, u, sandbox.strangers));
     let dragon = sandbox.selected_dragon.and_then(|id| world.dragons.iter().find(|d| d.id == id)).map(|d| {
         json!({ "name": d.name, "kind": format!("{} Dragon", d.scale.name()), "doing": d.state.label(), "hp": d.hp.ceil(), "max_hp": d.max_hp, "beaten": d.kills })
     });
-    let place = sandbox.selected_home.and_then(|at| building(world, at));
+    let place = sandbox.selected_home.and_then(|at| building(world, at, sandbox.strangers));
     let realm = sandbox.selected_kingdom.and_then(|id| kingdom(world, id));
     // The ground's only worth a word when there's nothing else to talk about.
     let ground = sandbox.selected_tile.filter(|_| who.is_none() && dragon.is_none() && place.is_none()).map(|(x, y)| ground(world, x, y));
@@ -164,8 +165,12 @@ fn name_of(world: &World, (x, y): (usize, usize)) -> String {
 fn whereabouts(world: &World, u: &Unit) -> (String, String) {
     let asleep = !u.own_mind && seats::settled(world, u) && worldbox_core::village::wander::bedtime(world, u);
     let sat = seats::sitting(world, u).map(|on| format!("{} {on}", if asleep { "Fast asleep" } else { "Sitting" }));
+    let tune = u.playing.as_ref().map(|p| if p.title.is_empty() { format!("Playing the {}", p.on) } else { format!("Playing {} on the {}", p.title, p.on) });
     if let Some(at) = u.inside_home {
-        return (name_of(world, at), at_home::doing(world, u).map(str::to_string).or(sat).unwrap_or_else(|| busy_with(world, u, at)));
+        return (name_of(world, at), tune.or(at_home::doing(world, u).map(str::to_string)).or(sat).unwrap_or_else(|| busy_with(world, u, at)));
+    }
+    if let Some(tune) = tune {
+        return ("Outdoors".to_string(), tune);
     }
     let (x, y) = ((u.x as usize).min(WORLD_W - 1), (u.y as usize).min(WORLD_H - 1));
     let doing = if u.has_boat && world.tile(x, y).is_water() {
@@ -194,9 +199,21 @@ fn busy_with(world: &World, u: &Unit, (x, y): (usize, usize)) -> String {
     world.home_spots_for(x, y).iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or("At home", |s| s.2).to_string()
 }
 
-fn person(world: &World, u: &Unit) -> Value {
+/// What the character being played knows about somebody, if there is one.
+fn known_to(world: &World, strangers: Strangers, name: &str) -> Option<Vec<String>> {
+    let played = strangers.played(world)?;
+    journal::known_of(played, name)
+}
+
+fn person(world: &World, u: &Unit, strangers: Strangers) -> Value {
     let (at, doing) = whereabouts(world, u);
     let lives = residents::resident_index(&u.name).filter(|_| !u.own_mind).map(|i| &residents::RESIDENTS[i]);
+    // (Somebody being played goes by what they've been told, and that's what's in their journal.)
+    let about = lives.map(|r| match known_to(world, strangers, r.name) {
+        _ if strangers.has(r.name) => format!("You haven't met yet: {}.", journal::at_first_sight(r.name)),
+        Some(notes) => notes.join(" "),
+        None => r.bio.to_string(),
+    });
     let said = world.chat_messages.iter().rev().find(|m| m.speaker_id == u.id).map(|m| &m.text);
     // (Everybody in the towns is made so they can't be killed, so that's nothing to remark on.)
     let traits = u.traits.summary();
@@ -216,9 +233,9 @@ fn person(world: &World, u: &Unit) -> Value {
         .collect();
     json!({
         "id": u.id,
-        "name": u.name,
+        "name": strangers.name(&u.name),
         "kind": u.race.name(),
-        "about": lives.map(|r| r.bio),
+        "about": about,
         "traits": traits.join(", "),
         "at": at,
         "doing": doing,
@@ -268,7 +285,7 @@ fn thing(u: &Unit, it: &CustomItem) -> Value {
 }
 
 /// The building that's being looked in: whose it is, and who's there.
-fn building(world: &World, at: (usize, usize)) -> Option<Value> {
+fn building(world: &World, at: (usize, usize), strangers: Strangers) -> Option<Value> {
     if world.custom_house_at(at.0, at.1).is_none() && !world.buildings[at.1 * WORLD_W + at.0].is_enterable() {
         return None;
     }
@@ -278,7 +295,7 @@ fn building(world: &World, at: (usize, usize)) -> Option<Value> {
         .units_in_home(at.0, at.1)
         .into_iter()
         .filter_map(|id| unit(world, id))
-        .map(|u| json!({ "id": u.id, "name": u.name, "doing": whereabouts(world, u).1 }))
+        .map(|u| json!({ "id": u.id, "name": strangers.name(&u.name), "doing": whereabouts(world, u).1 }))
         .collect();
     let house = land::house_at(world, at);
     Some(json!({ "name": name, "owner": house.map(|h| &h.owner_name), "locked": house.is_some_and(|h| h.locked), "people": people, "staff": staff }))
@@ -341,7 +358,7 @@ mod tests {
         assert!(v["place"]["people"].as_array().unwrap().iter().any(|p| p["id"] == id));
         let u = s.world.units.iter_mut().find(|u| u.id == id).unwrap();
         u.traits = Default::default();
-        assert!(v["ground"].is_null() && person(&s.world, unit(&s.world, id).unwrap())["traits"] == "");
+        assert!(v["ground"].is_null() && person(&s.world, unit(&s.world, id).unwrap(), s.strangers)["traits"] == "");
         // Out of doors
         let u = s.world.units.iter_mut().find(|u| u.name == "Dave").unwrap();
         u.inside_home = None;
@@ -359,6 +376,28 @@ mod tests {
         (s.selected_unit, s.show_inspector) = (Some(id), true);
         clicked_on(&mut s, "close");
         assert!(s.selected_unit.is_none() && !s.show_inspector);
+    }
+
+    #[test]
+    fn it_gives_nobody_away_who_hasnt_been_met() {
+        let mut s = town();
+        let larry = s.world.units.iter().find(|u| u.name == "Larry").unwrap();
+        (s.selected_unit, s.selected_home) = (Some(larry.id), larry.inside_home);
+        let id = s.world.spawn_unit(worldbox_core::Race::Human, 120.0, 60.0, Default::default()).unwrap();
+        let ui = s.world.units.iter().position(|u| u.id == id).unwrap();
+        (s.world.units[ui].name, s.world.units[ui].own_mind) = ("Ann".into(), true);
+        s.strangers = Strangers::to(&s.world, "Ann");
+        let mut v = whats_on_it(&s).unwrap();
+        // (What people say of themselves is their own affair.)
+        v["who"]["said"] = Value::Null;
+        assert_eq!((v["who"]["name"].as_str(), v["place"]["people"][0]["name"].as_str()), (Some("Stranger"), Some("Stranger")));
+        assert!(v["who"]["about"].as_str().unwrap().contains("a balding man") && !v.to_string().contains("Larry"), "{v}");
+        // Met, there's what's in the journal and no more.
+        journal::remember(&mut s.world.units[ui], "Larry");
+        s.strangers = Strangers::to(&s.world, "Ann");
+        let v = whats_on_it(&s).unwrap();
+        assert_eq!(v["who"]["name"], "Larry");
+        assert_eq!(v["who"]["about"], journal::known_of(&s.world.units[ui], "Larry").unwrap()[0].as_str());
     }
 
     #[test]
@@ -380,14 +419,14 @@ mod tests {
             anim_motion: "none".into(),
             rarity: Default::default(),
         }];
-        let v = person(&s.world, &s.world.units[ui]);
+        let v = person(&s.world, &s.world.units[ui], s.strangers);
         assert_eq!((v["things"][0]["name"].as_str(), v["things"][0]["qty"].as_u64()), (Some("Wood"), Some(3)));
         assert_eq!((v["things"][1]["id"].as_u64(), v["things"][1]["colour"].as_str()), (Some(7), Some("#409cff")));
         assert!(v["things"][0]["id"].is_null() && v["holds"].is_null());
         clicked_on(&mut s, "hold:8");
         assert_eq!(s.world.units[ui].held_item_id, None, "they haven't got one");
         clicked_on(&mut s, "hold:7");
-        assert_eq!(person(&s.world, &s.world.units[ui])["holds"], 7);
+        assert_eq!(person(&s.world, &s.world.units[ui], s.strangers)["holds"], 7);
         clicked_on(&mut s, "stow");
         assert_eq!(s.world.units[ui].held_item_id, None);
     }

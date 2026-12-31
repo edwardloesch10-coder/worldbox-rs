@@ -252,7 +252,7 @@ fn draw(commands: &mut Commands, pets: &mut Pets, images: &mut Assets<Image>, br
             shade = p.spawn((Sprite { image: shadow, ..default() }, Transform::default())).id();
             body = p.spawn((Sprite::default(), Transform::default())).id();
             if !name.is_empty() {
-                crate::cars::label(p, name, -6.5, 0.07);
+                crate::names::tag(p, name, -6.5, 0.07);
             }
         })
         .id();

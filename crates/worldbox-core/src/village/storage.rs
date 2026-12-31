@@ -117,7 +117,7 @@ pub fn town_time(secs: i64) -> String {
 pub const COUNTER_TILES: (isize, isize, isize) = (30, 11, 20);
 /// The floor between the key wall and the counter, in tiles: Lou's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (30.7, 7.0, 49.3, 10.92);
-const AT_COUNTER: f32 = 10.9;
+pub(super) const AT_COUNTER: f32 = 10.9;
 /// Where people stand to do business.
 const IN_FRONT: f32 = 13.7;
 /// The board on the counter with the prices, in pixels of the room's picture: left, top, width and height.

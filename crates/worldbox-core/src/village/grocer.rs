@@ -27,7 +27,7 @@ const MAX_CARRIED: u16 = 64;
 pub const COUNTER_TILES: (isize, isize, isize) = (25, 10, 17);
 /// The floor between the shelves and the counter, in tiles: Gwen's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (25.7, 6.6, 41.3, 9.92);
-const AT_COUNTER: f32 = 9.9;
+pub(super) const AT_COUNTER: f32 = 9.9;
 /// Where customers stand to be served.
 const IN_FRONT: f32 = 12.7;
 /// The till, in tiles from the left.
@@ -620,7 +620,7 @@ pub(crate) fn step_keeper(world: &mut World, ui: usize) {
     });
 }
 
-fn gwen_says(world: &mut World, to: &str, line: String) {
+pub(super) fn gwen_says(world: &mut World, to: &str, line: String) {
     if let Some(gi) = world.units.iter().position(|u| keeps_shop(world, u)) {
         let g = &mut world.units[gi];
         (g.home_target_x, g.home_target_y, g.home_activity) = (34.5 / ROOM.0, AT_COUNTER / ROOM.1, SERVE);

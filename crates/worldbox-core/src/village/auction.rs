@@ -46,7 +46,7 @@ const MAX_STACK: u16 = 64;
 pub const COUNTER_TILES: (isize, isize, isize) = (31, 12, 18);
 /// The floor between the curtain and the rostrum, in tiles: Abe's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (31.7, 8.0, 48.3, 11.92);
-const AT_COUNTER: f32 = 11.9;
+pub(super) const AT_COUNTER: f32 = 11.9;
 /// Where people stand to do business.
 const IN_FRONT: f32 = 14.7;
 /// The board on the rostrum that says what's up, in pixels of the room's picture: left, top, width

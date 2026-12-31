@@ -255,6 +255,51 @@ impl Lock {
     }
 }
 
+/// Who's being played, if they're in the world on the screen to be sent anywhere in it.
+fn played_here(world: &World) -> Option<&worldbox_core::Unit> {
+    let played = crate::barroom::wb_played_name();
+    world.units.iter().find(|u| !played.is_empty() && u.own_mind && u.name.eq_ignore_ascii_case(&played))
+}
+
+/// Has whoever's being played walk to what's been clicked on, and marks the spot for a moment.
+fn send(sandbox: &mut SandboxRes, what: &str, (x, y): (f32, f32), clicked: (Vec2, f32)) {
+    crate::barroom::wb_go(what, x, y);
+    sandbox.sent_to = Some(clicked);
+}
+
+/// A building that's been clicked, with whoever's being played not in it: there's no looking in, so
+/// they walk there and go in. Whether that's so.
+fn sent_in(sandbox: &mut SandboxRes, at: (usize, usize), clicked: (Vec2, f32)) -> bool {
+    let played = crate::barroom::wb_played_name();
+    let out = crate::barroom::out_of_sight(&sandbox.world, at, &played);
+    if out && played_here(&sandbox.world).is_some() {
+        send(sandbox, "in", (at.0 as f32, at.1 as f32), clicked);
+    } else if out {
+        let place = sandbox.world.custom_house_at(at.0, at.1).map_or("That building", |c| c.name.as_str());
+        crate::barroom::wb_toast(&format!("{place}: you can only see inside while {played} is in there."));
+    }
+    out
+}
+
+/// Once whoever's being played has left a building, it's no longer looked into: the inside of
+/// anywhere is only shown while they're in it.
+pub fn keep_to_where_they_are(mut sandbox: ResMut<SandboxRes>) {
+    if sandbox.selected_home.is_none() && !sandbox.peek_all_homes {
+        return;
+    }
+    let played = crate::barroom::wb_played_name();
+    if played.is_empty() {
+        return;
+    }
+    sandbox.peek_all_homes = false;
+    // (If they aren't in this world at all yet, there's nowhere to say they've left.)
+    let about = sandbox.world.units.iter().any(|u| u.own_mind && u.name.eq_ignore_ascii_case(&played));
+    if about && sandbox.selected_home.is_some_and(|at| crate::barroom::out_of_sight(&sandbox.world, at, &played)) {
+        sandbox.selected_home = None;
+        sandbox.selected_unit = None;
+    }
+}
+
 /// Moves the camera along with whoever it's locked onto, if they're on the move.
 fn follow_locked(dt: f32, sandbox: &mut SandboxRes, at: &mut Vec3) {
     let Some(mut lock) = sandbox.lock.take() else { return };
@@ -560,7 +605,9 @@ pub fn camera_controls(
             }
             // Indoors, open the building up and look at them (or at the counter, in the bar or the
             // gun shop; on a phone, at their stool).
-            if let Some((hx, hy)) = inside {
+            let played = crate::barroom::wb_played_name();
+            // (Not if whoever's being played isn't in there: then it's the building that's looked at.)
+            if let Some((hx, hy)) = inside.filter(|&at| !crate::barroom::out_of_sight(&sandbox.world, at, &played)) {
                 sandbox.selected_home = inside;
                 let (mut rx, ry) = counter.unwrap_or(room);
                 if let (true, Some((x, _))) = (is_mobile_vp, stool) {
@@ -1096,6 +1143,10 @@ pub fn map_pointer_input(
                 && sandbox.left_drag_origin.is_some()
                 && !sandbox.left_drag_panning);
         if clean_click {
+            let clicked = (world_pos, time.elapsed_secs());
+            // (Whoever's being played is only picked out by a click right on them: beside them is
+            // somewhere to go.)
+            let me = played_here(&sandbox.world).map(|u| u.id);
             // 0a. Expanded Interior Mode: interact with the full-map room (click residents, or doorway/outside to exit)
             if let Some((ehx, ehy)) = crate::buildings::active_expanded_home(&sandbox) {
                 let sz = crate::buildings::expanded_room_size(&sandbox.world, ehx, ehy);
@@ -1181,7 +1232,7 @@ pub fn map_pointer_input(
                             u.home_room_y,
                         );
                         let d2 = pos.distance_squared(world_pos);
-                        if d2 <= best_in_d2 {
+                        if d2 <= best_in_d2 && (me != Some(u.id) || d2 <= 10.0 * 10.0) {
                             best_in_d2 = d2;
                             hit_indoor = Some((u.id, u.kingdom_id));
                         }
@@ -1194,6 +1245,20 @@ pub fn map_pointer_input(
                     sandbox.selected_tile = Some((ehx, ehy));
                     sandbox.selected_kingdom = uk;
                     sandbox.show_inspector = true;
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
+                // What's up on the wall at home, and a piano, for whoever's being played to play
+                if let Some((line, theirs)) = crate::barroom::hung_at(&sandbox, rx, ry) {
+                    match theirs {
+                        Some(house) => crate::barroom::wb_open_home("walls", &house),
+                        None => crate::barroom::wb_toast(&line),
+                    }
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
+                if me.is_some() && crate::barroom::piano_at(&sandbox, rx, ry) {
+                    crate::barroom::wb_open_music("piano");
                     clear_drag_if_released(&mut sandbox);
                     return;
                 }
@@ -1252,8 +1317,14 @@ pub fn map_pointer_input(
                 let room_x = world_pos.x / sz.x + 0.5;
                 let room_y = 0.5 - world_pos.y / sz.y;
                 let clicked_doorway = room_y >= 0.92 && (room_x - 0.5).abs() <= 0.08;
-                if outside_room || clicked_doorway {
+                if me.is_some() && clicked_doorway && !outside_room {
+                    send(&mut sandbox, "out", (0.0, 0.0), clicked);
+                } else if outside_room || clicked_doorway {
                     sandbox.selected_home = None;
+                } else if me.is_some() && !sandbox.inspector_clicked_off {
+                    // Anywhere else on the floor, they walk over to it. (A click that's put the
+                    // inspector away has done what it was for.)
+                    send(&mut sandbox, "across", (room_x, room_y), clicked);
                 }
                 clear_drag_if_released(&mut sandbox);
                 return;
@@ -1313,7 +1384,7 @@ pub fn map_pointer_input(
                     continue;
                 }
                 let d2 = (u.x - world_x).powi(2) + (u.y - world_y).powi(2);
-                if d2 <= best_out_d2 {
+                if d2 <= best_out_d2 && (me != Some(u.id) || d2 <= 1.1 * 1.1) {
                     best_out_d2 = d2;
                     hit_outdoor = Some((u.id, u.kingdom_id));
                 }
@@ -1385,6 +1456,10 @@ pub fn map_pointer_input(
                         clear_drag_if_released(&mut sandbox);
                         return;
                     }
+                    if sent_in(&mut sandbox, (hx, hy), clicked) {
+                        clear_drag_if_released(&mut sandbox);
+                        return;
+                    }
                 }
                 sandbox.selected_dragon = None;
                 sandbox.selected_tile = Some((hx, hy));
@@ -1429,6 +1504,10 @@ pub fn map_pointer_input(
             }
 
             if let Some((bx, by, bkind)) = hit_building {
+                if bkind.is_enterable() && sent_in(&mut sandbox, (bx, by), clicked) {
+                    clear_drag_if_released(&mut sandbox);
+                    return;
+                }
                 sandbox.selected_dragon = None;
                 sandbox.selected_tile = Some((bx, by));
                 let owner = sandbox.world.owner[sandbox.world.idx(bx, by)];
@@ -1465,6 +1544,10 @@ pub fn map_pointer_input(
             sandbox.selected_tile = Some((gx, gy));
             let owner = sandbox.world.owner[sandbox.world.idx(gx, gy)];
             sandbox.selected_kingdom = (owner != 0).then_some(owner);
+            // Whoever's being played walks there.
+            if me.is_some() && !sandbox.inspector_clicked_off {
+                send(&mut sandbox, "to", (world_x, world_y), clicked);
+            }
         }
         clear_drag_if_released(&mut sandbox);
         return;

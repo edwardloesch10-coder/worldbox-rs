@@ -21,7 +21,7 @@ pub const COUNTER_TILES: (isize, isize, isize) = (23, 9, 32);
 pub const POSTS: [f32; 6] = [23.5, 29.5, 35.5, 44.5, 50.5, 54.5];
 /// The floor between the vault and the counter, in tiles: Bill's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (24.2, 5.6, 53.9, 8.92);
-const AT_COUNTER: f32 = 8.9;
+pub(super) const AT_COUNTER: f32 = 8.9;
 const AT_VAULT: f32 = 5.7;
 /// Anything in the bank nearer the back wall than this (as a room position) is behind the counter.
 pub const COUNTER_BACK: f32 = 9.1 / ROOM.1;

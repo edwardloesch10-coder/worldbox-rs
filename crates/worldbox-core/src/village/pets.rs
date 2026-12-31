@@ -234,7 +234,7 @@ fn taken(u: &Unit, name: &str) -> bool {
 pub const COUNTER_TILES: (isize, isize, isize) = (31, 11, 18);
 /// The floor behind the counter, in tiles: Kit's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (31.7, 7.2, 48.3, 10.92);
-const AT_COUNTER: f32 = 10.9;
+pub(super) const AT_COUNTER: f32 = 10.9;
 /// Where people stand to be served.
 const IN_FRONT: f32 = 13.7;
 /// The board on the counter with the prices, in pixels of the room's picture: left, top, width and height.
@@ -612,7 +612,7 @@ mod tests {
         buy(&mut w, ann, "cat", "Biscuit", 50, NOW).unwrap();
         let lot = super::super::land::plots_in(Spot::TOWN).next().unwrap();
         let home = Home { plan: 0, wall: 0, roof: 0, name: "Ann's Place".into(), ready: NOW };
-        w.land.held.push(Holding { plot: lot.code, owner: "ann".into(), owner_name: "Ann".into(), home: Some(home), up: false, locked: false, garage: 0 });
+        w.land.held.push(Holding { plot: lot.code, owner: "ann".into(), owner_name: "Ann".into(), home: Some(home), up: false, locked: false, garage: 0, hung: Vec::new() });
         w.units.iter_mut().find(|u| u.id == ann).unwrap().who = "ann".into();
         assert_eq!(kept_at(&w, unit(&w, ann)), "Ann's Place");
         assert!(send_back(&mut w, ann, "biscuit", NOW).unwrap().contains("Ann's Place"));

@@ -1,6 +1,9 @@
 //! How a character looks, as it's kept with them, and as the page and an AI ask for it to be changed:
 //! in words ("be a pirate with pink hair"), or an AI's own drawing of them. Shared with the game's
 //! server-free mode (local.rs), like `pet_view`. What the words mean is `village::looks`.
+//!
+//! Everybody gets to change once, and that's how they look from then on: whoever's look isn't plain has
+//! had their change.
 #![allow(dead_code)] // (each of the two uses its own share of it)
 
 use serde_json::{json, Value};
@@ -9,7 +12,7 @@ use worldbox_core::village::bar;
 use worldbox_core::World;
 
 /// What's said when somebody asks what they can look like, or for something that isn't known.
-pub const LIST_LINE: &str = "I can change my hair, skin, eyes, clothes, shoes and hat to any color: try \"dye your hair pink\", \"wear a red shirt and a cowboy hat\" or \"grow a beard\". Or I can dress up: \"change your skin to a pirate\", or a cowboy, lumberjack, knight, wizard, ninja, viking, king, queen, astronaut, detective, superhero, vampire, zombie, robot, alien and plenty more. \"Give yourself a random skin\" works too, and so does \"change back to normal\".";
+pub const LIST_LINE: &str = "I can change how I look just once, and it's for good, so tell me everything in one go. I can change my hair, skin, eyes, clothes, shoes and hat to any color: try \"dye your hair pink\", \"wear a red shirt and a cowboy hat\" or \"grow a beard\". Or I can dress up: \"change your skin to a pirate\", or a cowboy, lumberjack, knight, wizard, ninja, viking, king, queen, astronaut, detective, superhero, vampire, zombie, robot, alien and plenty more. \"Give yourself a random skin\" works too.";
 
 /// How it's written down with the character (nothing, if nobody's changed it), and read back.
 pub fn save(look: &Look, name: &str) -> Value {
@@ -84,9 +87,12 @@ pub fn act(world: &mut World, unit_id: u32, look: &mut Look, ask: &Ask, seed: u6
         return Err(why);
     }
     let name = world.units[ui].name.clone();
+    if !look.is_plain() {
+        return Err(format!("{name} has changed skin once already, and once is all anybody gets: this is how {name} looks now."));
+    }
     let (new, text) = match ask {
         Ask::Said(Heard::List) => return Ok(LIST_LINE.to_string()),
-        Ask::Said(Heard::Reset) => (Look { base: look.base, ..Look::of(&name) }, format!("{name} changed back, and looks like {name} again.")),
+        Ask::Said(Heard::Reset) => return Ok(format!("{name} looks like {name} already: nothing's been changed.")),
         Ask::Said(Heard::Random) => {
             let (new, what) = looks::any_look(look, seed);
             (new, format!("{name} changed skin: {what}!"))
@@ -102,7 +108,7 @@ pub fn act(world: &mut World, unit_id: u32, look: &mut Look, ask: &Ask, seed: u6
     };
     *look = new;
     looks::dress(world, ui, look);
-    Ok(text)
+    Ok(format!("{text} That was the one change {name} gets."))
 }
 
 fn listed(told: &[String]) -> String {
@@ -115,9 +121,11 @@ fn listed(told: &[String]) -> String {
 
 /// What a character's AI is told about how it looks.
 pub fn brief(look: &Look) -> Value {
+    let used = !look.is_plain();
     json!({
+        "changes_left": if used { 0 } else { 1 },
         "now": if look.drawn.is_some() { json!("a picture you drew") } else if look.is_plain() { json!("your everyday look") } else { json!({ "outfit": look.outfit, "changes": look.parts }) },
-        "how": "Only when your player asks for a different skin, look, outfit, hair or clothes: respond with CHANGE_SKIN and params.look in plain words, like 'a pirate with pink hair and sunglasses' or 'red shirt'; 'normal' changes back. For something it doesn't know (a dragon, a talking pumpkin), draw it yourself with params.art.",
+        "how": if used { "You've had your one change of skin. You can't change again, or change back: tell your player so if they ask." } else { "You can change your skin once, ever, with no changing back. Only when your player asks for a different skin, look, outfit, hair or clothes: tell them it's the only change they get, if they don't seem to know, and once they're sure respond with CHANGE_SKIN and everything they want at once in params.look in plain words, like 'a pirate with pink hair and sunglasses' or 'red shirt'. For something it doesn't know (a dragon, a talking pumpkin), draw it yourself with params.art." },
     })
 }
 
@@ -151,14 +159,25 @@ mod tests {
         assert!(act(&mut world, id, &mut look, &Ask::from(&json!({ "look": "a dragon" })).unwrap(), 1, 0).unwrap_err().contains("doesn't know"));
         assert!(look.is_plain());
         let text = act(&mut world, id, &mut look, &Ask::from(&json!({ "look": "a wizard, with green boots" })).unwrap(), 1, 0).unwrap();
-        assert!(text.ends_with("changed skin: a wizard and green boots."), "{text}");
+        assert!(text.contains("changed skin: a wizard and green boots. That was the one change"), "{text}");
         let u = world.units.iter().find(|u| u.id == id).unwrap();
         let theirs = u.avatar_art.clone().unwrap();
         assert_eq!(u.avatar_frames.len(), 2);
-        // Their own drawing of themselves
-        act(&mut world, id, &mut look, &Ask::Drawn(Drawn { art: theirs, frames: vec![], fps: 0 }), 1, 0).unwrap();
-        assert_eq!(load(&save(&look, "Wanda"), "Wanda"), look);
-        act(&mut world, id, &mut look, &Ask::Said(Heard::Reset), 1, 0).unwrap();
-        assert!(look.is_plain());
+        // That was it: not in words, nor drawn, nor back again, whatever they're called and wherever they've been.
+        let had = look.clone();
+        let mut look = load(&save(&look, "Wanda"), "Wilma");
+        let again = [Ask::Drawn(Drawn { art: theirs.clone(), frames: vec![], fps: 0 }), Ask::Said(Heard::Reset), Ask::Said(Heard::Random), Ask::Said(Heard::List), Ask::Said(Heard::Change("a pirate".into()))];
+        for ask in again {
+            assert!(act(&mut world, id, &mut look, &ask, 1, 0).unwrap_err().contains("once already"));
+        }
+        assert!(look == had && brief(&look)["changes_left"] == json!(0));
+        assert_eq!(world.units.iter().find(|u| u.id == id).unwrap().avatar_art.as_ref(), Some(&theirs));
+        // Their own drawing of themselves is a change like any other; asking for nothing new isn't one.
+        let mut other = Look::of("Wanda");
+        assert!(act(&mut world, id, &mut other, &Ask::Said(Heard::Reset), 1, 0).unwrap().contains("already"));
+        assert_eq!(brief(&other)["changes_left"], json!(1));
+        act(&mut world, id, &mut other, &Ask::Drawn(Drawn { art: theirs, frames: vec![], fps: 0 }), 1, 0).unwrap();
+        assert_eq!(load(&save(&other, "Wanda"), "Wanda"), other);
+        assert!(act(&mut world, id, &mut other, &Ask::Said(Heard::Random), 1, 0).is_err());
     }
 }

@@ -42,12 +42,18 @@ export function wb_open_land(code) {
 export function wb_open_home(what, house) {
   if (typeof window !== 'undefined' && typeof window.__wbOpenHome === 'function') window.__wbOpenHome(what, house);
 }
+export function wb_open_music(on) {
+  if (typeof window !== 'undefined' && typeof window.__wbOpenMusic === 'function') window.__wbOpenMusic(on);
+}
 export function wb_played_name() {
   const who = typeof window !== 'undefined' && typeof window.__wbTraveller === 'function' ? window.__wbTraveller() : null;
   return (who && who.name) || '';
 }
 export function wb_toast(text) {
   if (typeof window !== 'undefined' && typeof window.__wbToast === 'function') window.__wbToast(text);
+}
+export function wb_go(what, x, y) {
+  if (typeof window !== 'undefined' && typeof window.__wbGo === 'function') window.__wbGo(what, x, y);
 }
 export function wb_open_casino(game) {
   if (typeof window !== 'undefined' && typeof window.__wbOpenCasino === 'function') window.__wbOpenCasino(game);
@@ -75,10 +81,15 @@ extern "C" {
     pub fn wb_open_land(code: i32);
     /// And what somebody clicked on in a house people built: the safe, the chest or the furniture.
     pub fn wb_open_home(what: &str, house: &str);
+    /// And the songs and the keys, for the instrument that's been clicked on.
+    pub fn wb_open_music(on: &str);
     /// The name of the character that's being played as, or nothing.
     pub fn wb_played_name() -> String;
     /// Puts a line up on the screen for a moment.
     pub fn wb_toast(text: &str);
+    /// Has whoever's being played walk to what's been clicked on: "in" the building at a tile, "to" a
+    /// tile, "across" the room to a spot on its floor, or "out" at the door.
+    pub fn wb_go(what: &str, x: f32, y: f32);
     /// And the casinos' board, at a game (by its key; "" for the cage).
     pub fn wb_open_casino(game: &str);
 }
@@ -105,11 +116,15 @@ pub fn wb_open_land(_code: i32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_home(_what: &str, _house: &str) {}
 #[cfg(not(target_arch = "wasm32"))]
+pub fn wb_open_music(_on: &str) {}
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wb_played_name() -> String {
     String::new()
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_toast(_text: &str) {}
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wb_go(_what: &str, _x: f32, _y: f32) {}
 #[cfg(not(target_arch = "wasm32"))]
 pub fn wb_open_casino(_game: &str) {}
 
@@ -171,6 +186,26 @@ pub fn home_thing_at(sandbox: &SandboxRes, room_x: f32, room_y: f32) -> Option<(
     Some((thing.what, sandbox.world.custom_house_at(home.0, home.1)?.name.clone()))
 }
 
+/// What's hung on the wall at this spot in the house that's open: its name, how it's put to whoever's
+/// looking, and the house's name if it's theirs.
+pub fn hung_at(sandbox: &SandboxRes, room_x: f32, room_y: f32) -> Option<(String, Option<String>)> {
+    let home = active_expanded_home(sandbox)?;
+    let world = &sandbox.world;
+    let (_, it) = worldbox_core::village::walls::hung_near(world, home, room_x, room_y)?;
+    let h = land::house_at(world, home)?;
+    let played = wb_played_name();
+    let me = world.units.iter().find(|u| !played.is_empty() && u.own_mind && u.name.eq_ignore_ascii_case(&played));
+    let line = format!("{}, on {}'s wall. {}", it.name, h.owner_name, it.description);
+    Some((line, me.filter(|u| h.is_of(u)).and(h.home.as_ref()).map(|o| o.name.clone())))
+}
+
+/// Whether there's a piano at this spot in the room that's open.
+pub fn piano_at(sandbox: &SandboxRes, room_x: f32, room_y: f32) -> bool {
+    let Some(home) = active_expanded_home(sandbox) else { return false };
+    // (It stands behind its stool.)
+    worldbox_core::village::seats::in_building(&sandbox.world, home).iter().any(|s| s.what == "piano stool" && ((s.at.0 - room_x) * 80.0).abs() < 3.2 && (-4.4..0.9).contains(&((room_y - s.at.1) * 50.0)))
+}
+
 /// Whose the house at this tile is, if it's locked to whoever's looking: there's no seeing in from
 /// outside unless it's theirs, or they're in there.
 pub fn locked_to_view(world: &World, at: (usize, usize), played: &str) -> Option<String> {
@@ -178,6 +213,12 @@ pub fn locked_to_view(world: &World, at: (usize, usize), played: &str) -> Option
     let them = world.units.iter().find(|u| !played.is_empty() && u.own_mind && u.name == played);
     let theirs = them.map_or(!played.is_empty() && h.owner_name == played, |u| h.is_of(u) || u.inside_home == Some(at));
     (!theirs).then(|| h.owner_name.clone())
+}
+
+/// Whether whoever's being played is somewhere else than in this building. What goes on inside is only
+/// for those who are in there to see. (With nobody being played there's nobody to keep to.)
+pub fn out_of_sight(world: &World, at: (usize, usize), played: &str) -> bool {
+    !played.is_empty() && !world.units.iter().any(|u| u.own_mind && u.name.eq_ignore_ascii_case(played) && u.inside_home == Some(at))
 }
 
 /// What there is to play at this spot in the casino that's open: a game's key, or "" for the cage.
@@ -281,6 +322,20 @@ impl Drinking {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_whoevers_inside_can_look_round() {
+        let mut world = World::generate_for_world_id("norcal-town", 2026);
+        let id = world.spawn_unit(worldbox_core::Race::Human, 120.0, 60.0, Default::default()).unwrap();
+        let u = world.units.iter_mut().find(|u| u.id == id).unwrap();
+        (u.name, u.own_mind) = ("Ann".into(), true);
+        let at = |name: &str| world.custom_structures.iter().find(|c| c.name == name).map(|c| (c.x, c.y)).unwrap();
+        let (bar, bank) = (at("Loggers Bar"), at("Pioneer Bank"));
+        assert!(out_of_sight(&world, bar, "Ann") && out_of_sight(&world, bank, "Ann"));
+        assert!(!out_of_sight(&world, bar, ""), "nobody's being played");
+        assert!(world.enter_home(id, bar.0, bar.1));
+        assert!(!out_of_sight(&world, bar, "Ann") && out_of_sight(&world, bank, "Ann") && out_of_sight(&world, bar, "Bo"));
+    }
 
     #[test]
     fn a_glass_is_drunk_and_then_gone() {

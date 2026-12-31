@@ -9,6 +9,8 @@ use crate::rng::Rng;
 use crate::village::auction::{Due, House, Lot, Plan, Sale, Unclaimed};
 use crate::village::storage::{Locker, Storage};
 use crate::village::land::{Holding, Home, Land};
+use crate::village::music::Playing;
+use crate::village::walls::Hung;
 use crate::world::{
     BlastEffect, BuildingKind, ChatMessage, CustomItem, CustomStructure, Dragon, DragonScale,
     DragonState, InteractionEvent, Inventory, ItemKind, ItemRarity, Kingdom, Race, TileKind,
@@ -18,7 +20,7 @@ use crate::world::{
 
 const SNAPSHOT_MAGIC: &[u8; 4] = b"WBS1";
 const SNAPSHOT_LZ_MAGIC: &[u8; 4] = b"WBSZ";
-const SNAPSHOT_VERSION: u8 = 28;
+const SNAPSHOT_VERSION: u8 = 30;
 const MAX_EVENTS_SAVED: usize = 32;
 /// Base tick rate used to map real elapsed seconds into game ticks (20 ticks/sec = 1x).
 const TICKS_PER_REAL_SEC: u64 = 20;
@@ -233,6 +235,22 @@ impl World {
             w.u8(u.pet_out);
             // v27: what they're smoking
             w.u64(u.smoke_until as u64);
+            // v29: who they've met
+            w.u8(u.journal.len() as u8);
+            for k in &u.journal {
+                w.u8(k.who);
+                w.u8(k.notes);
+            }
+            // v30: what they're playing
+            w.u8(u.playing.is_some() as u8);
+            if let Some(p) = &u.playing {
+                w.u8(p.voice);
+                for t in [&p.on, &p.title, &p.notes] {
+                    w.str(t);
+                }
+                w.u64(p.since as u64);
+                w.u64(p.until as u64);
+            }
         }
 
         // Dragons
@@ -732,6 +750,13 @@ impl World {
             }
             let pet_out = if ver >= 26 { r.u8()? } else { 0 };
             let smoke_until = if ver >= 27 { r.u64()? as i64 } else { 0 };
+            let mut journal = Vec::new();
+            if ver >= 29 {
+                for _ in 0..r.u8()? {
+                    journal.push(crate::village::journal::Known { who: r.u8()?, notes: r.u8()? });
+                }
+            }
+            let playing = if ver >= 30 && r.u8()? != 0 { Some(Playing { voice: r.u8()?, on: r.str()?, title: r.str()?, notes: r.str()?, since: r.u64()? as i64, until: r.u64()? as i64 }) } else { None };
 
             units.push(Unit {
                 id,
@@ -786,6 +811,8 @@ impl World {
                 out_until,
                 last_drink,
                 smoke_until,
+                playing,
+                journal,
                 stroll: Default::default(),
             });
         }
@@ -1156,6 +1183,9 @@ impl World {
             let age_delta = delta_ticks.min(TICKS_PER_YEAR * 4) as u32;
             for u in &mut self.units {
                 u.age_ticks = u.age_ticks.saturating_add(age_delta);
+                if u.is_down() {
+                    continue;
+                }
                 u.hp = (u.hp + (elapsed_mins as f32) * 0.5).min(u.max_hp);
             }
             for d in &mut self.dragons {
@@ -2065,10 +2095,18 @@ fn write_land(w: &mut BinWriter, l: &Land) {
         w.u16(h.plot);
         w.str(&h.owner);
         w.str(&h.owner_name);
-        // (Whether it's up for auction, whether it's locked, and whether there's anything in the garage.)
-        w.u8(h.up as u8 | (h.locked as u8) << 1 | ((h.garage != 0) as u8) << 2);
+        // (Whether it's up for auction, whether it's locked, and whether there's anything in the garage
+        // or on the walls.)
+        w.u8(h.up as u8 | (h.locked as u8) << 1 | ((h.garage != 0) as u8) << 2 | (!h.hung.is_empty() as u8) << 3);
         if h.garage != 0 {
             w.u16(h.garage);
+        }
+        if !h.hung.is_empty() {
+            w.u8(h.hung.len() as u8);
+            for t in &h.hung {
+                w.u8(t.peg);
+                write_item(w, &t.item);
+            }
         }
         w.u8(h.home.is_some() as u8);
         if let Some(b) = &h.home {
@@ -2091,8 +2129,9 @@ fn read_land(r: &mut BinReader) -> Result<Land, String> {
     for _ in 0..r.u16()? {
         let (plot, owner, owner_name, how) = (r.u16()?, r.str()?, r.str()?, r.u8()?);
         let garage = if how & 4 != 0 { r.u16()? } else { 0 };
+        let hung = if how & 8 != 0 { (0..r.u8()?).map(|_| Ok(Hung { peg: r.u8()?, item: read_item(r)? })).collect::<Result<_, String>>()? } else { Vec::new() };
         let home = if r.u8()? != 0 { Some(Home { plan: r.u8()?, wall: r.u8()?, roof: r.u8()?, name: r.str()?, ready: r.u64()? as i64 }) } else { None };
-        l.held.push(Holding { plot, owner, owner_name, home, up: how & 1 != 0, locked: how & 2 != 0, garage });
+        l.held.push(Holding { plot, owner, owner_name, home, up: how & 1 != 0, locked: how & 2 != 0, garage, hung });
     }
     l.shut = (0..r.u16()?).map(|_| r.u16()).collect::<Result<_, _>>()?;
     Ok(l)

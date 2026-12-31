@@ -1599,6 +1599,10 @@ pub struct Unit {
     pub last_drink: u8,
     /// The cigarette they lit last burns until then (Unix seconds); 0 for none (`village::smokes`).
     pub smoke_until: i64,
+    /// What they're playing, and on what (`village::music`).
+    pub playing: Option<crate::village::music::Playing>,
+    /// Which of the townspeople they've met, and what they've found out about them.
+    pub journal: Vec<crate::village::journal::Known>,
     /// Where they're off to indoors and how long they'll stay, if they get about by themselves
     /// (`village::wander`). Not saved.
     pub stroll: crate::village::wander::Stroll,
@@ -1613,9 +1617,10 @@ const HOME_SPOTS: [(f32, f32, &str); 5] = [
 ];
 
 impl Unit {
-    /// Passed out drunk (`village::bar`): they don't move or do anything until they wake.
+    /// Passed out drunk (`village::bar`) or out of health (`village::health`): they don't move or do
+    /// anything until they come round.
     pub fn is_out(&self) -> bool {
-        self.out_until != 0
+        self.out_until != 0 || self.is_down()
     }
 
     pub fn age_years(&self) -> u32 {
@@ -3340,6 +3345,8 @@ impl World {
             out_until: 0,
             last_drink: 0,
             smoke_until: 0,
+            playing: None,
+            journal: Vec::new(),
             stroll: Default::default(),
         });
         Some(id)
@@ -6515,12 +6522,14 @@ impl World {
                 } else {
                     self.units[i].x = hx as f32 + 0.5;
                     self.units[i].y = hy as f32 + 0.5;
-                    self.units[i].hp = (self.units[i].hp + 0.35).min(self.units[i].max_hp);
+                    let mends = crate::village::health::mends(self, &self.units[i], 0.35);
+                    self.units[i].hp = (self.units[i].hp + mends).min(self.units[i].max_hp);
 
                     // Out cold: where they fell is where they stay.
                     if self.units[i].is_out() {
                         continue;
                     }
+                    crate::village::journal::step(self, i);
                     let strolls = crate::village::wander::wanders(&self.units[i]);
                     if self.units[i].seat.is_some() {
                         match (self.interior_plane(hx, hy), crate::village::seats::seat_of(self, &self.units[i])) {
@@ -6611,7 +6620,11 @@ impl World {
                     if own {
                         self.units[i].home_timer = u16::MAX;
                     }
-                    let (x_lo, x_hi, y_lo, y_hi) = if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
+                    let (x_lo, x_hi, y_lo, y_hi) = if let Some(p) = room_plane.as_ref().filter(|p| own && p.width >= 60) {
+                        // (Wherever there's floor: a way round can go right along the wall.)
+                        let (x, y) = (0.5 / p.width as f32, 0.5 / p.height as f32);
+                        (x, 1.0 - x, y, 1.0 - y)
+                    } else if room_plane.as_ref().map(|p| p.width >= 60).unwrap_or(false) {
                         (0.03, 0.97, 0.05, 0.96)
                     } else {
                         (0.14, 0.86, 0.16, 0.86)
@@ -8448,7 +8461,8 @@ impl World {
 
             // Gentle passive HP regen outside fire
             if self.fire[tidx] == 0 && self.units[i].hp < self.units[i].max_hp {
-                self.units[i].hp = (self.units[i].hp + 0.15).min(self.units[i].max_hp);
+                let mends = crate::village::health::mends(self, &self.units[i], 0.15);
+                self.units[i].hp = (self.units[i].hp + mends).min(self.units[i].max_hp);
             }
         }
 
@@ -8502,7 +8516,7 @@ impl World {
         }
 
         // Remove dead units
-        self.units.retain(|u| u.hp > 0.0);
+        crate::village::health::bury(self);
     }
 
     fn find_dragon_in_range(&self, bx: f32, by: f32, range: f32) -> Option<(usize, f32, f32)> {
@@ -8897,7 +8911,7 @@ impl World {
         }
 
         // Remove any units incinerated this tick
-        self.units.retain(|u| u.hp > 0.0);
+        crate::village::health::bury(self);
     }
 
     fn found_kingdom(&mut self, race: Race, gx: usize, gy: usize) -> u32 {

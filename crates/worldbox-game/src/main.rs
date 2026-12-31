@@ -11,6 +11,7 @@ mod input;
 mod inspect;
 mod local;
 mod lots;
+mod names;
 mod camp;
 mod camp_left;
 mod summer_camp;
@@ -25,6 +26,9 @@ mod pixel_art;
 mod quest;
 mod render;
 mod smoke;
+mod music;
+mod walls;
+mod strangers;
 mod sprites;
 mod ui;
 
@@ -103,9 +107,13 @@ pub struct SandboxRes {
     /// The page is showing the World Chat (and so what's being said is shown over their heads).
     pub show_chat: bool,
     pub show_inspector: bool,
+    /// Whoever the character being played hasn't met yet.
+    pub strangers: strangers::Strangers,
     pub show_dock: bool,
     /// The inspector was open until this very click, which was off it.
     pub inspector_clicked_off: bool,
+    /// Where whoever's being played was last sent by a click, and when that was (seconds).
+    pub sent_to: Option<(Vec2, f32)>,
     pub pan_mode: bool,
     pub zoom_scale: f32,
     pub pending_camera_focus: bool,
@@ -166,8 +174,10 @@ impl Default for SandboxRes {
             show_top_bar: false,
             show_chat: true,
             show_inspector: false,
+            strangers: Default::default(),
             show_dock: false,
             inspector_clicked_off: false,
+            sent_to: None,
             pan_mode: false,
             zoom_scale: 0.58,
             pending_camera_focus: true,
@@ -208,6 +218,8 @@ fn main() {
         .init_resource::<cars::Cars>()
         .init_resource::<pets::Pets>()
         .init_resource::<smoke::Smoke>()
+        .init_resource::<music::Music>()
+        .init_resource::<walls::Walls>()
         .init_resource::<lots::Lots>()
         .init_resource::<lots::Signs>()
         .init_resource::<summer_camp::SummerScene>()
@@ -262,7 +274,7 @@ fn main() {
                     local::local_step,
                     local::local_publish,
                     persist::drive_world_autosave,
-                    chat::drive_civilian_chat,
+                    (input::keep_to_where_they_are, strangers::see_who_is_known, chat::drive_civilian_chat).chain(),
                 )
                     .chain(),
                 (
@@ -276,7 +288,7 @@ fn main() {
                     buildings::sync_expanded_interior,
                     ambient::sync_indoor_ambience,
                     buildings::sync_world_items,
-                    (sprites::sync_unit_sprites, cars::sync_cars, pets::sync_pets, smoke::sync_smoke, buildings::show_padlocks).chain(),
+                    (sprites::sync_unit_sprites, cars::sync_cars, pets::sync_pets, smoke::sync_smoke, music::sync_music, walls::sync_walls, buildings::show_padlocks, names::fit_names).chain(),
                     ambient::animate_world_ambience,
                     buildings::sync_world_fx,
                     dragons::sync_dragon_sprites,

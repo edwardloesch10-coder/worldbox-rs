@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 use worldbox_core::village::at_home::{self, Kept};
-use worldbox_core::village::{bar, car_lot, land};
+use worldbox_core::village::{bar, car_lot, land, music, walls};
 use worldbox_core::{CustomItem, ItemRarity, Unit, World};
 
 use super::bank_view;
@@ -79,6 +79,8 @@ pub fn view(world: &World, u: &Unit, who: &str, kept: &[Kept], now: i64) -> Valu
                 "code": h.plot, "name": h.home.as_ref().map(|o| &o.name), "address": p.address(), "area": p.area(), "inside": here.as_ref().is_some_and(|o| o.0.code == h.plot), "up": h.up,
                 "coins": k.coins, "gems": k.gems, "slots": at_home::plan_at(world, h.plot).map_or(0, |p| p.keeps), "used": k.things.len(),
                 "locked": h.locked, "garage": at_home::plan_at(world, h.plot).map_or(0, |p| p.garage.len()), "cars": h.cars().into_iter().map(|i| car_lot::STOCK[i].name).collect::<Vec<_>>(),
+                "walls": walls::on_the_walls(h).into_iter().map(|(p, it)| json!({ "peg": p.no, "room": p.room, "name": it.name, "description": it.description, "rarity": it.rarity.as_str(), "rarity_label": it.rarity.label(), "icon": super::icons::icon_data_url(&it.art) })).collect::<Vec<_>>(),
+                "rooms": h.home.as_ref().map_or(Vec::new(), |o| walls::rooms(o.plan as usize)), "pegs": h.home.as_ref().map_or(0, |o| walls::pegs(o.plan as usize).len()),
                 "things": k.things.iter().map(|it| json!({ "id": it.id, "name": it.name, "qty": it.qty, "description": it.description, "rarity": it.rarity.as_str(), "rarity_label": it.rarity.label(), "icon": super::icons::icon_data_url(&it.art) })).collect::<Vec<_>>(),
             })
         })
@@ -102,7 +104,8 @@ pub fn view(world: &World, u: &Unit, who: &str, kept: &[Kept], now: i64) -> Valu
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Ask {
     /// "put" or "take" (coins or gems, in or out of the safe), "store" or "fetch" (things, in or out
-    /// of the chest), "use" (the furniture), or "lock" or "unlock" (the front door).
+    /// of the chest), "hang" or "unhang" (things, up on a wall or down off it), "use" (the furniture),
+    /// or "lock" or "unlock" (the front door).
     pub what: String,
     /// Which house, in words or as "#" and its lot's code; nothing for the one they're in, or their
     /// best. [`Ask::at`] makes it out.
@@ -115,8 +118,10 @@ pub struct Ask {
     /// How many coins or gems; `None` for all.
     pub amount: Option<i64>,
     pub gems: bool,
-    /// What to cook.
+    /// What to cook, or to play on the piano.
     pub food: String,
+    /// Where on the walls: "over the fireplace", "in the bedroom".
+    pub place: String,
 }
 
 impl Ask {
@@ -135,7 +140,7 @@ impl Ask {
                 _ => bank_view::number(&line.split(' ').collect::<Vec<_>>()).map(|n| Some(n.0)).ok_or_else(|| "Say how many, in whole numbers.".to_string()),
             }
         };
-        let mut ask = Ask { what: what.to_string(), house: text(&["house", "lot", "at"]), item: text(&["item", "thing", "furniture"]), food: text(&["food"]), ..Default::default() };
+        let mut ask = Ask { what: what.to_string(), house: text(&["house", "lot", "at"]), item: text(&["item", "thing", "furniture"]), food: text(&["food", "tune", "song"]), place: text(&["place", "wall", "room"]), ..Default::default() };
         match what {
             "put" | "take" => {
                 let amount = text(&["amount", "coins", "quantity"]);
@@ -150,6 +155,11 @@ impl Ask {
                 };
                 if ask.item.is_empty() {
                     return Err(if what == "store" { "Say what to put in the chest." } else { "Say what to take out of the chest." }.to_string());
+                }
+            }
+            "hang" | "unhang" => {
+                if ask.item.is_empty() {
+                    return Err(if what == "hang" { "Say what to hang up." } else { "Say what to take down." }.to_string());
                 }
             }
             "use" => {
@@ -197,6 +207,8 @@ pub fn act(world: &mut World, unit_id: u32, who: &str, kept: &mut Vec<Kept>, ask
             let (left, text) = at_home::safe(world, unit_id, who, kept, lot, ask.what == "put", ask.amount, ask.gems, if ask.gems { gems } else { coins }, now)?;
             Ok(if ask.gems { land::Deal { coins: 0, gems: left, text } } else { land::Deal { coins: left, gems: 0, text } })
         }
+        "hang" => walls::hang(world, unit_id, who, lot, &ask.item, &ask.place, now).map(just),
+        "unhang" => walls::take_down(world, unit_id, who, lot, &ask.item, now).map(just),
         "store" => at_home::store(world, unit_id, who, kept, lot, &ask.item, ask.qty, now).map(just),
         "fetch" => at_home::take(world, unit_id, who, kept, lot, &ask.item, ask.qty, now).map(just),
         other => Err(format!("'{other}' isn't something to do at home.")),
@@ -206,7 +218,7 @@ pub fn act(world: &mut World, unit_id: u32, who: &str, kept: &mut Vec<Kept>, ask
 /// What a line typed to a character wants at home.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
-    /// The board: "chest", "safe" or "do" (what there is to do in the house).
+    /// The board: "chest", "safe", "walls" or "do" (what there is to do in the house).
     Board(&'static str),
     Do(Ask),
 }
@@ -224,6 +236,7 @@ pub fn board_line(tab: &str) -> &'static str {
     match tab {
         "safe" => "Here's what's in the safe. Put in or take out as much as you like.",
         "chest" => "Here's what's put away in the chest, and what I'm carrying.",
+        "walls" => "Here's what's up on the walls, and what I've got to hang there.",
         _ => "Here's what there is to do at home.",
     }
 }
@@ -244,6 +257,9 @@ pub fn hear(said: &str, inside: bool, owns: bool) -> Option<Heard> {
     let words: Vec<&str> = line.split_whitespace().collect();
     if let Some(ask) = key(&line, &words).filter(|_| owns) {
         return Some(Heard::Do(ask));
+    }
+    if let Some(heard) = on_the_wall(&line, &words).filter(|_| owns) {
+        return Some(heard);
     }
     // (A car goes in the garage, which is for `car_view`.)
     if car_lot::asks_for(said) && !has(&["chest", "trunk", "safe"]) && has(&["park", "garage", "drive", "driveway", "car", "truck", "jeep", "pickup", "van", "roadster", "sedan", "vehicle"]) {
@@ -308,13 +324,65 @@ pub fn hear(said: &str, inside: bool, owns: bool) -> Option<Heard> {
         if only_named {
             return None;
         }
-        let food = if u.with == "stove" { cooked(&words) } else { String::new() };
+        let food = match u.with {
+            "stove" => cooked(&words),
+            "piano" => music::song_in(&line).map_or(String::new(), |s| s.title.to_string()),
+            _ => String::new(),
+        };
         return mind(Ask { what: "use".to_string(), item: u.with.to_string(), food, ..Default::default() });
     }
     if inside && words.len() <= 8 && has(&["what can i do here", "what can we do here", "what is there to do", "whats there to do", "what can you do here"]) {
         return Some(Heard::Board("do"));
     }
     None
+}
+
+/// Whether a line's to hang something up at home or take it down again: "hang the shotgun over the
+/// fireplace", "mount my axe on the wall", "put my hats up in the bedroom", "take the banjo down".
+fn on_the_wall(line: &str, words: &[&str]) -> Option<Heard> {
+    let has = |any: &[&str]| any.iter().any(|w| line.contains(&format!(" {w} ")));
+    if words.len() > 24 || has(&["dont", "do not", "never", "how do i", "how to", "why", "who", "auction", "say", "tell", "hang out", "hang on", "hang around", "hang tight", "hang in there", "hang up on", "hang back", "horse", "mount up", "down to", "road", "street"]) {
+        return None;
+    }
+    let wall = has(&["wall", "walls"]);
+    let place = |rest: &[&str]| -> String { rest.iter().copied().take_while(|w| !["please", "and", "then", "so", "now"].contains(w)).collect::<Vec<_>>().join(" ") };
+    const SMALL: [&str; 12] = ["the", "my", "your", "our", "a", "an", "some", "of", "up", "that", "this", "me"];
+    let thing = |rest: &[&str], stop: &[&str]| -> String { rest.iter().copied().take_while(|w| !stop.contains(w)).filter(|w| !SMALL.contains(w)).collect::<Vec<_>>().join(" ") };
+    let named = |item: String| if matches!(item.as_str(), "it" | "them" | "something" | "things" | "stuff" | "one") { String::new() } else { item };
+    // (What's up there, for a look at it.)
+    if wall && has(&["what", "whats", "show", "see", "list"]) && !has(&["hang", "mount", "put"]) {
+        return has(&["my", "your", "our", "home", "house", "hanging", "hung", "up"]).then_some(Heard::Board("walls"));
+    }
+    let down = has(&["take", "get", "pull", "bring", "lift", "grab", "remove"]) && (has(&["down"]) && !has(&["sit", "lie", "lay", "go"]) || wall && has(&["off", "from"])) || has(&["unhang", "unmount", "take down"]);
+    if down {
+        let at = words.iter().position(|w| ["take", "get", "pull", "bring", "lift", "grab", "remove", "unhang", "unmount"].contains(w))? + 1;
+        let rest: Vec<&str> = words[at..].iter().copied().filter(|w| *w != "down").collect();
+        let item = match thing(&rest, &["off", "from", "in", "please", "and", "then", "at", "on"]).as_str() {
+            "everything" | "all" | "all things" | "it all" => "everything".to_string(),
+            s => named(s.to_string()),
+        };
+        if item.is_empty() {
+            return wall.then_some(Heard::Board("walls"));
+        }
+        return Some(Heard::Do(Ask { what: "unhang".to_string(), item, ..Default::default() }));
+    }
+    let hangs = has(&["hang", "mount", "nail"]);
+    let puts = has(&["put", "place", "display", "stick", "show off"]) && (wall || has(&["over the fireplace", "above the fireplace", "over the fire", "above the fire", "over the bed", "above the bed", "over the mantel", "above the mantel"]));
+    if !(hangs || puts) {
+        return None;
+    }
+    let at = words.iter().position(|w| ["hang", "mount", "nail", "put", "place", "display", "stick", "off"].contains(w))? + 1;
+    let rest = &words[at..];
+    const ENDS: [&str; 16] = ["on", "over", "above", "in", "by", "beside", "at", "to", "onto", "near", "next", "from", "inside", "behind", "please", "and"];
+    let item = named(match thing(rest, &ENDS).as_str() {
+        "everything" | "all" | "all things" | "it all" => "everything".to_string(),
+        s => s.to_string(),
+    });
+    let place = rest.iter().position(|w| ENDS[..14].contains(w)).map_or(String::new(), |i| place(&rest[i..]));
+    if item.is_empty() {
+        return Some(Heard::Board("walls"));
+    }
+    Some(Heard::Do(Ask { what: "hang".to_string(), item, place, ..Default::default() }))
 }
 
 /// Whether a line's to lock a house of theirs, or unlock it: "lock my house", "unlock the front door",
@@ -383,6 +451,7 @@ mod tests {
         let thing = |what: &str, item: &str, qty: u16| Some(Heard::Do(Ask { what: what.into(), item: item.into(), qty, ..Default::default() }));
         let with = |item: &str, food: &str| Some(Heard::Do(Ask { what: "use".into(), item: item.into(), food: food.into(), ..Default::default() }));
         let key = |what: &str, house: &str| Some(Heard::Do(Ask { what: what.into(), house: house.into(), ..Default::default() }));
+        let wall = |what: &str, item: &str, place: &str| Some(Heard::Do(Ask { what: what.into(), item: item.into(), place: place.into(), ..Default::default() }));
         for (said, want) in [
             ("put 500 coins in the safe", money("put", Some(500), false)),
             ("Put 1,500 coins in my safe please", money("put", Some(1500), false)),
@@ -418,12 +487,25 @@ mod tests {
             ("lock up", key("lock", "up")),
             ("unlock the front door", key("unlock", "the front door")),
             ("unlock the door of my cabin", key("unlock", "my cabin")),
+            ("hang the shotgun over the fireplace", wall("hang", "shotgun", "over the fireplace")),
+            ("Hang my cowboy hat on the wall in the bedroom", wall("hang", "cowboy hat", "on the wall in the bedroom")),
+            ("mount my axe on the wall", wall("hang", "axe", "on the wall")),
+            ("hang up all my weapons", wall("hang", "all weapons", "")),
+            ("go home and hang up the guitar", wall("hang", "guitar", "")),
+            ("put the vest on the wall", wall("hang", "vest", "on the wall")),
+            ("put my rifle above the fireplace", wall("hang", "rifle", "above the fireplace")),
+            ("take the shotgun down", wall("unhang", "shotgun", "")),
+            ("take the hat off the wall", wall("unhang", "hat", "")),
+            ("take down everything", wall("unhang", "everything", "")),
+            ("what's on my walls?", Some(Heard::Board("walls"))),
+            ("hang something on the wall", Some(Heard::Board("walls"))),
+            ("play ode to joy on the piano", with("piano", "Ode to Joy")),
         ] {
             assert_eq!(hear(said, true, true), want, "{said}");
         }
         for said in [
             "be safe", "go to the bank", "put 50 coins in the bank", "go to the general store", "buy a chest plate", "how are you?", "is it safe there", "go to my house", "auction my house", "take off your hat", "say good night, go to sleep",
-            "bet 50 on red", "go to the fridge", "drive to the store", "put your helmet on", "take the car home", "park the car at home", "put the truck in the garage", "is the door locked",
+            "bet 50 on red", "go to the fridge", "drive to the store", "put your helmet on", "take the car home", "park the car at home", "put the truck in the garage", "is the door locked", "hang out at the park", "hang on", "take off your coat", "sit down", "take the mountain road down to the coast",
         ] {
             assert_eq!(hear(said, true, true), None, "{said}");
         }

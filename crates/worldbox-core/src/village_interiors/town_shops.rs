@@ -1146,7 +1146,7 @@ fn park(r: &mut HiResRoom, which: usize, x: isize, y: isize) {
     if !r.render_pixels {
         return;
     }
-    let art = crate::village::car_art::picture(&STOCK[which], View::Side, IN_THE_ROOM, false);
+    let art = crate::village::car_art::picture(&STOCK[which], View::Side, IN_THE_ROOM, None);
     r.ellipse_px((x + art.width as isize / 2) as f32, (y + art.height as isize - 3) as f32, art.width as f32 * 0.47, 4.0, [60, 64, 76, 255]);
     for (i, p) in art.pixels.iter().enumerate().filter(|(_, p)| p[3] > 0) {
         r.set_px(x + (i % art.width) as isize, y + (i / art.width) as isize, *p);

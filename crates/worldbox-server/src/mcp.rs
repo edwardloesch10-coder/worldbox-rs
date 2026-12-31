@@ -328,7 +328,16 @@ async fn dispatch_tool(
             if let Some(a) = args.get("appearance") {
                 // Their looks are theirs to change; their coins and the rest of the sheet aren't.
                 let sheet = rec.appearance.get("sheet").cloned();
-                rec.appearance = a.clone();
+                let was = std::mem::replace(&mut rec.appearance, a.clone());
+                // (A drawing of them is a skin, and that's CHANGE_SKIN's to change, once.)
+                if let Some(o) = rec.appearance.as_object_mut() {
+                    for k in ["avatar_art", "avatar_frames", "anim_frames", "avatar_fps", "anim_fps"] {
+                        o.remove(k);
+                        if let Some(v) = was.get(k) {
+                            o.insert(k.into(), v.clone());
+                        }
+                    }
+                }
                 match (sheet, rec.appearance.as_object_mut()) {
                     (Some(s), Some(o)) => {
                         o.insert("sheet".into(), s);
@@ -473,8 +482,29 @@ async fn dispatch_tool(
                     return Err("The nurse can only be seen now: pass execute_at 'now'.".to_string());
                 }
                 let talks = args.get("action_type").and_then(Value::as_str).is_some_and(|a| a.eq_ignore_ascii_case("TALK_TO"));
-                let ask = if talks { crate::hospital_view::Ask::one("chat")? } else { crate::hospital_view::Ask::from(args.get("params").unwrap_or(&Value::Null))? };
+                let ask = if talks { crate::hospital_view::Ask { words: words_of(args.get("params").unwrap_or(&Value::Null)), ..crate::hospital_view::Ask::one("chat")? } } else { crate::hospital_view::Ask::from(args.get("params").unwrap_or(&Value::Null))? };
                 return worlds.hospital_act(char_id, &ask).await;
+            }
+            if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(friend_action) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("Friends can only be seen to now: pass execute_at 'now'.".to_string());
+                }
+                let params = args.get("params").unwrap_or(&Value::Null);
+                let who = ["name", "who", "target_poi", "with"].iter().find_map(|k| params.get(*k).and_then(Value::as_str)).unwrap_or("");
+                return worlds.friends_act(char_id, &crate::friends_view::Ask::one(what, who)?).await;
+            }
+            // (Something said to one of the townspeople who's right there gets an answer.)
+            if let Some(ask) = args.get("action_type").and_then(Value::as_str).and_then(|a| said_to(a, args.get("params").unwrap_or(&Value::Null))) {
+                if now_or_later.eq_ignore_ascii_case("now") && runtime.with_them(char_id, &ask.with).await {
+                    return worlds.people_act(char_id, &ask).await;
+                }
+            }
+            // (Larry and Robert have the quest to talk about.)
+            if let Some(ask) = args.get("action_type").and_then(Value::as_str).and_then(|a| people_action(a, args.get("params").unwrap_or(&Value::Null))) {
+                if !now_or_later.eq_ignore_ascii_case("now") {
+                    return Err("People can only be talked to now: pass execute_at 'now'.".to_string());
+                }
+                return worlds.people_act(char_id, &ask).await;
             }
             if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(quest_action) {
                 if !now_or_later.eq_ignore_ascii_case("now") {
@@ -482,7 +512,8 @@ async fn dispatch_tool(
                 }
                 let params = args.get("params").unwrap_or(&Value::Null);
                 let with = ["target_poi", "with", "name"].iter().find_map(|k| params.get(*k).and_then(Value::as_str)).unwrap_or("");
-                let ask = crate::quest_view::Ask::one(what, if what == "talk" { with } else { "" })?;
+                let with = crate::journal_view::only_one(with).unwrap_or(with);
+                let ask = crate::quest_view::Ask { words: words_of(params), ..crate::quest_view::Ask::one(what, if what == "talk" { with } else { "" })? };
                 return worlds.quest_act(char_id, &ask).await;
             }
             if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(car_action) {
@@ -507,7 +538,10 @@ async fn dispatch_tool(
                     (true, "") => "coffee".to_string(),
                     (true, thing) => format!("{thing} from the cafe"),
                 };
-                let ask = crate::grocer_view::Ask::one(what, &item, bar_ask(params).qty)?;
+                let s = |keys: &[&str]| keys.iter().find_map(|k| params.get(*k).and_then(Value::as_str)).unwrap_or("");
+                let item = if what == "play" { s(&["tune", "song", "title", "item"]).to_string() } else { item };
+                let on = if what == "play" { s(&["instrument", "on"]) } else { "" };
+                let ask = crate::grocer_view::Ask::with(what, &item, bar_ask(params).qty, on, s(&["notes"]))?;
                 return worlds.grocer_act(char_id, &ask).await;
             }
             if let Some(what) = args.get("action_type").and_then(Value::as_str).and_then(auction_action) {
@@ -720,14 +754,16 @@ async fn dispatch_tool(
             // (More than are wanted: when everybody's day starts at once, what's said is among all that.)
             let recent_events = store.recent_events(&rec.world_id, 80).await?;
 
+            let you = runtime.unit_of(&rec).await;
             // Prompt-injection safety: isolate third-party chatter as quoted untrusted data
             let untrusted_world_chatter: Vec<Value> = recent_events
                 .into_iter()
                 .filter(|e| e.event_type == "chatter")
                 .take(15)
                 .map(|e| {
+                    let speaker = e.payload.get("speaker").and_then(Value::as_str).unwrap_or("Unknown");
                     json!({
-                        "speaker": e.payload.get("speaker").and_then(Value::as_str).unwrap_or("Unknown"),
+                        "speaker": you.as_ref().map_or(speaker, |u| crate::journal_view::called(u, speaker)),
                         "quoted_text": e.payload.get("message").and_then(Value::as_str).unwrap_or(""),
                         "timestamp": e.created_at
                     })
@@ -743,8 +779,11 @@ async fn dispatch_tool(
                 "cars": runtime.car_brief(&rec).await,
                 "pets": runtime.pet_brief(&rec).await,
                 "health": runtime.health_brief(&rec).await,
+                "people_you_know": runtime.people_brief(&rec, true).await,
+                "friends": worlds.friends_brief(&rec).await,
                 "your_looks": crate::look_view::brief(&crate::look_view::load(&rec.appearance["sheet"]["look"], &rec.name)),
                 "groceries": runtime.grocer_brief(&rec).await,
+                "music": runtime.music_brief(&rec).await,
                 "auction": runtime.auction_brief(&rec).await,
                 "land": runtime.land_brief(&rec).await,
                 "home": runtime.home_brief(&rec).await,
@@ -813,8 +852,11 @@ async fn dispatch_tool(
                 "cars": runtime.car_brief(&rec).await,
                 "pets": runtime.pet_brief(&rec).await,
                 "health": runtime.health_brief(&rec).await,
+                "people_you_know": runtime.people_brief(&rec, false).await,
+                "friends": worlds.friends_brief(&rec).await,
                 "your_looks": crate::look_view::brief(&crate::look_view::load(&rec.appearance["sheet"]["look"], &rec.name)),
                 "groceries": runtime.grocer_brief(&rec).await,
+                "music": runtime.music_brief(&rec).await,
                 "auction": runtime.auction_brief(&rec).await,
                 "land": runtime.land_brief(&rec).await,
                 "home": runtime.home_brief(&rec).await,
@@ -860,8 +902,9 @@ async fn dispatch_tool(
                         Ok(v) if is_travel(action_type) || is_sit(action_type) || matches!(car_action(action_type), Some("drive" | "park")) || v["trip"] == json!(true) => json!({ "text": v["text"], "now_in": v["at"]["place"].as_str().unwrap_or("town") }),
                         // (What was said, so they know what they've been told.)
                         Ok(v) if sees_nurse(action_type, args.get("params").unwrap_or(&Value::Null)) => json!({ "text": v["text"], "coins_spent": v["cost"], "coins_left": v["gold"] }),
+                        Ok(v) if v["text"].is_string() && matches!(action_type.trim().to_ascii_uppercase().as_str(), "SAY" | "SPEAK" | "TALK") => json!({ "text": v["text"] }),
                         Ok(v) if quest_action(action_type).is_some() => json!({ "text": v["text"], "scene": v["story"]["scenes"].as_array().and_then(|s| s.last()), "next": v["story"]["detail"] }),
-                        Ok(v) if is_look(action_type) => v["text"].clone(),
+                        Ok(v) if is_look(action_type) || friend_action(action_type).is_some() => v["text"].clone(),
                         Ok(v) if casino_action(action_type).is_some() || !v["casino"].is_null() && v["text"].is_string() && action_type.eq_ignore_ascii_case("MOVE_TO") => json!({
                             "text": v["text"], "coins_in_pocket": v["gold"], "gems": v["gems"], "hand_to_play": !v["casino"]["hand"].is_null(),
                         }),
@@ -930,7 +973,7 @@ async fn dispatch_tool(
                 "menu": menu,
                 "you": runtime.bar_brief(&rec).await,
                 "how": "If your player asked to see the menu, don't list it: use respond with action_type SHOW_MENU, which puts the board up on their screen, where they can click drinks to buy them for you. To do things yourself, use respond with action_type BUY_DRINK with params.drink and params.quantity (goes to the bar first if need be; the drinks go in your inventory), DRINK with params.drink (one from your inventory, there or anywhere), ORDER_DRINK with params.drink (buys one and drinks it at once), SIT_AT_BAR (just takes a stool) or STAND_UP.",
-                "effects": "3 drinks and you're tipsy drunk, 6 and you're drunk, more than 8 and you pass out and can't move for a town day (24 real minutes). Once you stop, one wears off every 4 town hours."
+                "effects": "3 drinks and you're tipsy drunk, 6 and you're drunk, more than 8 and you pass out and can't move for a town day (24 real minutes). Each one after the sixth takes 10 of your health, and passing out takes 20. Once you stop, one wears off every 4 town hours."
             }))
         }
         "gun_shop" => {
@@ -980,7 +1023,7 @@ async fn dispatch_tool(
                 "stock": stock,
                 "coins": crate::sheet::gold_of(&rec),
                 "you": runtime.grocer_brief(&rec).await,
-                "how": "If your player asked to see what's for sale, don't list it: use respond with action_type SHOW_GROCERIES, which puts the price list up on their screen, where they can click things to buy them for you. To do things yourself, use respond with action_type BUY_GROCERIES with params.item and params.quantity (up to 12 at a time; you go to the General Store first if need be, and they go in your inventory), or EAT with params.item to eat or drink one you're carrying, there or anywhere: it puts back health. Gwen also sells cigarettes, ten to a pack: buy them the same way, SMOKE lights one you're carrying, anywhere (it costs a little health), and PUT_OUT_CIGARETTE puts it out; only when your player says to. What's from Redwood Coffee is Lovely Linda's: BUY_AT_CAFE buys that the same way (you go to the café first), and SHOW_CAFE_MENU puts her menu up on your player's screen.",
+                "how": "If your player asked to see what's for sale, don't list it: use respond with action_type SHOW_GROCERIES, which puts the price list up on their screen, where they can click things to buy them for you. To do things yourself, use respond with action_type BUY_GROCERIES with params.item and params.quantity (up to 12 at a time; you go to the General Store first if need be, and they go in your inventory), or EAT with params.item to eat or drink one you're carrying, there or anywhere: it puts back health. Gwen also sells cigarettes, ten to a pack: buy them the same way, SMOKE lights one you're carrying, anywhere (each costs 5 health), and PUT_OUT_CIGARETTE puts it out; only when your player says to. What's from Redwood Coffee is Lovely Linda's: BUY_AT_CAFE buys that the same way (you go to the café first), and SHOW_CAFE_MENU puts her menu up on your player's screen.",
             }))
         }
         "auction_house" => {
@@ -1141,6 +1184,7 @@ fn without_ledger(rec: &CharacterRecord) -> CharacterRecord {
         sheet.remove("casino");
         sheet.remove("home");
         sheet.remove("look");
+        sheet.remove("friends");
     }
     rec
 }
@@ -1205,6 +1249,9 @@ fn grocer_action(action_type: &str) -> Option<&'static str> {
         "EAT" | "EAT_FOOD" => Some("eat"),
         "SMOKE" | "SMOKE_CIGARETTE" | "LIGHT_CIGARETTE" => Some("smoke"),
         "PUT_OUT_CIGARETTE" => Some("put_out"),
+        "PLAY_MUSIC" | "PLAY_INSTRUMENT" | "PLAY_SONG" | "PERFORM" => Some("play"),
+        "STOP_MUSIC" | "STOP_PLAYING" => Some("stop"),
+        "BUY_INSTRUMENT" => Some("buy"),
         _ => None,
     }
 }
@@ -1237,6 +1284,8 @@ fn home_action(action_type: &str) -> Option<&'static str> {
         "STORE_ITEM" | "PUT_IN_CHEST" => Some("store"),
         "TAKE_ITEM" | "TAKE_FROM_CHEST" => Some("fetch"),
         "USE_FURNITURE" => Some("use"),
+        "HANG_ITEM" | "HANG_UP" | "MOUNT_ITEM" | "HANG_ON_WALL" => Some("hang"),
+        "TAKE_DOWN" | "TAKE_DOWN_ITEM" | "UNHANG_ITEM" => Some("unhang"),
         "LOCK_HOUSE" | "LOCK_DOOR" => Some("lock"),
         "UNLOCK_HOUSE" | "UNLOCK_DOOR" => Some("unlock"),
         _ => None,
@@ -1287,6 +1336,44 @@ fn sees_nurse(action_type: &str, params: &Value) -> bool {
     action_type.eq_ignore_ascii_case("SEE_NURSE") || action_type.eq_ignore_ascii_case("TALK_TO") && (whom.contains("jojo") || whom.contains("nurse"))
 }
 
+/// Who an action has a word with, if that's what it is and the quest's nothing to do with them.
+fn people_action(action_type: &str, params: &Value) -> Option<crate::journal_view::Ask> {
+    let whom = ["target_poi", "with", "name"].iter().find_map(|k| params[*k].as_str()).unwrap_or("").trim();
+    let quest = [worldbox_core::village::quest::LARRY, worldbox_core::village::quest::ROBERT];
+    // (To speak, with nothing said about what, is to have a word with whoever's there.)
+    let talks = match action_type.trim().to_ascii_uppercase().as_str() {
+        "TALK_TO" => true,
+        "SPEAK" | "TALK" => words_of(params).is_empty(),
+        _ => false,
+    };
+    (talks && !crate::journal_view::only_one(whom).is_some_and(|n| quest.contains(&n)))
+        .then(|| crate::journal_view::Ask::talk(&whom.chars().take(120).collect::<String>()).saying(&words_of(params)))
+}
+
+/// What an action has them say.
+fn words_of(params: &Value) -> String {
+    ["message", "text", "say", "words"].iter().find_map(|k| params[*k].as_str()).unwrap_or("").trim().chars().take(400).collect()
+}
+
+/// Something said to one of the townspeople in particular, if that's what an action is.
+fn said_to(action_type: &str, params: &Value) -> Option<crate::journal_view::Ask> {
+    let whom = ["target_poi", "to", "with", "name"].iter().find_map(|k| params[*k].as_str()).unwrap_or("");
+    let words = words_of(params);
+    (matches!(action_type.trim().to_ascii_uppercase().as_str(), "SAY" | "SPEAK" | "TALK") && !words.is_empty() && crate::journal_view::only_one(whom).is_some())
+        .then(|| crate::journal_view::Ask::talk(whom).saying(&words))
+}
+
+/// What an action about friends is called there, if that's what it is.
+fn friend_action(action_type: &str) -> Option<&'static str> {
+    match action_type.trim().to_ascii_uppercase().as_str() {
+        "ADD_FRIEND" | "SEND_FRIEND_REQUEST" => Some("add"),
+        "ACCEPT_FRIEND" | "ACCEPT_FRIEND_REQUEST" => Some("accept"),
+        "DECLINE_FRIEND" | "DECLINE_FRIEND_REQUEST" => Some("decline"),
+        "REMOVE_FRIEND" | "UNFRIEND" => Some("remove"),
+        _ => None,
+    }
+}
+
 /// What an action with the main quest is called there, if that's what it is.
 fn quest_action(action_type: &str) -> Option<&'static str> {
     match action_type.trim().to_ascii_uppercase().as_str() {
@@ -1323,6 +1410,9 @@ fn board_shown(action_type: &str) -> Option<(crate::db::Board, &'static str)> {
         "SHOW_CAFE_MENU" | "SHOW_CAFE" | "SHOW_COFFEE" => Some((crate::db::Board::Cafe, CAFE_IS_UP)),
         "SHOW_AUCTION" | "SHOW_AUCTIONS" | "SHOW_AUCTION_HOUSE" => Some((crate::db::Board::Auction, LOTS_ARE_UP)),
         "SHOW_LAND" | "SHOW_HOUSES" | "SHOW_CONSTRUCTION_COMPANY" => Some((crate::db::Board::Land, LAND_IS_UP)),
+        "SHOW_JOURNAL" => Some((crate::db::Board::Journal, JOURNAL_IS_UP)),
+        "SHOW_MUSIC" | "SHOW_INSTRUMENTS" | "SHOW_KEYS" => Some((crate::db::Board::Music, KEYS_ARE_UP)),
+        "SHOW_FRIENDS" => Some((crate::db::Board::Friends, FRIENDS_ARE_UP)),
         "SHOW_PETS" | "SHOW_PET_SHOP" | "SHOW_PET_STORE" => Some((crate::db::Board::Pets, PETS_ARE_UP)),
         "SHOW_LOCKER" | "SHOW_LOCKERS" | "SHOW_STORAGE" | "SHOW_STORAGE_FACILITY" => Some((crate::db::Board::Storage, LOCKERS_ARE_UP)),
         "SHOW_HOME" | "SHOW_SAFE" | "SHOW_CHEST" => Some((crate::db::Board::Home, HOME_IS_UP)),
@@ -1342,18 +1432,22 @@ const MAP_IS_UP: &str = "The map is up on your player's screen. They can pick an
 
 const CARS_ARE_UP: &str = "Dave's price board is up on your player's screen, with pictures of every car. They can click one to buy it for you. Don't list the cars in your reply.";
 
-const GROCERIES_ARE_UP: &str = "Gwen's price list is up on your player's screen. They can click something to buy it for you: you go to the General Store, and it goes in your inventory, to eat whenever you like. Don't list what's on it in your reply.";
+const GROCERIES_ARE_UP: &str = "Gwen's price list is up on your player's screen. They can click something to buy it for you: you go to the General Store, and it goes in your inventory, to have whenever you like. Don't list what's on it in your reply.";
 
 const CAFE_IS_UP: &str = "Linda's menu is up on your player's screen. They can click something to buy it for you: you go to Redwood Coffee, and it goes in your inventory, to have whenever you like. Don't list what's on it in your reply.";
 
 const LOCKERS_ARE_UP: &str = "Stowaway Storage's board is up on your player's screen. They can rent you a locker there, pay the rent, and pick what goes in or comes out of it: you go to the storage place to do it. Tell them it's up; don't list it all, and don't rent anything unless they ask you to.";
+const JOURNAL_IS_UP: &str = "Your journal is open on your player's screen, with everybody you've met in it and what you've found out about them. Don't list it all in your reply.";
+const FRIENDS_ARE_UP: &str = "Your friends are up on your player's screen, with whoever's asked to be one and who else is about. They can add people, answer and take people off there. Don't list them all in your reply.";
 const PETS_ARE_UP: &str = "Kit's price board is up on your player's screen, with a picture of every animal. They can click one to take it home for you, for gems, and give it a name: you go to The Muddy Paw, and it goes about with you from then on. Your own pets are on there too. Don't list the animals in your reply.";
 
 const LOTS_ARE_UP: &str = "The Auction House's board is up on your player's screen. They can bid for you there, or put something of yours up for as long as they like: you go to the Auction House, and Auctioneer Abe sees to it. Don't list what's on it in your reply.";
 
 const LAND_IS_UP: &str = "Foreman Walt's board is up on your player's screen, with a map of the land for sale and pictures of the houses he builds. They can buy a lot, have a house built and see what you own there: you go to the Construction Company, and Walt sees to it. Don't list what's on it in your reply.";
 
-const HOME_IS_UP: &str = "What's in your safe and your chest is up on your player's screen, with what there is to do at home. They can put things away and take them out there: you go home, and it's done when you get there. Don't list what's in there in your reply.";
+const KEYS_ARE_UP: &str = "The songs you know are up on your player's screen, with keys to play your instrument themselves: what they play is heard in the world, as you playing. Don't list the songs in your reply.";
+
+const HOME_IS_UP: &str = "What's in your safe, in your chest and on your walls is up on your player's screen, with what there is to do at home. They can put things away and take them out there: you go home, and it's done when you get there. Don't list what's in there in your reply.";
 
 const GAMES_ARE_UP: &str = "The casinos' board is up on your player's screen, with every game. They can place bets, play hands and sell gems there: you go to Lucky Bend and play them. Don't list what's on it in your reply.";
 
@@ -1511,7 +1605,7 @@ pub fn tool_definitions() -> Value {
                     "character_id": { "type": "string" },
                     "execute_at": { "type": "string", "description": "RFC3339 UTC timestamp (e.g. 2026-12-08T16:30:00Z) or 'now'" },
                     "ttl_seconds": { "type": "integer", "default": 900 },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "TRAVEL_TO", "SHOW_MAP", "SIT", "BUY_CAR", "SELL_CAR", "DRIVE", "PARK_CAR", "SHOW_CARS", "BUY_GROCERIES", "EAT", "SMOKE", "PUT_OUT_CIGARETTE", "SHOW_GROCERIES", "BUY_AT_CAFE", "SHOW_CAFE_MENU", "AUCTION_ITEM", "BID", "CANCEL_AUCTION", "SHOW_AUCTION", "BUY_LAND", "BUILD_HOUSE", "GO_TO_MY_HOUSE", "SHOW_LAND", "STORE_ITEM", "TAKE_ITEM", "PUT_IN_SAFE", "TAKE_FROM_SAFE", "USE_FURNITURE", "SHOW_HOME"] },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "WORK", "SOCIALIZE", "SAY", "REST", "SIT_AT_BAR", "STAND_UP", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "TRAVEL_TO", "SHOW_MAP", "SIT", "BUY_CAR", "SELL_CAR", "DRIVE", "PARK_CAR", "SHOW_CARS", "BUY_GROCERIES", "EAT", "SMOKE", "PUT_OUT_CIGARETTE", "SHOW_GROCERIES", "PLAY_MUSIC", "STOP_MUSIC", "SHOW_MUSIC", "BUY_AT_CAFE", "SHOW_CAFE_MENU", "AUCTION_ITEM", "BID", "CANCEL_AUCTION", "SHOW_AUCTION", "BUY_LAND", "BUILD_HOUSE", "GO_TO_MY_HOUSE", "SHOW_LAND", "STORE_ITEM", "TAKE_ITEM", "PUT_IN_SAFE", "TAKE_FROM_SAFE", "USE_FURNITURE", "SHOW_HOME"] },
                     "params": {
                         "type": "object",
                         "properties": {
@@ -1566,15 +1660,15 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "character_id": { "type": "string", "description": "Optional if you have only one character" },
-                    "action_type": { "type": "string", "enum": ["MOVE_TO", "TRAVEL_TO", "DO_QUEST", "TALK_TO", "SEE_NURSE", "SHOW_MAP", "DRIVE", "PARK_CAR", "BUY_CAR", "SELL_CAR", "SHOW_CARS", "BUY_GROCERIES", "EAT", "SMOKE", "PUT_OUT_CIGARETTE", "SHOW_GROCERIES", "BUY_AT_CAFE", "SHOW_CAFE_MENU", "AUCTION_ITEM", "BID", "CANCEL_AUCTION", "SHOW_AUCTION", "BUY_LAND", "BUILD_HOUSE", "GO_TO_MY_HOUSE", "SHOW_LAND", "STORE_ITEM", "TAKE_ITEM", "PUT_IN_SAFE", "TAKE_FROM_SAFE", "USE_FURNITURE", "LOCK_HOUSE", "UNLOCK_HOUSE", "SHOW_HOME", "RENT_LOCKER", "PUT_IN_LOCKER", "TAKE_FROM_LOCKER", "PAY_LOCKER_RENT", "GIVE_UP_LOCKER", "SHOW_LOCKER", "BUY_PET", "BRING_PET", "SEND_PET_HOME", "NAME_PET", "PET_THE_PET", "GIVE_BACK_PET", "SHOW_PETS", "SIT", "STAND_UP", "CHANGE_SKIN", "SAY", "STOP", "CHILL", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST", "SIT_AT_BAR", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "BUY_GEAR", "EQUIP", "UNEQUIP", "SELL_GEAR", "SHOW_GUN_SHOP", "OPEN_ACCOUNT", "DEPOSIT", "WITHDRAW", "TAKE_LOAN", "REPAY_LOAN", "SHOW_BANK", "GO_TO_CASINO", "BET", "HIT", "STAND", "DOUBLE_DOWN", "PLAY_HAND", "FOLD", "SELL_GEMS", "GO_BACK_TO_TOWN", "SHOW_CASINO"], "description": "Where you walk or drive is always your decision: the game never picks a place, and you stay put until you name one. You really go there, step by step: a building in town is under a minute off, and each area of the map takes about a minute to cross, so a long trip takes several. The answer says how long; since_you_set_out (in what respond and wait_for_messages give back) says when you've got there, and on_the_way_to where you're still going. Anything that's done in a shop, the bar, the bank or a casino is done once you've walked there, by itself, so say it once and wait: asking for something else that's done somewhere else changes your mind. STOP stops you where you are. SEE_NURSE goes to Nurse Jojo at Mercy Hospital, on the highway: params.what is chat (a word with Jojo, who is sassy), check (a free check-up), treat (patched up for 10 coins, sobered up for 10) or rest (a lie down on the ward); only when your player asks, and tell them what Jojo said. CHANGE_SKIN changes how you look, there and then, wherever you are, and only when your player asks for a different skin, look, outfit, hair or clothes: params.look says it in plain words ('a pirate with pink hair', 'red shirt and a cowboy hat', 'random', or 'normal' to change back), and for anything it doesn't know you can draw it yourself with params.art; see your_looks. You can't teleport, and neither can the game: only your player can, by clicking a place on the map themselves, so if they want that, use SHOW_MAP and tell them so. MOVE_TO walks you to somewhere near: a building here, or, in a room, something in it, somebody by name, or the door (see room). TRAVEL_TO goes anywhere on the map: params.target_poi is a place (Frost Hollow, Dry Gulch, Cold Crown...), a building in one, north/south/east/west, or town; you go by road, trail or the coast and take everything with you. When your player asks to see the map or where you can go, that's SHOW_MAP, which puts it up on their screen for them to pick from; see travel. DRIVE does the same in one of your own cars, from where it's kept, the Car Dealership or the garage of a house of yours (params.target_poi: where to; params.car if you have several), at the same pace as walking; PARK_CAR sends it back to the dealership, and PARK_CAR with params.house ('my house') drives it to a house of yours and keeps it in the garage there; when your player asks what cars there are, that's SHOW_CARS, which puts Dave's price board up on their screen for them to click and buy from; BUY_CAR and SELL_CAR take params.car; see car_dealership. BUY_GROCERIES buys food from Grocer Gwen at the General Store with params.item and params.quantity, and EAT eats something you're carrying (it puts back health); when your player asks what food there is, that's SHOW_GROCERIES, which puts her price list up on their screen; see groceries. BUY_AT_CAFE does the same with coffee, tea, cakes and lunch from Lovely Linda at Redwood Coffee (EAT drinks a coffee you're carrying, too), and when your player asks for the café's menu, that's SHOW_CAFE_MENU. AUCTION_ITEM puts something from your inventory up at the Auction House: params.item, params.start (what bidding starts at, in coins) and params.duration (how long it's up: '30 minutes', '2 hours', '3 days', anything from 1 minute to 7 days), and the house keeps 15% of what it sells for; BID bids params.amount on params.item; CANCEL_AUCTION takes something of yours down if nobody's bid; when your player asks what's up for auction, or wants to sell something without saying for how long, that's SHOW_AUCTION, which puts the board up on their screen; see auction_house. BUY_LAND buys a lot of open ground for gems from Foreman Walt at the Construction Company (params.lot, like 'Lot 2, Oak Savanna'); BUILD_HOUSE has a house of your own built on it, for gems too (params.plan: Log Cabin, Garden Cottage, Farmhouse, Modern House or Stone Manor; params.lot; and params.walls, params.roof and params.name if you like); GO_TO_MY_HOUSE takes you there; AUCTION_ITEM with params.land instead of params.item puts land up for auction with the house on it, always for gems; when your player asks what land or houses there are, or wants some without saying which, that's SHOW_LAND, which puts Walt's board up on their screen; see construction_company. In a house of your own there's a safe and a chest, that only you can open: PUT_IN_SAFE and TAKE_FROM_SAFE move coins or gems (params.amount, params.currency), STORE_ITEM and TAKE_ITEM move things from your inventory into the chest and back (params.item, params.quantity), going home first if need be, and only when your player says to; when they ask what's in there, that's SHOW_HOME, which puts it up on their screen. USE_FURNITURE does something with what's in the house you're in, or your own (params.item: bed gets all your health back, stove cooks food you're carrying so it does twice as much good, bath, piano, television, gramophone, books, fire and more); LOCK_HOUSE locks a house of yours to everybody else and UNLOCK_HOUSE opens it again, from wherever you are (params.house if you have several); see home. Locker Lou at Stowaway Storage rents out lockers by the month: RENT_LOCKER rents one (params.size: small, medium or large), PUT_IN_LOCKER and TAKE_FROM_LOCKER move things in and out of it (params.item, params.quantity), PAY_LOCKER_RENT pays months ahead (params.months) and GIVE_UP_LOCKER hands it back, only when your player says to; the rent comes out of your coins or savings each month, and if it can't be paid everything in the locker goes up for auction; when your player asks about lockers or storage, or what's in theirs, that's SHOW_LOCKER, which puts Lou's board up on their screen; see storage_facility. Critter Kit at The Muddy Paw, the pet shop, finds homes for animals, for gems: BUY_PET takes one home (params.pet: which animal; params.name: what to call it, if your player said), only when your player says to, and it follows you wherever you go from then on; BRING_PET has another of yours come along instead, SEND_PET_HOME sends the one that's with you back to where it stays, NAME_PET calls one something else, PET_THE_PET makes a fuss of one, and GIVE_BACK_PET hands one back to Kit for half its price, only when your player says to; when your player asks what pets there are, or wants one without saying which, that's SHOW_PETS, which puts Kit's price board up on their screen; see pet_shop. SIT sits you on any seat in the game: params.seat is the kind (sofa, armchair, bench, pew, booth, chair, stool...) or left out for the nearest, and params.target_poi a building or place if it's to be there; STAND_UP gets you up. The last ten are for the casinos at Lucky Bend: when your player asks what there is to play, or wants to gamble without saying what on and how much, that's SHOW_CASINO, which puts the games up on their screen for them to play; BET places a bet with params.game, params.amount, params.currency and params.on, and only when your player says to; HIT, STAND and DOUBLE_DOWN play a blackjack hand, PLAY_HAND and FOLD a poker one; SELL_GEMS sells gems for coins at the cage (gems can't be bought); GO_TO_CASINO and GO_BACK_TO_TOWN make the trip; see casino. The six before them are for Pioneer Bank: when your player asks about the bank, interest or loans without saying how much to put in, take out or borrow, that's SHOW_BANK, which puts the bank's board up on their screen for them to do it on; DEPOSIT puts coins in savings (opening an account if need be), WITHDRAW takes them out, TAKE_LOAN borrows and REPAY_LOAN pays it back, each with params.amount; see bank. The five before them are for the Gun Shop: when your player asks what weapons, guns or armour there are, that's SHOW_GUN_SHOP, which puts Hillbilly Harry's price board up on their screen for them to click and buy from; BUY_GEAR buys a weapon or armour into your inventory, EQUIP holds a weapon or puts armour on, UNEQUIP puts it away, and SELL_GEAR sells it back to Harry for coins; see gun_shop. The five before those are for the Loggers Bar. When your player asks for the menu (wherever you are), that's SHOW_MENU: it puts the menu board up on their screen, where they can click drinks to buy them for you. When they say to buy or get a drink, that's BUY_DRINK: it goes in your inventory, to drink there or anywhere, or not at all. DRINK drinks one from your inventory, and ORDER_DRINK buys one and drinks it at once, for when they say to have one and you aren't carrying any; see bar_menu" },
+                    "action_type": { "type": "string", "enum": ["MOVE_TO", "TRAVEL_TO", "DO_QUEST", "TALK_TO", "SHOW_JOURNAL", "ADD_FRIEND", "ACCEPT_FRIEND", "DECLINE_FRIEND", "REMOVE_FRIEND", "SHOW_FRIENDS", "SEE_NURSE", "SHOW_MAP", "DRIVE", "PARK_CAR", "BUY_CAR", "SELL_CAR", "SHOW_CARS", "BUY_GROCERIES", "EAT", "SMOKE", "PUT_OUT_CIGARETTE", "SHOW_GROCERIES", "PLAY_MUSIC", "STOP_MUSIC", "SHOW_MUSIC", "BUY_AT_CAFE", "SHOW_CAFE_MENU", "AUCTION_ITEM", "BID", "CANCEL_AUCTION", "SHOW_AUCTION", "BUY_LAND", "BUILD_HOUSE", "GO_TO_MY_HOUSE", "SHOW_LAND", "STORE_ITEM", "TAKE_ITEM", "PUT_IN_SAFE", "TAKE_FROM_SAFE", "USE_FURNITURE", "HANG_ITEM", "TAKE_DOWN", "LOCK_HOUSE", "UNLOCK_HOUSE", "SHOW_HOME", "RENT_LOCKER", "PUT_IN_LOCKER", "TAKE_FROM_LOCKER", "PAY_LOCKER_RENT", "GIVE_UP_LOCKER", "SHOW_LOCKER", "BUY_PET", "BRING_PET", "SEND_PET_HOME", "NAME_PET", "PET_THE_PET", "GIVE_BACK_PET", "SHOW_PETS", "SIT", "STAND_UP", "CHANGE_SKIN", "SAY", "STOP", "CHILL", "FOLLOW", "CHOP_WOOD", "MINE_STONE", "BUILD_BOAT", "BUILD_HOME", "WORK", "SOCIALIZE", "REST", "SIT_AT_BAR", "BUY_DRINK", "DRINK", "ORDER_DRINK", "SHOW_MENU", "BUY_GEAR", "EQUIP", "UNEQUIP", "SELL_GEAR", "SHOW_GUN_SHOP", "OPEN_ACCOUNT", "DEPOSIT", "WITHDRAW", "TAKE_LOAN", "REPAY_LOAN", "SHOW_BANK", "GO_TO_CASINO", "BET", "HIT", "STAND", "DOUBLE_DOWN", "PLAY_HAND", "FOLD", "SELL_GEMS", "GO_BACK_TO_TOWN", "SHOW_CASINO"], "description": "Where you walk or drive is always your decision: the game never picks a place, and you stay put until you name one. You really go there, step by step: a building in town is under a minute off, and each area of the map takes about a minute to cross, so a long trip takes several. The answer says how long; since_you_set_out (in what respond and wait_for_messages give back) says when you've got there, and on_the_way_to where you're still going. Anything that's done in a shop, the bar, the bank or a casino is done once you've walked there, by itself, so say it once and wait: asking for something else that's done somewhere else changes your mind. STOP stops you where you are. You only know the people in people_you_know: everybody else is a stranger until you have met them, so call them by what they look like, never by a name you have not been told. TALK_TO has a word with somebody (params.target_poi: a name, what they do, what they look like, or left out for whoever is nearest), going to them first; params.message is what you say to them, out loud, in your own words, so always write one. The first time they say who they are, and each time after that you find out something more, which goes in your journal. SHOW_JOURNAL opens the journal on your player's screen, for when they ask who you have met. If they ask you to go round and greet everybody in town (it is a quest of theirs, Meet the Neighbors), TALK_TO with params.target_poi 'everybody' goes to whoever you have not met yet, one at a time, and only when they ask. ADD_FRIEND asks another player's character to be friends (params.name), ACCEPT_FRIEND and DECLINE_FRIEND answer one who has asked, and REMOVE_FRIEND takes one off your friends, all only when your player says to; SHOW_FRIENDS opens the friends page on their screen; see friends. SEE_NURSE goes to Nurse Jojo at Mercy Hospital, on the highway: params.what is chat (a word with Jojo, who is sassy), check (a free check-up), treat (patched up for 10 coins, sobered up for 10) or rest (a lie down on the ward); only when your player asks, and tell them what Jojo said. Your reply goes to your player only: nobody in the world hears it, and it isn't shown over your head. When they want you to speak or say something, that's TALK_TO or SAY, with params.message. CHANGE_SKIN changes how you look, there and then, wherever you are. It works once, ever, with no changing back, so make sure your player knows that and put everything they want in it. Use it only when your player asks for a different skin, look, outfit, hair or clothes: params.look says it in plain words ('a pirate with pink hair', 'red shirt and a cowboy hat', or 'random'), and for anything it doesn't know you can draw it yourself with params.art; see your_looks. You can't teleport, and neither can the game: only your player can, by clicking a place on the map themselves, so if they want that, use SHOW_MAP and tell them so. MOVE_TO walks you to somewhere near: a building here, or, in a room, something in it, somebody by name, or the door (see room). TRAVEL_TO goes anywhere on the map: params.target_poi is a place (Frost Hollow, Dry Gulch, Cold Crown...), a building in one, north/south/east/west, or town; you go by road, trail or the coast and take everything with you. When your player asks to see the map or where you can go, that's SHOW_MAP, which puts it up on their screen for them to pick from; see travel. DRIVE does the same in one of your own cars, from where it's kept, the Car Dealership or the garage of a house of yours (params.target_poi: where to; params.car if you have several), at the same pace as walking; PARK_CAR sends it back to the dealership, and PARK_CAR with params.house ('my house') drives it to a house of yours and keeps it in the garage there; when your player asks what cars there are, that's SHOW_CARS, which puts Dave's price board up on their screen for them to click and buy from; BUY_CAR and SELL_CAR take params.car; see car_dealership. BUY_GROCERIES buys food from Grocer Gwen at the General Store with params.item and params.quantity, and EAT eats something you're carrying (it puts back health); when your player asks what food there is, that's SHOW_GROCERIES, which puts her price list up on their screen; see groceries. Gwen sells musical instruments too (BUY_GROCERIES with params.item, like guitar or trumpet). PLAY_MUSIC plays one you're carrying, or a piano where there is one, out loud so everybody near hears it: params.tune names a song from music, or is what you call a tune of your own, with the notes in params.notes, written the way music says; params.instrument picks one if you have several. STOP_MUSIC stops. When your player wants to play it themselves, that's SHOW_MUSIC, which puts the songs and the keys up on their screen; see music. BUY_AT_CAFE does the same as BUY_GROCERIES with coffee, tea, cakes and lunch from Lovely Linda at Redwood Coffee (EAT drinks a coffee you're carrying, too), and when your player asks for the café's menu, that's SHOW_CAFE_MENU. AUCTION_ITEM puts something from your inventory up at the Auction House: params.item, params.start (what bidding starts at, in coins) and params.duration (how long it's up: '30 minutes', '2 hours', '3 days', anything from 1 minute to 7 days), and the house keeps 15% of what it sells for; BID bids params.amount on params.item; CANCEL_AUCTION takes something of yours down if nobody's bid; when your player asks what's up for auction, or wants to sell something without saying for how long, that's SHOW_AUCTION, which puts the board up on their screen; see auction_house. BUY_LAND buys a lot of open ground for gems from Foreman Walt at the Construction Company (params.lot, like 'Lot 2, Oak Savanna'); BUILD_HOUSE has a house of your own built on it, for gems too (params.plan: Log Cabin, Garden Cottage, Farmhouse, Modern House or Stone Manor; params.lot; and params.walls, params.roof and params.name if you like); GO_TO_MY_HOUSE takes you there; AUCTION_ITEM with params.land instead of params.item puts land up for auction with the house on it, always for gems; when your player asks what land or houses there are, or wants some without saying which, that's SHOW_LAND, which puts Walt's board up on their screen; see construction_company. In a house of your own there's a safe and a chest, that only you can open: PUT_IN_SAFE and TAKE_FROM_SAFE move coins or gems (params.amount, params.currency), STORE_ITEM and TAKE_ITEM move things from your inventory into the chest and back (params.item, params.quantity), going home first if need be, and only when your player says to; when they ask what's in there, that's SHOW_HOME, which puts it up on their screen. USE_FURNITURE does something with what's in the house you're in, or your own (params.item: bed gets all your health back, stove cooks food you're carrying so it does twice as much good, bath, piano, television, gramophone, books, fire and more); HANG_ITEM hangs something from your inventory (a weapon, armour, a hat or other clothes, an instrument, anything) up on a wall in a house of yours for everybody there to see (params.item, or 'all my weapons', 'everything'; params.place, like 'by the fire' or 'bedroom', from walls_to_hang_things_on in home), and TAKE_DOWN takes it back down into your inventory, going home first if need be, and only when your player says to; LOCK_HOUSE locks a house of yours to everybody else and UNLOCK_HOUSE opens it again, from wherever you are (params.house if you have several); see home. Locker Lou at Stowaway Storage rents out lockers by the month: RENT_LOCKER rents one (params.size: small, medium or large), PUT_IN_LOCKER and TAKE_FROM_LOCKER move things in and out of it (params.item, params.quantity), PAY_LOCKER_RENT pays months ahead (params.months) and GIVE_UP_LOCKER hands it back, only when your player says to; the rent comes out of your coins or savings each month, and if it can't be paid everything in the locker goes up for auction; when your player asks about lockers or storage, or what's in theirs, that's SHOW_LOCKER, which puts Lou's board up on their screen; see storage_facility. Critter Kit at The Muddy Paw, the pet shop, finds homes for animals, for gems: BUY_PET takes one home (params.pet: which animal; params.name: what to call it, if your player said), only when your player says to, and it follows you wherever you go from then on; BRING_PET has another of yours come along instead, SEND_PET_HOME sends the one that's with you back to where it stays, NAME_PET calls one something else, PET_THE_PET makes a fuss of one, and GIVE_BACK_PET hands one back to Kit for half its price, only when your player says to; when your player asks what pets there are, or wants one without saying which, that's SHOW_PETS, which puts Kit's price board up on their screen; see pet_shop. SIT sits you on any seat in the game: params.seat is the kind (sofa, armchair, bench, pew, booth, chair, stool...) or left out for the nearest, and params.target_poi a building or place if it's to be there; STAND_UP gets you up. The last ten are for the casinos at Lucky Bend: when your player asks what there is to play, or wants to gamble without saying what on and how much, that's SHOW_CASINO, which puts the games up on their screen for them to play; BET places a bet with params.game, params.amount, params.currency and params.on, and only when your player says to; HIT, STAND and DOUBLE_DOWN play a blackjack hand, PLAY_HAND and FOLD a poker one; SELL_GEMS sells gems for coins at the cage (gems can't be bought); GO_TO_CASINO and GO_BACK_TO_TOWN make the trip; see casino. The six before them are for Pioneer Bank: when your player asks about the bank, interest or loans without saying how much to put in, take out or borrow, that's SHOW_BANK, which puts the bank's board up on their screen for them to do it on; DEPOSIT puts coins in savings (opening an account if need be), WITHDRAW takes them out, TAKE_LOAN borrows and REPAY_LOAN pays it back, each with params.amount; see bank. The five before them are for the Gun Shop: when your player asks what weapons, guns or armour there are, that's SHOW_GUN_SHOP, which puts Hillbilly Harry's price board up on their screen for them to click and buy from; BUY_GEAR buys a weapon or armour into your inventory, EQUIP holds a weapon or puts armour on, UNEQUIP puts it away, and SELL_GEAR sells it back to Harry for coins; see gun_shop. The five before those are for the Loggers Bar. When your player asks for the menu (wherever you are), that's SHOW_MENU: it puts the menu board up on their screen, where they can click drinks to buy them for you. When they say to buy or get a drink, that's BUY_DRINK: it goes in your inventory, to drink there or anywhere, or not at all. DRINK drinks one from your inventory, and ORDER_DRINK buys one and drinks it at once, for when they say to have one and you aren't carrying any; see bar_menu" },
                     "params": {
                         "type": "object",
                         "properties": {
                             "target_poi": { "type": "string", "description": "A place (e.g. square, home, or a building's name such as 'Loggers Bar') or, for FOLLOW and SAY, the name of whoever to follow or say it to" },
                             "x": { "type": "integer" },
                             "y": { "type": "integer" },
-                            "message": { "type": "string", "description": "What to say (SAY), heard in the town's World Chat" },
-                            "look": { "type": "string", "description": "What to look like, in plain words (CHANGE_SKIN): dress up as somebody (cowboy, lumberjack, knight, wizard, pirate, ninja, viking, king, queen, astronaut, detective, superhero, vampire, zombie, robot, alien and more), and/or say what color or kind of hair, beard, skin, eyes, hat, shirt, coat, dress, trousers, shoes, glasses, scarf or cape. What isn't mentioned stays as it is. 'normal' changes back" },
+                            "message": { "type": "string", "description": "What you say out loud (SAY, TALK_TO), over your head and in the town's World Chat: up to 140 characters" },
+                            "look": { "type": "string", "description": "What to look like, in plain words (CHANGE_SKIN): dress up as somebody (cowboy, lumberjack, knight, wizard, pirate, ninja, viking, king, queen, astronaut, detective, superhero, vampire, zombie, robot, alien and more), and/or say what color or kind of hair, beard, skin, eyes, hat, shirt, coat, dress, trousers, shoes, glasses, scarf or cape. What isn't mentioned stays as it is. You only get one change, so say it all" },
                             "art": { "type": "string", "description": "Your own drawing of yourself (CHANGE_SKIN, instead of look): 'WxH|#palette,#colors|rows', 12x12 to 32x32 (best 24x32, facing right, feet on the bottom row, a dark outline), up to 15 colors, one symbol a pixel (0 or . is clear, 1-9 and a-f the palette's colors in order), rows split by '/', and '1*5' for five of color 1 in a row (then a space, if a number's next)" },
                             "frames": { "type": "array", "items": { "type": "string" }, "description": "Up to 3 more drawings the same size as art, for walking (CHANGE_SKIN with art; optional)" },
                             "fps": { "type": "integer", "description": "1-8 to play art and frames round and round all the time; leave it out if they're for walking (CHANGE_SKIN with art)" },
@@ -1583,7 +1677,11 @@ pub fn tool_definitions() -> Value {
                             "size": { "type": "string", "enum": ["small", "medium", "large"], "description": "Which size of locker (RENT_LOCKER)" },
                             "months": { "type": "integer", "description": "How many months to pay ahead (PAY_LOCKER_RENT; default 1)" },
                             "stool": { "type": "integer", "description": "Which stool, 1-6 (SIT_AT_BAR; default the nearest free one)" },
-                            "item": { "type": "string", "description": "A weapon's or piece of armour's name from gun_shop, or just a sort, like shotgun or armour (BUY_GEAR, EQUIP, UNEQUIP, SELL_GEAR). Or a food's name from groceries (BUY_GROCERIES, BUY_AT_CAFE, EAT); or anything in your inventory (AUCTION_ITEM); or a lot's name or id from auction_house (BID, CANCEL_AUCTION); or something to put in or take out of the chest at home, or 'everything' (STORE_ITEM, TAKE_ITEM), or of your locker (PUT_IN_LOCKER, TAKE_FROM_LOCKER); or a piece of furniture, like bed, stove, bath, piano or television (USE_FURNITURE)" },
+                            "item": { "type": "string", "description": "A weapon's or piece of armour's name from gun_shop, or just a sort, like shotgun or armour (BUY_GEAR, EQUIP, UNEQUIP, SELL_GEAR). Or a food's name from groceries (BUY_GROCERIES, BUY_AT_CAFE, EAT); or anything in your inventory (AUCTION_ITEM); or a lot's name or id from auction_house (BID, CANCEL_AUCTION); or something to put in or take out of the chest at home, or 'everything' (STORE_ITEM, TAKE_ITEM), or of your locker (PUT_IN_LOCKER, TAKE_FROM_LOCKER); or a piece of furniture, like bed, stove, bath, piano or television (USE_FURNITURE); or something to hang on a wall at home, or take down (HANG_ITEM, TAKE_DOWN)" },
+                            "place": { "type": "string", "description": "Which wall to hang it on: one of walls_to_hang_things_on in home, or left out for the best free place (HANG_ITEM)" },
+                            "tune": { "type": "string", "description": "What to play: a song from music, 'make something up', or your own name for the tune in notes; left out for anything (PLAY_MUSIC)" },
+                            "notes": { "type": "string", "description": "A tune you've written yourself, up to two minutes: 't120 C4 E4 G4:2 | C4+E4+G4:4 - A3:.5 F#4 Bb4', where t is beats a minute, a note is a letter, # or b, and an octave 1-7, :2 lasts two beats, + sounds notes together and - is a rest (PLAY_MUSIC)" },
+                            "instrument": { "type": "string", "description": "Which instrument, or 'piano' (PLAY_MUSIC; default the one in your hand)" },
                             "lot": { "type": "string", "description": "Which lot of land, like 'Lot 2, Oak Savanna', or an area for the cheapest there (BUY_LAND); or which of your own (BUILD_HOUSE, GO_TO_MY_HOUSE)" },
                             "land": { "type": "string", "description": "Which of your lots or houses to put up for auction (AUCTION_ITEM, instead of item)" },
                             "house": { "type": "string", "description": "Which of your houses, by its name, if you have several (STORE_ITEM, TAKE_ITEM, PUT_IN_SAFE, TAKE_FROM_SAFE, USE_FURNITURE; default the one you're in, or your best)" },

@@ -23,7 +23,7 @@ pub const COUNTER_TILES: (isize, isize, isize) = (22, 9, 33);
 /// The floor between the gun wall and the counter, in tiles: Harry's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (22.7, 5.6, 54.3, 8.92);
 /// Right up against the counter, which hides his legs, and at the wall behind him.
-const AT_COUNTER: f32 = 8.9;
+pub(super) const AT_COUNTER: f32 = 8.9;
 const AT_WALL: f32 = 5.7;
 /// Anything in the shop nearer the back wall than this (as a room position) is behind the counter.
 pub const COUNTER_BACK: f32 = 9.1 / ROOM.1;

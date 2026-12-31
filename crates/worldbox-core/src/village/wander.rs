@@ -374,6 +374,15 @@ pub(crate) fn step(world: &mut World, ui: usize, room: &PlaneGrid, at: (usize, u
     think_of_something(world, ui, room, at, here, &folk);
 }
 
+/// Stops where they are for a while, for somebody who's on their way over to them.
+pub(crate) fn wait_there(u: &mut Unit) {
+    if u.seat.is_none() {
+        u.stroll.way.clear();
+        u.stroll.pause = 240;
+        (u.home_target_x, u.home_target_y, u.home_activity) = (u.home_room_x, u.home_room_y, CHATTING);
+    }
+}
+
 /// Up off whatever they're sat or lying on, for somebody who's come to talk to them.
 pub(crate) fn get_up(world: &mut World, ui: usize) {
     let Some(floor) = seats::seat_of(world, &world.units[ui]).map(|s| s.floor) else { return };

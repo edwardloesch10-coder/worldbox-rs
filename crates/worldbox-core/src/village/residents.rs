@@ -759,6 +759,10 @@ pub fn town_talk(world: &mut World, sched: &AgentScheduler, talk: &mut TownTalk)
     talk.last_speaker = Some(ri);
     if let Some(uj) = to.as_ref().and_then(|n| world.units.iter().position(|u| u.name == *n)) {
         super::wander::go_over_to(world, ui, uj);
+        // (Whoever knows them picks something up about them by it.)
+        if world.units[uj].inside_home == place {
+            super::journal::learn(&mut world.units[uj], r.name);
+        }
     }
     world.push_chat_message(ui, to.as_deref(), text).ok()
 }

@@ -9,7 +9,7 @@
 
 use std::sync::OnceLock;
 
-use super::{seats, Canvas};
+use super::{health, seats, Canvas};
 use crate::daytime;
 use crate::world::{ItemRarity, Unit, World};
 
@@ -38,7 +38,7 @@ pub const STOOLS: [(usize, usize); 6] = [(7, 12), (11, 12), (15, 12), (19, 12), 
 /// anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (5.6, 5.6, 28.4, 8.92);
 /// Right up against the counter, which hides his legs, and at the shelf behind him.
-const AT_COUNTER: f32 = 8.9;
+pub(super) const AT_COUNTER: f32 = 8.9;
 const AT_SHELF: f32 = 5.7;
 /// How far he walks a tick, in tiles: an amble, and a bit quicker with somebody waiting.
 const AMBLE: f32 = 0.2;
@@ -383,7 +383,7 @@ fn wanted(text: &str) -> Result<usize, String> {
 /// "sober", "a little merry", "tipsy drunk", "drunk" or "passed out".
 pub fn state(u: &Unit) -> &'static str {
     match u.drinks {
-        _ if u.is_out() => "passed out",
+        _ if u.out_until != 0 => "passed out",
         0 => "sober",
         n if n < TIPSY => "a little merry",
         n if n < DRUNK => "tipsy drunk",
@@ -549,6 +549,9 @@ pub fn wakes_in(u: &Unit, now: i64) -> String {
 
 /// The reason they can't do anything, if they've passed out.
 pub fn cant_move(u: &Unit, now: i64) -> Option<String> {
+    if u.is_down() {
+        return Some(format!("{} is out of health and on the way to {}.", u.name, super::hospital::SHOP));
+    }
     u.is_out().then(|| {
         format!("{} has passed out drunk and can't do anything until they wake, in {}.", u.name, wakes_in(u, now))
     })
@@ -809,6 +812,10 @@ fn swallow(world: &mut World, ui: usize, idx: usize, now: i64) -> String {
     u.drink_at = now;
     u.last_drink = idx as u8 + 1;
     let name = u.name.clone();
+    // (It's hard on anybody who's had this much already.)
+    let taken = if u.drinks > LIMIT { health::PASSING_OUT_COSTS } else if u.drinks > DRUNK { health::DRUNK_COSTS } else { 0.0 };
+    health::wear(u, taken);
+    let taken = if taken > 0.0 { format!(" It took {taken} health out of them.") } else { String::new() };
     if u.drinks > LIMIT {
         seats::get_down(world, ui);
         let u = &mut world.units[ui];
@@ -817,7 +824,7 @@ fn swallow(world: &mut World, ui: usize, idx: usize, now: i64) -> String {
         (u.target_x, u.target_y) = (u.x, u.y);
         u.active_anim = None;
         world.push_event(format!("* {} drank too much and passed out.", name));
-        return format!("That was one too many: {} passed out and won't move for a town day.", name);
+        return format!("That was one too many: {} passed out and won't move for a town day.{taken}", name);
     }
     match u.drinks {
         TIPSY => world.push_event(format!("* {} is tipsy drunk.", name)),
@@ -825,7 +832,7 @@ fn swallow(world: &mut World, ui: usize, idx: usize, now: i64) -> String {
         _ => {}
     }
     let u = &world.units[ui];
-    format!("That's {} so far: {} is {}.", u.drinks, name, state(u))
+    format!("That's {} so far: {} is {}.{taken}", u.drinks, name, state(u))
 }
 
 /// Drinks wearing off with time, and people coming round. Called as the town's clock goes.

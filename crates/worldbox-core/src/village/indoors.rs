@@ -34,7 +34,11 @@ fn find(world: &World, u: &Unit, text: &str) -> Option<((f32, f32), &'static str
     let line = format!(" {} ", plain(text));
     // Somebody in there: up to them, not on top of them.
     let who = world.units.iter().filter(|o| o.id != u.id && o.hp > 0.0 && o.inside_home == Some((hx, hy)));
+    let meant = super::journal::named(text).unwrap_or_default();
     if let Some(o) = who.into_iter().find(|o| {
+        if meant.len() == 1 && meant[0] == o.name {
+            return true;
+        }
         let name = plain(&o.name);
         line.contains(&format!(" {name} ")) || name.split(' ').any(|n| n.len() > 2 && n != "the" && words.len() == 1 && words[0] == n)
     }) {
@@ -90,6 +94,18 @@ pub fn walk_to(world: &mut World, unit_id: u32, text: &str, now: i64) -> Option<
     Some(Ok(format!("{} is walking over to {}{}.", u.name, if act == "Talking with somebody" { "" } else { "the " }, said)))
 }
 
+/// Walks to a spot on the floor of the room they're in (as much of the way across it and down it), or
+/// as near to it as can be walked to.
+pub fn walk_to_spot(world: &mut World, unit_id: u32, (x, y): (f32, f32), now: i64) -> Result<(), String> {
+    let ui = bar::awake(world, unit_id, now)?;
+    let Some((hx, hy)) = world.units[ui].inside_home else { return Err(format!("{} isn't indoors.", world.units[ui].name)) };
+    let (tx, ty) = world.interior_plane(hx, hy).map_or(Some((x, y)), |p| p.nearest_walkable_norm(x, y)).unwrap_or((x, y));
+    seats::get_down(world, ui);
+    let u = &mut world.units[ui];
+    (u.home_target_x, u.home_target_y, u.home_activity) = (tx, ty, STANDING);
+    Ok(())
+}
+
 /// Walking somewhere in the room, out of a line typed to a character: "walk over to the fireplace",
 /// "go and stand by the door". What comes after is what they're told to go to.
 pub fn hear(said: &str) -> Option<String> {
@@ -111,6 +127,33 @@ mod tests {
     use crate::{AgentScheduler, Race};
 
     const NOW: i64 = 1_700_000_000;
+
+    #[test]
+    fn they_walk_to_whatever_spot_on_the_floor_is_picked() {
+        let mut world = World::generate_for_world_id("norcal-town", 7);
+        let mut sched = AgentScheduler::new();
+        let id = sched.register_character(&mut world, "g".into(), "player".into(), "Guest".into(), Race::Human, String::new(), None, vec![]).unwrap().unit_id;
+        world.units.iter_mut().for_each(|u| u.traits.add(crate::Traits::IMMORTAL));
+        assert!(walk_to_spot(&mut world, id, (0.5, 0.5), NOW).is_err(), "they're out of doors");
+        for place in ["Pioneer Bank", "Loggers Bar"] {
+            let (x, y) = bar::place_of(&world, place).unwrap();
+            world.enter_home(id, x, y);
+            let room = world.interior_plane(x, y).unwrap();
+            // Open floor, corners, and right on top of the furniture.
+            for spot in [(0.5, 0.6), (0.1, 0.9), (0.95, 0.1), (0.3, 0.35), (0.7, 0.75), (0.02, 0.02), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                walk_to_spot(&mut world, id, spot, NOW).unwrap();
+                for i in 0..900 {
+                    sched.step(&mut world, NOW + i / 10, 600);
+                    world.tick();
+                }
+                let u = world.units.iter().find(|u| u.id == id).unwrap();
+                assert_eq!(u.inside_home, Some((x, y)));
+                assert!(room.is_ground_norm(u.home_room_x, u.home_room_y));
+                let near = room.nearest_walkable_norm(spot.0, spot.1).unwrap();
+                assert!((u.home_room_x - near.0).hypot(u.home_room_y - near.1) < 0.02, "{place} {spot:?}: got to {:?}", (u.home_room_x, u.home_room_y));
+            }
+        }
+    }
 
     #[test]
     fn people_stay_put_indoors_until_they_pick_somewhere() {

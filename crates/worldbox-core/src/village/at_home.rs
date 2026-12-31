@@ -171,7 +171,7 @@ pub fn plan_at(world: &World, lot: u16) -> Option<&'static HousePlan> {
 
 /// Checks that somebody's in the house on this lot of theirs, and up to doing something; where they
 /// are in the list of units.
-fn at_home(world: &World, unit_id: u32, who: &str, lot: u16, now: i64) -> Result<usize, String> {
+pub(super) fn at_home(world: &World, unit_id: u32, who: &str, lot: u16, now: i64) -> Result<usize, String> {
     let ui = bar::awake(world, unit_id, now)?;
     let h = world.land.holding(lot).filter(|h| !who.is_empty() && h.owner == who).ok_or_else(|| format!("That isn't {}'s house.", world.units[ui].name))?;
     let home = h.home.as_ref().ok_or_else(|| format!("There's no house at {} yet.", h.at().address()))?;
@@ -269,7 +269,7 @@ pub fn safe(world: &mut World, unit_id: u32, who: &str, kept: &mut Vec<Kept>, lo
 }
 
 /// Whether some words mean everything there is.
-fn everything(text: &str) -> bool {
+pub(super) fn everything(text: &str) -> bool {
     ["all", "everything", "all of it", "the lot", "all my things", "all your things", "all my stuff", "all your stuff", "all of them"].contains(&plain(text).as_str())
 }
 
@@ -438,16 +438,24 @@ pub fn take(world: &mut World, unit_id: u32, who: &str, kept: &mut Vec<Kept>, lo
 
 /// Whether a house can be put up for auction: only with nothing left in it.
 pub fn must_be_empty(world: &World, kept: &[Kept], lot: u16) -> Result<(), String> {
-    let Some(k) = kept_at(kept, lot).filter(|k| !k.is_empty()) else { return Ok(()) };
     let mut left = Vec::new();
-    if k.coins > 0 {
-        left.push(auction::sum(k.coins, false));
+    if let Some(k) = kept_at(kept, lot) {
+        if k.coins > 0 {
+            left.push(auction::sum(k.coins, false));
+        }
+        if k.gems > 0 {
+            left.push(auction::sum(k.gems, true));
+        }
+        if !k.things.is_empty() {
+            left.push(format!("{} thing{} in the chest", k.things.len(), if k.things.len() == 1 { "" } else { "s" }));
+        }
     }
-    if k.gems > 0 {
-        left.push(auction::sum(k.gems, true));
+    let hung = world.land.holding(lot).map_or(0, |h| h.hung.len());
+    if hung > 0 {
+        left.push(format!("{hung} thing{} on the walls", if hung == 1 { "" } else { "s" }));
     }
-    if !k.things.is_empty() {
-        left.push(format!("{} thing{} in the chest", k.things.len(), if k.things.len() == 1 { "" } else { "s" }));
+    if left.is_empty() {
+        return Ok(());
     }
     let what = world.land.holding(lot).map(Holding::what).unwrap_or_default();
     Err(format!("There's still something in {what}: {}. Take it out first, or it'd go with the house.", left.join(", ")))
@@ -514,10 +522,8 @@ pub fn make_use(world: &mut World, unit_id: u32, who: &str, lot: Option<u16>, wh
         }
         "piano" => {
             // (There's a stool to it, if nobody's on it.)
-            if seats::take_any(world, unit_id, "piano").is_ok() {
-                world.units[ui].home_activity = thing.doing;
-                return Ok(format!("{name} {}", thing.said));
-            }
+            // And it can be heard: `food` is the tune, if they say.
+            return super::music::play(world, unit_id, "piano", food, "", now);
         }
         _ => {}
     }
@@ -557,7 +563,7 @@ mod tests {
         let mut w = World::generate_for_world_id("norcal-town__oak-savanna", 7);
         land::put_on_the_map(&mut w, Spot::from_slug("oak-savanna").unwrap());
         let p = land::plots_in(w.land.spot().unwrap()).find(|p| p.large).unwrap();
-        w.land.held.push(Holding { plot: p.code, owner: "A".into(), owner_name: "Ann".into(), home: Some(Home { plan: plan as u8, wall: 0, roof: 0, name: "The Den".into(), ready: NOW - 1 }), up: false, locked: false, garage: 0 });
+        w.land.held.push(Holding { plot: p.code, owner: "A".into(), owner_name: "Ann".into(), home: Some(Home { plan: plan as u8, wall: 0, roof: 0, name: "The Den".into(), ready: NOW - 1 }), up: false, locked: false, garage: 0, hung: Vec::new() });
         w.land.changed();
         land::step(&mut w, NOW);
         let mut sched = AgentScheduler::new();

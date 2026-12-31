@@ -671,6 +671,16 @@ pub fn draw_effects_and_gizmos(time: Res<Time>, sandbox: Res<SandboxRes>, mut gi
         );
     }
 
+    // 2b. Where somebody's been sent by a click: a ring that closes on the spot and is gone.
+    if let Some((at, since)) = sandbox.sent_to {
+        let t = (time.elapsed_secs() - since) / 0.5;
+        if (0.0..1.0).contains(&t) {
+            let ring = Color::srgba(1.0, 0.96, 0.86, 1.0 - t * t);
+            draw_gizmo_ring(&mut gizmos, at, 6.0 - 4.5 * t, 20, ring);
+            draw_gizmo_ring(&mut gizmos, at, 5.5 - 4.5 * t, 20, ring);
+        }
+    }
+
     // 3. Selected unit highlight ring (uses indoor expanded/cutaway position when inside an open home)
     let expanded_home = crate::buildings::active_expanded_home(&sandbox);
     if let Some(uid) = sandbox.selected_unit {

@@ -5,11 +5,13 @@
 #![allow(dead_code)] // (each of the two uses its own share of it)
 
 use serde_json::{json, Value};
-use worldbox_core::village::{bar, cafe, grocer, smokes};
+use worldbox_core::village::{bar, cafe, grocer, music, smokes};
 use worldbox_core::{Unit, World};
 
+use super::music_view;
+
 /// Said when her price list's put up on the screen.
-const LIST_LINE: &str = "Here's what Gwen sells. Click something to buy it: it goes in the inventory, to eat whenever you like.";
+pub const LIST_LINE: &str = "Here's what Gwen sells. Click something to buy it: it goes in the inventory, to have whenever you like.";
 
 /// And when Linda's menu is.
 const MENU_LINE: &str = "Here's Linda's menu. Click something to buy it: it goes in the inventory, to have whenever you like.";
@@ -23,6 +25,7 @@ pub fn stock() -> Vec<Value> {
             json!({ "name": f.name, "kind": f.kind, "price": f.price, "note": f.note, "heals": f.heals, "drunk": f.drunk, "smoked": f.smoked, "comes": f.comes, "cafe": grocer::from_the_cafe(i),
                 "icon": super::icons::icon_data_url(grocer::food_art(i)) })
         })
+        .chain(music_view::stock())
         .collect()
 }
 
@@ -34,6 +37,7 @@ pub fn view(world: &World, u: &Unit) -> Value {
         "in_cafe": cafe::in_shop(world, u),
         "carrying": grocer::carried(u).iter().map(|&(i, n)| json!({ "name": grocer::STOCK[i].name, "qty": n, "heals": grocer::STOCK[i].heals, "drunk": grocer::STOCK[i].drunk, "smoked": grocer::STOCK[i].smoked })).collect::<Vec<_>>(),
         "smoke_until": u.smoke_until,
+        "music": music_view::view(world, u),
         "health": u.hp.max(0.0).round(),
         "full_health": u.max_hp.round(),
     })
@@ -43,20 +47,29 @@ pub fn view(world: &World, u: &Unit) -> Value {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Ask {
     /// "go", "leave", "buy" (into the inventory), "eat" (one from there), "smoke" (a cigarette from
-    /// there), "buy_and_smoke" or "put_out" (the one that's lit).
+    /// there), "buy_and_smoke" or "put_out" (the one that's lit). Or with an instrument: "play" (the
+    /// tune that `item` names, or `notes`), "jam" (a few notes, by hand) or "stop".
     pub what: String,
     pub item: String,
     pub qty: u16,
+    /// The instrument, if they say which.
+    pub on: String,
+    pub notes: String,
 }
 
 impl Ask {
     pub fn one(what: &str, item: &str, qty: u16) -> Result<Self, String> {
         match what {
             "buy" if item.trim().is_empty() => Err("Say what to buy.".to_string()),
-            "smoke" | "put_out" | "buy_and_smoke" => Ok(Ask { what: what.to_string(), item: smokes::NAME.to_string(), qty: qty.max(1) }),
-            "buy" | "eat" => Ok(Ask { what: what.to_string(), item: item.to_string(), qty: qty.max(1) }),
+            "smoke" | "put_out" | "buy_and_smoke" => Ok(Ask { what: what.to_string(), item: smokes::NAME.to_string(), qty: qty.max(1), ..Default::default() }),
+            "buy" | "eat" | "play" | "jam" | "stop" => Ok(Ask { what: what.to_string(), item: item.to_string(), qty: qty.max(1), ..Default::default() }),
             other => Err(format!("'{}' isn't something to do with groceries.", other)),
         }
+    }
+
+    /// The same, with what it's played on and the notes, for the ones that have them.
+    pub fn with(what: &str, item: &str, qty: u16, on: &str, notes: &str) -> Result<Self, String> {
+        Ok(Ask { on: on.to_string(), notes: notes.to_string(), ..Ask::one(what, item, qty)? })
     }
 
     /// Whether it's done at the store, and so in town.
@@ -71,6 +84,10 @@ pub fn act(world: &mut World, unit_id: u32, ask: &Ask, gold: i64, now: i64) -> R
         "go" if cafe::meant(&ask.item) => cafe::go(world, unit_id, now).map(|t| (0, t)),
         "go" => grocer::go(world, unit_id, now).map(|t| (0, t)),
         "leave" => grocer::leave(world, unit_id, now).map(|t| (0, t)),
+        "play" => music::play(world, unit_id, &ask.on, &ask.item, &ask.notes, now).map(|t| (0, t)),
+        "jam" => music::jam(world, unit_id, &ask.on, &ask.notes, now).map(|t| (0, t)),
+        "stop" => music::stop(world, unit_id, now).map(|t| (0, t)),
+        "buy" if music::named_in(&ask.item).is_some() => music::buy(world, unit_id, &ask.item, gold, now).map(|got| (got.cost, got.text)),
         "buy" => grocer::buy(world, unit_id, &ask.item, ask.qty, gold, now).map(|got| (got.cost, got.text)),
         "buy_and_smoke" => {
             let got = grocer::buy(world, unit_id, smokes::NAME, ask.qty, gold, now)?;
@@ -164,7 +181,7 @@ pub fn hear_at(said: &str, in_cafe: bool) -> Option<Heard> {
         None if thing => bar::plain(said),
         None => String::new(),
     };
-    let ask = |what: &str, item: String| Some(Heard::Do(Ask { what: what.to_string(), item, qty: count_in(&line).unwrap_or(1).max(1) }));
+    let ask = |what: &str, item: String| Some(Heard::Do(Ask { what: what.to_string(), item, qty: count_in(&line).unwrap_or(1).max(1), ..Default::default() }));
 
     if has(&["how much", "price of", "cost", "costs", "how many coins"]) {
         if let Some(i) = named {
@@ -268,7 +285,7 @@ pub fn answer(world: &mut World, unit_id: u32, said: &str, gold: i64, now: i64) 
         Heard::Price(i) => {
             let f = &grocer::STOCK[i];
             if f.smoked {
-                return Some((0, format!("Gwen wants {} coins for a pack of {} {}. Each one costs a little health.", f.price, f.comes, f.name)));
+                return Some((0, format!("Gwen wants {} coins for a pack of {} {}. Each one smoked costs {} health.", f.price, f.comes, f.name, worldbox_core::village::smokes::COSTS)));
             }
             (0, format!("{} wants {} coin{} for the {}. It puts back {} health.", grocer::seller(i).0, f.price, if f.price == 1 { "" } else { "s" }, f.name, f.heals))
         }
@@ -282,7 +299,7 @@ mod tests {
 
     #[test]
     fn plain_words_are_understood() {
-        let on = |what: &str, item: &str, qty: u16| Some(Heard::Do(Ask { what: what.into(), item: item.into(), qty }));
+        let on = |what: &str, item: &str, qty: u16| Some(Heard::Do(Ask { what: what.into(), item: item.into(), qty, ..Default::default() }));
         for (said, want) in [
             ("buy an apple", on("buy", "Orchard Apple", 1)),
             ("Go to the store and buy three apples", on("buy", "Orchard Apple", 3)),

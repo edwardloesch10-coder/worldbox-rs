@@ -36,6 +36,47 @@ pub fn place(to: &str, here: Spot, town: &[String]) -> Result<Go, String> {
     there.map(|(spot, mark)| Go::To(spot, mark)).ok_or_else(|| format!("There's nowhere called {} on the map.", to.trim()))
 }
 
+/// Somewhere in the place they're in that's been clicked on for a character to walk to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// Into the building that stands at this tile.
+    In(usize, usize),
+    /// To this tile.
+    To(usize, usize),
+    /// To this spot on the floor of the room they're in (how far across it and down it).
+    Across(f32, f32),
+    /// Out at the door.
+    Out,
+}
+
+impl Step {
+    pub fn from_click(what: &str, x: f64, y: f64) -> Result<Step, String> {
+        use worldbox_core::{WORLD_H, WORLD_W};
+        let tile = (0.0..WORLD_W as f64).contains(&x) && (0.0..WORLD_H as f64).contains(&y);
+        let floor = (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y);
+        match what {
+            "in" if tile => Ok(Step::In(x as usize, y as usize)),
+            "to" if tile => Ok(Step::To(x as usize, y as usize)),
+            "across" if floor => Ok(Step::Across(x as f32, y as f32)),
+            "out" => Ok(Step::Out),
+            _ => Err("There's nowhere like that here.".to_string()),
+        }
+    }
+
+    /// The building in that's to be gone into, by name, unless there's another before it that's called
+    /// the same (it's then just walked up to and into).
+    pub fn building(world: &worldbox_core::World, at: (usize, usize)) -> Option<String> {
+        let b = world.custom_structures.iter().find(|c| (c.x, c.y) == at)?;
+        let first = world.custom_structures.iter().find(|c| c.name.eq_ignore_ascii_case(&b.name))?;
+        ((first.x, first.y) == at).then(|| b.name.clone())
+    }
+
+    /// Said once they're off across open ground: nothing at all, if they can get there.
+    pub fn off(name: &str, gets_there: bool) -> String {
+        if gets_there { String::new() } else { format!("{name} can't get all the way there, and is going as near as can be got.") }
+    }
+}
+
 /// What somebody's told who hasn't said where: that it's for them to say, and what there is.
 /// `buildings` is what's here to go into.
 pub fn where_to(name: &str, here: Spot, buildings: &[String]) -> String {

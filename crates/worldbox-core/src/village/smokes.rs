@@ -1,6 +1,6 @@
 //! Cigarettes: Gwen keeps them behind the counter at the General Store, ten to a pack, and they're
 //! bought and carried like anything else she sells ([`super::grocer`]). One's lit anywhere, indoors
-//! or out, and burns for a while as they go about; each costs a little health.
+//! or out, and burns for a while as they go about; each costs some health.
 //!
 //! How one looks from moment to moment (the drags, the smoke) is only made up by the drawing.
 
@@ -12,8 +12,9 @@ use crate::world::{Unit, World};
 pub const NAME: &str = "Old Stump Cigarettes";
 /// How long one lasts, in seconds.
 pub const BURNS_SECS: i64 = 45;
-/// What one costs whoever smokes it, in health. (It's never the end of anybody.)
-const COSTS: f32 = 3.0;
+/// What one costs whoever smokes it, in health. (For somebody's own character it can be the last of
+/// it: see [`super::health`].)
+pub const COSTS: f32 = 5.0;
 
 /// Whether what's said has cigarettes in it, by any of their names and however they're spelled.
 pub fn named_in(said: &str) -> bool {
@@ -43,8 +44,9 @@ pub fn smoke(world: &mut World, unit_id: u32, now: i64) -> Result<String, String
     }
     let left = grocer::use_up(u, idx)?;
     u.smoke_until = now + BURNS_SECS;
-    u.hp = (u.hp - COSTS).max(COSTS.min(u.hp));
-    Ok(format!("{} lit a cigarette. {}", u.name, if left > 0 { format!("{left} left.") } else { "That was the last one.".to_string() }))
+    super::health::wear(u, COSTS);
+    let last = if u.is_down() { format!(" That was the last of their health: {} keels over.", u.name) } else { String::new() };
+    Ok(format!("{} lit a cigarette. {}{last}", u.name, if left > 0 { format!("{left} left.") } else { "That was the last one.".to_string() }))
 }
 
 /// Puts out the one they've lit.

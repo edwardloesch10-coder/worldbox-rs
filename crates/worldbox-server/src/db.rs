@@ -136,6 +136,9 @@ pub enum Board {
     Home,
     Storage,
     Pets,
+    Journal,
+    Friends,
+    Music,
 }
 
 fn menus_shown() -> &'static std::sync::Mutex<HashMap<(Uuid, Board), DateTime<Utc>>> {

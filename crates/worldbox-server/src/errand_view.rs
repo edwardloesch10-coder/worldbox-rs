@@ -6,7 +6,7 @@ use worldbox_core::village::travel::{self, Go, Mark};
 use worldbox_core::village::{at_home, bank, casino, land, looks, quest, Spot};
 use worldbox_core::World;
 
-use super::{auction_view, bank_view, bar_view, car_view, casino_view, grocer_view, home_view, hospital_view, land_view, look_view, pet_view, quest_view, shop_view, storage_view, travel_view};
+use super::{auction_view, bank_view, bar_view, car_view, casino_view, grocer_view, home_view, hospital_view, journal_view, land_view, look_view, pet_view, quest_view, shop_view, storage_view, travel_view};
 
 /// What somebody has to spend, and how they stand with those who keep a note of it.
 pub struct Till {
@@ -51,6 +51,8 @@ pub enum Errand {
     Look(look_view::Ask),
     /// Something at the hospital, with Jojo.
     Hospital(hospital_view::Ask),
+    /// A word with one of the townspeople, or a look at who's in their journal.
+    People(journal_view::Ask),
     /// Whatever a line typed to them asks of the shops, the bank or the bar.
     Said(String),
     /// Sit down there, on this kind of seat.
@@ -70,6 +72,7 @@ impl Errand {
             Errand::Grocer(a) => town(a.needs_shop()),
             Errand::Bank(_) | Errand::Auction(_) | Errand::Storage(_) | Errand::Hospital(_) | Errand::Drive(..) => Some(Spot::TOWN),
             Errand::Car(a) => town(a.needs_shop()),
+            Errand::People(a) => town(a.somebody() || a.round()),
             Errand::Land(a) => town(a.needs_shop()),
             Errand::Pet(a) => town(a.needs_shop()),
             // (The key works from anywhere.)
@@ -123,6 +126,7 @@ impl Errand {
             }
             Errand::Quest(ask, here) => quest_view::act(world, unit_id, *here, &mut till.story, ask, now).map(|t| (0, t)),
             Errand::Hospital(ask) => hospital_view::act(world, unit_id, ask, gold, now),
+            Errand::People(ask) => journal_view::act(world, unit_id, ask, now).map(|t| (0, t)),
             Errand::Look(ask) => look_view::act(world, unit_id, &mut till.look, ask, seed, now).map(|t| (0, t)),
             Errand::Said(said) => {
                 // (Whose "storage" is the chest at home has been seen to by now.)
@@ -174,9 +178,10 @@ impl Errand {
             Errand::Casino(casino_view::Ask::Go(_)) => "",
             Errand::Land(land_view::Ask { what, .. }) | Errand::Storage(storage_view::Ask { what, .. }) if what == "go" => "",
             Errand::Pet(pet_view::Ask { what, .. }) if what == "go" => "",
-            Errand::Hospital(hospital_view::Ask { what }) if what == "go" => "",
+            Errand::Hospital(hospital_view::Ask { what, .. }) if what == "go" => "",
             Errand::Quest(ask, _) if matches!(ask.what.as_str(), "look" | "next" | "talk") => "",
             Errand::Said(said) if only_going(said) => "",
+            Errand::People(_) => " They'll have a word once they're there.",
             _ => " They'll do that once they're there.",
         }
     }

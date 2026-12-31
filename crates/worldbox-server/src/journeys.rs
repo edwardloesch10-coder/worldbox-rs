@@ -5,10 +5,11 @@
 //! nobody but the person who plays them, when they've asked for just that.
 
 use super::*;
-use worldbox_core::village::bar;
+use worldbox_core::village::{bar, health};
 use worldbox_core::village::quest::Place;
 
 use crate::errand_view::{Errand, Goal};
+use crate::travel_view::Step;
 
 /// Somebody on their way somewhere.
 #[derive(Clone, Debug)]
@@ -34,11 +35,12 @@ static JOURNEY_NO: AtomicU64 = AtomicU64::new(1);
 /// What's come of the journeys of characters whose AI hasn't heard yet.
 static ARRIVALS: std::sync::Mutex<std::collections::BTreeMap<Uuid, Vec<(i64, String)>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
-/// The latest that's come of each character's journeys, and when (in milliseconds), for the page.
-static CAME_OF: std::sync::Mutex<std::collections::BTreeMap<Uuid, (i64, String)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// The latest that's come of each character's journeys, and when (in milliseconds), for the page; and
+/// whether they've been taken somewhere, so that it's to look for them there.
+static CAME_OF: std::sync::Mutex<std::collections::BTreeMap<Uuid, (i64, String, bool)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 pub fn journey_word(character_id: Uuid) -> Value {
-    CAME_OF.lock().ok().and_then(|w| w.get(&character_id).map(|(at, text)| json!({ "at": at, "text": text }))).unwrap_or(Value::Null)
+    CAME_OF.lock().ok().and_then(|w| w.get(&character_id).map(|(at, text, look)| json!({ "at": at, "text": text, "look": look }))).unwrap_or(Value::Null)
 }
 
 /// What's come of a character's journeys since it was last asked, for its AI.
@@ -74,6 +76,7 @@ impl WorldManager {
             loop {
                 every.tick().await;
                 n = n.wrapping_add(1);
+                mgr.see_to_the_hurt().await;
                 if n % 5 == 0 {
                     mgr.land_all_round().await;
                 }
@@ -86,6 +89,64 @@ impl WorldManager {
                 }
             }
         });
+    }
+
+    /// Has whoever's run out of health out on the map taken to town, where the hospital is, and tells
+    /// whoever's come round there that they have (`village::health`, `AgentScheduler::came_round`).
+    pub(super) async fn see_to_the_hurt(&self) {
+        let open: Vec<Arc<WorldRuntime>> = self.worlds.read().await.values().cloned().collect();
+        for rt in open {
+            let down: Vec<u32> = {
+                let world = rt.world.read().await;
+                world.units.iter().filter(|u| u.is_down() && health::out_on_the_map(&world)).map(|u| u.id).collect()
+            };
+            if !down.is_empty() {
+                let who: Vec<Uuid> = {
+                    let sched = rt.scheduler.read().await;
+                    sched.characters.values().filter(|c| down.contains(&c.unit_id)).filter_map(|c| Uuid::parse_str(&c.character_id).ok()).collect()
+                };
+                for id in who {
+                    self.carry_to_town(id, &rt).await;
+                }
+            }
+            for (id, text) in rt.woken().await {
+                if let Ok(id) = Uuid::parse_str(&id) {
+                    self.give_up_journey(id).await;
+                    self.tell(id, &rt, text, true).await;
+                    rt.flush_snapshot(true).await;
+                }
+            }
+        }
+    }
+
+    /// Takes somebody with no health left to town. If there's no getting there, they come round where
+    /// they are.
+    async fn carry_to_town(&self, character_id: Uuid, from: &WorldRuntime) {
+        let _road = self.roads.lock().await;
+        self.give_up_journey(character_id).await;
+        if let Err(why) = self.travel(character_id, Spot::TOWN, true).await {
+            eprintln!("[{}] couldn't get {} to the hospital: {}", from.world_id, character_id, why);
+            from.come_round_there(character_id).await;
+        }
+    }
+
+    /// Tells whoever plays a character, and its AI, what's come of something, in the talk window.
+    /// `look` is whether they've been taken somewhere, and the view's to go to them.
+    async fn tell(&self, character_id: Uuid, rt: &WorldRuntime, text: String, look: bool) {
+        if let Ok(mut words) = CAME_OF.lock() {
+            let now = Utc::now().timestamp_millis();
+            words.retain(|_, w| now - w.0 < 60_000);
+            words.insert(character_id, (now, text.clone(), look));
+        }
+        if let Ok(mut told) = ARRIVALS.lock() {
+            let told = told.entry(character_id).or_default();
+            told.push((Utc::now().timestamp(), text.clone()));
+            let old = told.len().saturating_sub(5);
+            told.drain(..old);
+        }
+        if let Err(e) = self.store.add_talk(character_id, "agent", &text, true).await {
+            eprintln!("[{}] couldn't say where {} got to: {}", rt.world_id, character_id, e);
+        }
     }
 
     /// Tells every place that's open on the map who owns what land there now: that's kept with the town.
@@ -265,6 +326,43 @@ impl WorldManager {
             }
         };
         self.say_at(character_id, text).await
+    }
+
+    /// Walks a character to what their own player's clicked on in the place they're in: into a
+    /// building, over the ground, across a room or out at the door. Whatever they were off to do,
+    /// they aren't now.
+    pub async fn step_to(&self, character_id: Uuid, world_id: &str, step: Step) -> Result<Value, String> {
+        let (rec, rt, unit) = self.who(character_id).await?;
+        // (Clicked just as they went off somewhere else: it isn't there any more.)
+        if rec.world_id != world_id {
+            return Err(String::new());
+        }
+        let to = match step {
+            Step::Out => return self.go(character_id, &Go::Outside).await,
+            Step::Across(x, y) => {
+                self.give_up_journey(character_id).await;
+                rt.to_spot(character_id, (x, y)).await?;
+                return self.say_at(character_id, String::new()).await;
+            }
+            Step::In(x, y) => {
+                let name = Step::building(&*rt.world.read().await, (x, y));
+                if let Some(b) = name {
+                    return self.set_off(character_id, Spot::from_world_id(&rec.world_id), Goal::In(b), None).await;
+                }
+                (x, y)
+            }
+            Step::To(x, y) => (x, y),
+        };
+        let gets_there = {
+            let _road = self.roads.lock().await;
+            self.give_up_journey(character_id).await;
+            // (Nobody takes the wheel after a few drinks.)
+            if unit.drinks >= bar::TIPSY {
+                rt.out_of_car(character_id).await;
+            }
+            rt.walk_to(character_id, to).await
+        };
+        self.say_at(character_id, Step::off(&rec.name, gets_there)).await
     }
 
     /// What a character's asked to do, done: here and now if it's done here, and otherwise once
@@ -486,6 +584,10 @@ impl WorldManager {
                 Err(_) => return,
             };
             let Some(unit) = rt.unit_of(&rec).await else { return };
+            // (They were carried off to the hospital on the way: that was the end of it.)
+            if rt.scheduler.read().await.just_came_round(&character_id.to_string()) {
+                return;
+            }
             // (Passed out on the way, they go on when they wake.)
             if bar::cant_move(&unit, Utc::now().timestamp()).is_some() {
                 return;
@@ -503,7 +605,7 @@ impl WorldManager {
                 };
             } else if let Some(on_to) = travel::route(here, j.to).first().copied() {
                 if travel::way_out(here, on_to).is_some_and(|out| unit.inside_home.is_none() && gap(on(&unit), out) <= 8) {
-                    match self.travel(character_id, on_to).await {
+                    match self.travel(character_id, on_to, false).await {
                         Ok(_) => {
                             let town = crate::sheet::town_of(&rec);
                             next.at = crate::sheet::world_of(&town, on_to);
@@ -560,20 +662,7 @@ impl WorldManager {
         if text.is_empty() {
             return;
         }
-        if let Ok(mut words) = CAME_OF.lock() {
-            let now = Utc::now().timestamp_millis();
-            words.retain(|_, w| now - w.0 < 60_000);
-            words.insert(character_id, (now, text.clone()));
-        }
-        if let Ok(mut told) = ARRIVALS.lock() {
-            let told = told.entry(character_id).or_default();
-            told.push((Utc::now().timestamp(), text.clone()));
-            let old = told.len().saturating_sub(5);
-            told.drain(..old);
-        }
-        if let Err(e) = self.store.add_talk(character_id, "agent", &text, true).await {
-            eprintln!("[{}] couldn't say where {} got to: {}", rt.world_id, character_id, e);
-        }
+        self.tell(character_id, &rt, text, false).await;
     }
 
     /// Puts a character straight down somewhere, with no going there: fast travel. This is only for
@@ -588,7 +677,7 @@ impl WorldManager {
                 return Err(why);
             }
             self.give_up_journey(character_id).await;
-            self.travel(character_id, to).await?;
+            self.travel(character_id, to, false).await?;
             let (rec, rt, _) = self.who(character_id).await?;
             let tile = rt.goal_tile(&rec, &goal).await.ok_or_else(|| "There's no such place there.".to_string())?;
             if !rt.put_down(character_id, tile).await {
@@ -723,6 +812,14 @@ impl WorldManager {
         worldbox_core::village::cafe::in_shop(&world, &u)
     }
 
+    /// Whether they've an instrument on them, and whether there's a piano where they are.
+    pub async fn has_to_play(&self, rec: &CharacterRecord) -> (bool, bool) {
+        let Some(rt) = self.running(&rec.world_id).await else { return (false, false) };
+        let Some(u) = rt.unit_of(rec).await else { return (false, false) };
+        let world = rt.world.read().await;
+        (!worldbox_core::village::music::carried(&u).is_empty(), worldbox_core::village::music::piano_here(&world, &u))
+    }
+
     pub async fn grocer_act(&self, character_id: Uuid, ask: &crate::grocer_view::Ask) -> Result<Value, String> {
         self.run(character_id, Errand::Grocer(ask.clone())).await
     }
@@ -765,6 +862,18 @@ impl WorldManager {
 
     pub async fn pet_act(&self, character_id: Uuid, ask: &crate::pet_view::Ask) -> Result<Value, String> {
         self.run(character_id, Errand::Pet(ask.clone())).await
+    }
+
+    /// A word with one of the townspeople, who they go to first, or a look at who's in their journal.
+    pub async fn people_act(&self, character_id: Uuid, ask: &crate::journal_view::Ask) -> Result<Value, String> {
+        let mut ask = ask.clone();
+        if ask.round() {
+            let (rec, _, unit) = self.who(character_id).await?;
+            let town = self.get_or_start(&crate::sheet::town_of(&rec), None).await?;
+            let next = worldbox_core::village::journal::next_to_meet(&*town.world.read().await, &unit)?;
+            ask = crate::journal_view::Ask::of(next).saying(&ask.words);
+        }
+        self.run(character_id, Errand::People(ask)).await
     }
 
     /// Something at the hospital, which they go to first.
@@ -904,6 +1013,18 @@ impl WorldManager {
         self.run(character_id, Errand::Casino(ask.clone())).await
     }
 
+    /// Waits for somebody who's run out of health to come round. What they were told.
+    #[cfg(test)]
+    pub async fn until_they_come_round(&self, character_id: Uuid) -> String {
+        for _ in 0..500 {
+            if let Some(told) = arrivals(character_id).into_iter().find(|t| t.contains("ran out of health")) {
+                return told;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        String::new()
+    }
+
     /// Gets a character where they're going without the wait, a step at a time all the same: for the
     /// tests. What was said when they got there.
     #[cfg(test)]
@@ -945,6 +1066,21 @@ impl WorldRuntime {
                 world.custom_structures.iter().filter(|c| world.interior_plane(c.x, c.y).is_some()).min_by_key(|c| far(c)).map(|c| (c.x, c.y))
             }
         }
+    }
+
+    /// Who's come round after running out of health, and what they're to be told.
+    async fn woken(&self) -> Vec<(String, String)> {
+        // (Only looked at, mostly: there's hardly ever anybody.)
+        if !self.scheduler.read().await.anybody_came_round() {
+            return Vec::new();
+        }
+        self.scheduler.write().await.came_round()
+    }
+
+    /// Has somebody with no health left come round right where they are.
+    async fn come_round_there(&self, character_id: Uuid) {
+        let mut world = self.world.write().await;
+        self.scheduler.write().await.come_round_here(&mut world, &character_id.to_string());
     }
 
     async fn building_at(&self, door: (usize, usize)) -> Option<String> {

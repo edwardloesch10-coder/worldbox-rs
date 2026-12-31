@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 use super::bar::{self, plain, ROOM};
 use super::land_art;
 pub use super::land_art::{sign as sign_picture, Sign};
+use super::walls::Hung;
 use super::ways::{self, Spot, GRID_SIZE};
 use crate::world::{custom_structure_tile_rect, CustomItem, CustomStructure, TileKind, Unit, World, WORLD_H, WORLD_W};
 
@@ -234,6 +235,8 @@ pub struct Holding {
     /// The cars its owner keeps in the garage: a bit each, by their place in
     /// [`super::car_lot::STOCK`].
     pub garage: u16,
+    /// What's hung up on the walls, for anybody in the house to see ([`super::walls`]).
+    pub hung: Vec<Hung>,
 }
 
 impl Holding {
@@ -306,19 +309,25 @@ pub struct News {
     pub what: Change,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Locked(bool),
     /// This car's been put in the garage, or taken out.
     Car(usize, bool),
+    /// This has been hung on this peg, or whatever's there taken down.
+    Hung(u8, Option<Box<CustomItem>>),
 }
 
 impl Change {
-    fn made_to(self, h: &mut Holding) {
+    fn made_to(&self, h: &mut Holding) {
         match self {
-            Change::Locked(yes) => h.locked = yes,
+            Change::Locked(yes) => h.locked = *yes,
             Change::Car(i, true) => h.garage |= 1 << i,
             Change::Car(i, false) => h.garage &= !(1 << i),
+            Change::Hung(peg, what) => {
+                h.hung.retain(|t| t.peg != *peg);
+                h.hung.extend(what.as_ref().map(|item| Hung { peg: *peg, item: (**item).clone() }));
+            }
         }
     }
 }
@@ -338,6 +347,8 @@ pub struct Land {
     laid: Option<(u32, i64)>,
     /// What the town hasn't heard of yet (not kept either).
     news: Vec<News>,
+    /// How many changes have been made here (nor this).
+    edits: u32,
 }
 
 impl PartialEq for Land {
@@ -376,12 +387,18 @@ impl Land {
     pub(super) fn change(&mut self, code: u16, what: Change) {
         let Some(h) = self.held.iter_mut().find(|h| h.plot == code) else { return };
         what.made_to(h);
+        self.edits = self.edits.wrapping_add(1);
         let news = News { plot: code, owner: h.owner.clone(), what };
         if self.spot().map_or(true, |s| s.is_town()) {
             self.changed();
         } else {
             self.news.push(news);
         }
+    }
+
+    /// Goes up with every change that's made to a house here, whether or not the town's heard.
+    pub fn edits(&self) -> u32 {
+        self.edits
     }
 
     pub fn has_news(&self) -> bool {
@@ -438,6 +455,7 @@ impl Land {
             (h.owner, h.owner_name) = (owner.to_string(), owner_name.to_string());
             // (The new owner gets the key, and the old one's cars are back at the dealership.)
             (h.locked, h.garage) = (false, 0);
+            h.hung.clear();
             self.changed();
         }
     }
@@ -650,7 +668,7 @@ pub(crate) fn pull_in(world: &mut World, ui: usize) -> Option<usize> {
 pub const COUNTER_TILES: (isize, isize, isize) = (30, 11, 20);
 /// The floor between the wall of plans and the counter, in tiles: Walt's never anywhere else.
 const BEHIND: (f32, f32, f32, f32) = (30.7, 7.0, 49.3, 10.92);
-const AT_COUNTER: f32 = 10.9;
+pub(super) const AT_COUNTER: f32 = 10.9;
 /// Where customers stand.
 const IN_FRONT: f32 = 13.7;
 /// The board on the counter that says what's for sale, in pixels of the room's picture: left, top,
@@ -891,7 +909,7 @@ pub fn buy(world: &mut World, unit_id: u32, who: &str, text: &str, gems: i64, no
         return Err(format!("{} is {} gems, and {name} has {gems}.", p.address(), p.gems()));
     }
     go(world, unit_id, now)?;
-    world.land.held.push(Holding { plot: p.code, owner: who.to_string(), owner_name: name.clone(), home: None, up: false, locked: false, garage: 0 });
+    world.land.held.push(Holding { plot: p.code, owner: who.to_string(), owner_name: name.clone(), home: None, up: false, locked: false, garage: 0, hung: Vec::new() });
     world.land.changed();
     walt_says(world, &name, format!("{}, {} gems. Sign here, and here. It's all yours, {name}.", p.address(), p.gems()));
     let fits = if p.large { "It's big enough for any house Walt builds." } else { "There's room on it for a cabin, a cottage or a farmhouse." };
@@ -943,7 +961,7 @@ pub fn build(world: &mut World, unit_id: u32, who: &str, text: &str, want: &Want
         }
         _ => choose_own(world, who, text)?,
     };
-    let (code, p, old, cars) = (h.plot, h.at(), h.home.clone(), h.garage != 0);
+    let (code, p, old, cars, hung) = (h.plot, h.at(), h.home.clone(), h.garage != 0, h.hung.len());
     if !fits(&h) {
         return Err(format!("A {} needs a large lot, and {} is a small one.", plan.name, p.address()));
     }
@@ -952,6 +970,10 @@ pub fn build(world: &mut World, unit_id: u32, who: &str, text: &str, want: &Want
     }
     if old.as_ref().is_some_and(|o| now < o.ready) {
         return Err(format!("Walt's crew is still busy at {}.", p.address()));
+    }
+    // (A coat of paint leaves things where they are. A new house has other walls.)
+    if let Some(o) = old.as_ref().filter(|o| hung > 0 && o.plan as usize != want.plan) {
+        return Err(format!("There {} still on the walls of {}. Take {} down first, or it'd go with the house.", if hung == 1 { "is something".to_string() } else { format!("are {hung} things") }, o.name, if hung == 1 { "it" } else { "them" }));
     }
     if plan.price > gems {
         return Err(format!("A {} is {} gems, and {name} has {gems}.", plan.name, plan.price));
@@ -1040,7 +1062,7 @@ mod tests {
                     }
                 }
                 // And there's a way to each of their doors, once they're all built on
-                w.land.held = mine.iter().map(|p| Holding { plot: p.code, owner: "A".into(), owner_name: "Ann".into(), home: Some(Home { plan: if p.large { 4 } else { 0 }, wall: 1, roof: 1, name: format!("House {}", p.n), ready: 0 }), up: false, locked: false, garage: 0 }).collect();
+                w.land.held = mine.iter().map(|p| Holding { plot: p.code, owner: "A".into(), owner_name: "Ann".into(), home: Some(Home { plan: if p.large { 4 } else { 0 }, wall: 1, roof: 1, name: format!("House {}", p.n), ready: 0 }), up: false, locked: false, garage: 0, hung: Vec::new() }).collect();
                 w.land.changed();
                 step(&mut w, NOW);
                 let solid = w.solid();
